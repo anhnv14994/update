@@ -220,6 +220,16 @@ esp_err_t dsp_engine_get_character(dsp_character_t *out);
 esp_err_t dsp_engine_set_character_profile(dsp_character_mode_t mode);
 esp_err_t dsp_engine_save_character(void);
 
+/* HF V2 hybrid controls; persisted per preset by dsp_api. */
+typedef struct {
+    bool soft_decision_enabled; /* Smooth graded transient control curve. */
+    bool stereo_link_enabled;   /* One shared detector/gain for L/R. */
+    bool spectral_flux_enabled; /* Low-cost block-to-block sub-band energy flux. */
+} dsp_character_hf_v2_t;
+
+esp_err_t dsp_engine_set_character_hf_v2(const dsp_character_hf_v2_t *config);
+esp_err_t dsp_engine_get_character_hf_v2(dsp_character_hf_v2_t *out);
+
 /* High-frequency refinement controls; stored with the selected preset by dsp_api. */
 esp_err_t dsp_engine_set_character_hf(
     bool a_enabled, bool b_enabled, uint8_t a_strength_pct, uint8_t b_strength_pct);
