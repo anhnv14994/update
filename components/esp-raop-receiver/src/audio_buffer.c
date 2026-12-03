@@ -169,14 +169,21 @@ static uint32_t drift_drops = 0;
 static float drift_integral_ppm = 0.0f;
 static float drift_correction_ppm = 0.0f;
 
+#define RESAMPLER_TAPS             64U
+#define RESAMPLER_PHASES           64U
+#define RESAMPLER_PAST_TAPS        31
+#define RESAMPLER_FUTURE_TAPS      32
+
 typedef struct {
-    float previous_left;
-    float previous_right;
+    float history[63U * 2U]; /* 63 previous stereo frames, oldest first. */
     float phase;
     bool valid;
 } stereo_resampler_state_t;
 
 static stereo_resampler_state_t s_resampler = {0};
+/* 65 rows include the phase-1 endpoint for interpolation. */
+static float s_resampler_coeffs[RESAMPLER_PHASES + 1U][RESAMPLER_TAPS];
+static bool s_resampler_coeffs_ready = false;
 
 /* ========================================================================
  * Static work buffers
@@ -371,7 +378,52 @@ static float drift_update_ppm(int64_t level_us, uint32_t now_ms)
     return drift_correction_ppm;
 }
 
-/* Linear stereo resampler with continuity across input block boundaries. */
+/*
+ * Build a 64-tap Blackman-windowed sinc polyphase table once during
+ * audio_buffer_init(), not on the real-time output task.
+ */
+static void init_resampler_coefficients(void)
+{
+    if (s_resampler_coeffs_ready)
+        return;
+
+    const float pi = 3.14159265358979323846f;
+    for (unsigned phase = 0; phase <= RESAMPLER_PHASES; ++phase) {
+        const float fraction = (float)phase / (float)RESAMPLER_PHASES;
+        float sum = 0.0f;
+
+        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap) {
+            const int offset = (int)tap - RESAMPLER_PAST_TAPS;
+            const float x = (float)offset - fraction;
+            const float sinc = (fabsf(x) < 1.0e-7f)
+                ? 1.0f
+                : sinf(pi * x) / (pi * x);
+
+            const float window = (fabsf(x) >= 32.0f)
+                ? 0.0f
+                : (0.42f +
+                   0.50f * cosf(pi * x / 32.0f) +
+                   0.08f * cosf(2.0f * pi * x / 32.0f));
+
+            const float coefficient = sinc * window;
+            s_resampler_coeffs[phase][tap] = coefficient;
+            sum += coefficient;
+        }
+
+        const float inverse_sum = 1.0f / fmaxf(sum, 1.0e-12f);
+        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap)
+            s_resampler_coeffs[phase][tap] *= inverse_sum;
+    }
+
+    s_resampler_coeffs_ready = true;
+}
+
+/*
+ * Streaming 64-tap stereo polyphase resampler. The fractional phase is
+ * continuous across blocks; 63 history frames cover the left wing when
+ * samples near a block boundary are deferred for the 32-sample right wing.
+ * This avoids the high-frequency droop of linear interpolation.
+ */
 static size_t resample_stereo_f32(
     const float *input,
     size_t input_frames,
@@ -379,12 +431,15 @@ static size_t resample_stereo_f32(
     size_t output_capacity_frames,
     float correction_ppm)
 {
-    if (!input || !output || input_frames == 0U)
+    if (!input || !output || input_frames == 0U ||
+        !s_resampler_coeffs_ready)
         return 0U;
 
     if (!s_resampler.valid) {
-        s_resampler.previous_left = input[0];
-        s_resampler.previous_right = input[1];
+        for (size_t frame = 0; frame < 63U; ++frame) {
+            s_resampler.history[frame * 2U] = input[0];
+            s_resampler.history[frame * 2U + 1U] = input[1];
+        }
         s_resampler.phase = 1.0f;
         s_resampler.valid = true;
     }
@@ -394,26 +449,73 @@ static size_t resample_stereo_f32(
     const float input_step = 1.0f / ratio;
 
     size_t produced = 0U;
-    while (s_resampler.phase <= (float)input_frames &&
-           produced < output_capacity_frames) {
-        float left;
-        float right;
+    while (produced < output_capacity_frames) {
+        const float position = s_resampler.phase - 1.0f;
+        const int32_t center = (int32_t)floorf(position);
+        const float fraction = position - (float)center;
 
-        if (s_resampler.phase >= (float)input_frames) {
-            left = input[(input_frames - 1U) * 2U];
-            right = input[(input_frames - 1U) * 2U + 1U];
-        } else {
-            const size_t index = (size_t)s_resampler.phase;
-            const float fraction = s_resampler.phase - (float)index;
-            const float left0 = (index == 0U)
-                ? s_resampler.previous_left : input[(index - 1U) * 2U];
-            const float right0 = (index == 0U)
-                ? s_resampler.previous_right : input[(index - 1U) * 2U + 1U];
-            const float left1 = input[index * 2U];
-            const float right1 = input[index * 2U + 1U];
+        /* Exact integer phase needs one sample only and must not be deferred. */
+        if (fraction < 1.0e-6f) {
+            float left;
+            float right;
+            if (center < 0) {
+                const int32_t history_index = 63 + center;
+                if (history_index < 0)
+                    break;
+                left = s_resampler.history[(size_t)history_index * 2U];
+                right = s_resampler.history[(size_t)history_index * 2U + 1U];
+            } else {
+                if ((size_t)center >= input_frames)
+                    break;
+                left = input[(size_t)center * 2U];
+                right = input[(size_t)center * 2U + 1U];
+            }
 
-            left = left0 + (left1 - left0) * fraction;
-            right = right0 + (right1 - right0) * fraction;
+            output[produced * 2U] = left;
+            output[produced * 2U + 1U] = right;
+            produced++;
+            s_resampler.phase += input_step;
+            continue;
+        }
+
+        /* Defer positions whose right-hand FIR wing belongs to the next block. */
+        if (center + RESAMPLER_FUTURE_TAPS >= (int32_t)input_frames)
+            break;
+        if (center - RESAMPLER_PAST_TAPS < -63)
+            break;
+
+        const float phase_position = fraction * (float)RESAMPLER_PHASES;
+        unsigned phase_index = (unsigned)phase_position;
+        if (phase_index >= RESAMPLER_PHASES)
+            phase_index = RESAMPLER_PHASES - 1U;
+        const float phase_lerp = phase_position - (float)phase_index;
+
+        const float *coeff0 = s_resampler_coeffs[phase_index];
+        const float *coeff1 = s_resampler_coeffs[phase_index + 1U];
+        float left = 0.0f;
+        float right = 0.0f;
+
+        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap) {
+            const int32_t sample_index =
+                center + (int32_t)tap - RESAMPLER_PAST_TAPS;
+            const float coefficient = coeff0[tap] +
+                phase_lerp * (coeff1[tap] - coeff0[tap]);
+
+            float sample_left;
+            float sample_right;
+            if (sample_index < 0) {
+                const size_t history_index =
+                    (size_t)(63 + sample_index);
+                sample_left = s_resampler.history[history_index * 2U];
+                sample_right = s_resampler.history[history_index * 2U + 1U];
+            } else {
+                const size_t index = (size_t)sample_index;
+                sample_left = input[index * 2U];
+                sample_right = input[index * 2U + 1U];
+            }
+
+            left += sample_left * coefficient;
+            right += sample_right * coefficient;
         }
 
         output[produced * 2U] = left;
@@ -423,11 +525,25 @@ static size_t resample_stereo_f32(
     }
 
     s_resampler.phase -= (float)input_frames;
-    if (s_resampler.phase < 0.0f)
-        s_resampler.phase = 0.0f;
 
-    s_resampler.previous_left = input[(input_frames - 1U) * 2U];
-    s_resampler.previous_right = input[(input_frames - 1U) * 2U + 1U];
+    /* Retain the previous 63 stereo samples for the next block's FIR left wing. */
+    if (input_frames >= 63U) {
+        memcpy(
+            s_resampler.history,
+            &input[(input_frames - 63U) * 2U],
+            sizeof(s_resampler.history));
+    } else {
+        const size_t keep_frames = 63U - input_frames;
+        memmove(
+            s_resampler.history,
+            &s_resampler.history[input_frames * 2U],
+            keep_frames * 2U * sizeof(float));
+        memcpy(
+            &s_resampler.history[keep_frames * 2U],
+            input,
+            input_frames * 2U * sizeof(float));
+    }
+
     return produced;
 }
 
@@ -1605,6 +1721,8 @@ void audio_buffer_init(
     void *user_ctx,
     audio_pcm_tap_cb_t tap_cb)
 {
+    init_resampler_coefficients();
+
     if (audio_buf.frames) {
         audio_buf.output_cb = output_cb;
         audio_buf.user_ctx = user_ctx;
