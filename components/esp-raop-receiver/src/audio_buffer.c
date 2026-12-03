@@ -1418,9 +1418,11 @@ static void audio_output_task(void *arg)
             /* Use a fresh timestamp after any alignment silence was written. */
             const int64_t drift_now_us = esp_timer_get_time();
             const uint32_t drift_now_ms = (uint32_t)(drift_now_us / 1000);
-            /* start_us includes any silence inserted for this frame's PAD. */
-            const float ppm = (start_us != 0)
-                ? drift_update_ppm(start_us - drift_now_us, drift_now_ms)
+            /* PAD advances the timeline; otherwise retain the actual DAC end. */
+            const int64_t drift_timeline_us = pad ? start_us : dac_end_us;
+            const float ppm = (drift_timeline_us != 0)
+                ? drift_update_ppm(
+                    drift_timeline_us - drift_now_us, drift_now_ms)
                 : 0.0f;
             const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
             const size_t output_capacity_frames =
