@@ -1569,14 +1569,14 @@ static void audio_output_task(void *arg)
                 have_frame = false;
             }
         }
-#endif
 #else
-        /* Bypass experiment: forward the DSP float32 block unchanged.
-         * Keep legacy PCM16 drift compensation enabled above.
+        /* Bypass only the float32 polyphase resampler for A/B testing.
+         * The original DSP block is forwarded with its original frame count.
          */
         if (audio_buf.tap_cb) {
             output_data = s_output_copy;
         }
+#endif
 #endif
 
         if (!have_frame || out_len == 0U) {
