@@ -19,6 +19,117 @@ static const char *TAG = "dsp_api";
 #define DSP_OPTIONS_VERSION 6U
 #define DSP_OPTIONS_NS      "dsp_opts"
 
+#define DSP_HF_V2_MAGIC      0x48465632U /* "HFV2" */
+#define DSP_HF_V2_VERSION    1U
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t soft_decision_enabled;
+    uint8_t stereo_link_enabled;
+    uint8_t spectral_flux_enabled;
+} dsp_hf_v2_options_blob_t;
+
+static const dsp_character_hf_v2_t DSP_HF_V2_DEFAULTS = {
+    .soft_decision_enabled = true,
+    .stereo_link_enabled = false,
+    .spectral_flux_enabled = false
+};
+
+static esp_err_t save_hf_v2_options_for(
+    dsp_preset_id_t id, const dsp_character_hf_v2_t *config)
+{
+    if (id < 0 || id >= DSP_NUM_PRESETS || !config)
+        return ESP_ERR_INVALID_ARG;
+
+    dsp_hf_v2_options_blob_t blob = {
+        .magic = DSP_HF_V2_MAGIC,
+        .version = DSP_HF_V2_VERSION,
+        .soft_decision_enabled = config->soft_decision_enabled ? 1U : 0U,
+        .stereo_link_enabled = config->stereo_link_enabled ? 1U : 0U,
+        .spectral_flux_enabled = config->spectral_flux_enabled ? 1U : 0U
+    };
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK)
+        return err;
+
+    char key[8];
+    snprintf(key, sizeof(key), "h2_%d", (int)id);
+    err = nvs_set_blob(nvs, key, &blob, sizeof(blob));
+    if (err == ESP_OK)
+        err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+static esp_err_t save_hf_v2_options(dsp_preset_id_t id)
+{
+    dsp_character_hf_v2_t config;
+    esp_err_t err = dsp_engine_get_character_hf_v2(&config);
+    return (err == ESP_OK) ? save_hf_v2_options_for(id, &config) : err;
+}
+
+static esp_err_t load_hf_v2_options(dsp_preset_id_t id)
+{
+    if (id < 0 || id >= DSP_NUM_PRESETS)
+        return ESP_ERR_INVALID_ARG;
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        (void)dsp_engine_set_character_hf_v2(&DSP_HF_V2_DEFAULTS);
+        return ESP_OK;
+    }
+    if (err != ESP_OK)
+        return err;
+
+    char key[8];
+    snprintf(key, sizeof(key), "h2_%d", (int)id);
+    size_t len = 0U;
+    err = nvs_get_blob(nvs, key, NULL, &len);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(nvs);
+        (void)dsp_engine_set_character_hf_v2(&DSP_HF_V2_DEFAULTS);
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        nvs_close(nvs);
+        return err;
+    }
+
+    if (len != sizeof(dsp_hf_v2_options_blob_t)) {
+        nvs_close(nvs);
+        ESP_LOGW(TAG, "Preset %d HF V2 options size invalid; defaults applied",
+                 (int)id);
+        (void)dsp_engine_set_character_hf_v2(&DSP_HF_V2_DEFAULTS);
+        return ESP_OK;
+    }
+
+    dsp_hf_v2_options_blob_t blob;
+    size_t read_len = sizeof(blob);
+    err = nvs_get_blob(nvs, key, &blob, &read_len);
+    nvs_close(nvs);
+    if (err != ESP_OK || read_len != sizeof(blob) ||
+        blob.magic != DSP_HF_V2_MAGIC || blob.version != DSP_HF_V2_VERSION ||
+        blob.soft_decision_enabled > 1U ||
+        blob.stereo_link_enabled > 1U ||
+        blob.spectral_flux_enabled > 1U) {
+        ESP_LOGW(TAG, "Preset %d HF V2 options invalid; defaults applied",
+                 (int)id);
+        (void)dsp_engine_set_character_hf_v2(&DSP_HF_V2_DEFAULTS);
+        return ESP_OK;
+    }
+
+    const dsp_character_hf_v2_t config = {
+        .soft_decision_enabled = blob.soft_decision_enabled != 0U,
+        .stereo_link_enabled = blob.stereo_link_enabled != 0U,
+        .spectral_flux_enabled = blob.spectral_flux_enabled != 0U
+    };
+    return dsp_engine_set_character_hf_v2(&config);
+}
+
 /* Exact V1 layout kept for in-place migration of existing NVS records. */
 typedef struct {
     uint32_t magic;
@@ -150,6 +261,7 @@ static void apply_default_preset_options(void)
 {
     apply_legacy_character();
     (void)dsp_engine_set_character_hf(false, false, 0U, 0U);
+    (void)dsp_engine_set_character_hf_v2(&DSP_HF_V2_DEFAULTS);
     (void)dsp_engine_set_dynamic_loudness(false);
     (void)dsp_engine_set_dynamic_bass_max_db(4U);
     (void)dsp_engine_set_dynamic_loudness_calibration(0U, 0.5f);
@@ -488,6 +600,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     if (id < 0 || id >= DSP_NUM_PRESETS)
         return ESP_ERR_INVALID_ARG;
 
+    (void)dsp_engine_set_character_hf_v2(&DSP_HF_V2_DEFAULTS);
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
     if (err != ESP_OK) {
@@ -671,7 +784,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
              blob.hf_a_enabled, blob.hf_b_enabled,
              blob.dynamic_loudness_enabled, blob.spatial_mode,
              blob.character_stage_mask, blob.character_feature_mask);
-    return ESP_OK;
+    return load_hf_v2_options(id);
 }
 
 static esp_err_t save_preset_options(dsp_preset_id_t id)
@@ -737,6 +850,9 @@ static esp_err_t save_preset_options(dsp_preset_id_t id)
     nvs_close(nvs);
 
     if (err == ESP_OK) {
+        err = save_hf_v2_options(id);
+    }
+    if (err == ESP_OK) {
         ESP_LOGI(TAG,
                  "Preset %d saved: DSP=%u Character=%u HF=%u/%u Loudness=%u Spatial=%u A/B=%u/%u",
                  (int)id, blob.dsp_enabled, blob.character.enabled ? 1U : 0U,
@@ -776,6 +892,8 @@ static esp_err_t reset_preset_options(dsp_preset_id_t id)
         err = nvs_commit(nvs);
     nvs_close(nvs);
 
+    if (err == ESP_OK)
+        err = save_hf_v2_options_for(id, &DSP_HF_V2_DEFAULTS);
     if (err == ESP_OK && id == dsp_engine_get_active_preset())
         err = apply_preset_options(id);
     return err;
@@ -1054,6 +1172,15 @@ static cJSON *build_state_json(void)
         cJSON_AddBoolToObject(ch, "hf_b_enabled", hf_b_enabled);
         cJSON_AddNumberToObject(ch, "hf_a_strength_pct", hf_a_strength_pct);
         cJSON_AddNumberToObject(ch, "hf_b_strength_pct", hf_b_strength_pct);
+        dsp_character_hf_v2_t hf_v2;
+        if (dsp_engine_get_character_hf_v2(&hf_v2) == ESP_OK) {
+            cJSON_AddBoolToObject(ch, "hf_v2_soft_decision_enabled",
+                                  hf_v2.soft_decision_enabled);
+            cJSON_AddBoolToObject(ch, "hf_v2_stereo_link_enabled",
+                                  hf_v2.stereo_link_enabled);
+            cJSON_AddBoolToObject(ch, "hf_v2_spectral_flux_enabled",
+                                  hf_v2.spectral_flux_enabled);
+        }
         cJSON_AddItemToObject(root, "character", ch);
     }
 
@@ -1583,6 +1710,28 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     const uint8_t hf_b_strength_value = update_hf_b_strength
         ? (uint8_t)(hf_b_strength_item->valuedouble + 0.5) : 0U;
 
+    cJSON *hf_v2_soft_item = cJSON_GetObjectItem(body, "hf_v2_soft_decision_enabled");
+    cJSON *hf_v2_link_item = cJSON_GetObjectItem(body, "hf_v2_stereo_link_enabled");
+    cJSON *hf_v2_flux_item = cJSON_GetObjectItem(body, "hf_v2_spectral_flux_enabled");
+    if ((hf_v2_soft_item && !cJSON_IsBool(hf_v2_soft_item)) ||
+        (hf_v2_link_item && !cJSON_IsBool(hf_v2_link_item)) ||
+        (hf_v2_flux_item && !cJSON_IsBool(hf_v2_flux_item))) {
+        cJSON_Delete(body);
+        return send_error_json(req, 400, "HF V2 controls must be boolean");
+    }
+    const bool update_hf_v2_soft = hf_v2_soft_item != NULL;
+    const bool update_hf_v2_link = hf_v2_link_item != NULL;
+    const bool update_hf_v2_flux = hf_v2_flux_item != NULL;
+    dsp_character_hf_v2_t hf_v2_current = DSP_HF_V2_DEFAULTS;
+    (void)dsp_engine_get_character_hf_v2(&hf_v2_current);
+    const dsp_character_hf_v2_t hf_v2_previous = hf_v2_current;
+    if (update_hf_v2_soft)
+        hf_v2_current.soft_decision_enabled = cJSON_IsTrue(hf_v2_soft_item);
+    if (update_hf_v2_link)
+        hf_v2_current.stereo_link_enabled = cJSON_IsTrue(hf_v2_link_item);
+    if (update_hf_v2_flux)
+        hf_v2_current.spectral_flux_enabled = cJSON_IsTrue(hf_v2_flux_item);
+
     cJSON_Delete(body);
 
     bool old_a = false, old_b = false;
@@ -1593,10 +1742,14 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     const bool hf_switch_changed =
         (update_hf_a && hf_a_value != old_a) ||
         (update_hf_b && hf_b_value != old_b);
+    const bool hf_v2_changed =
+        hf_v2_current.soft_decision_enabled != hf_v2_previous.soft_decision_enabled ||
+        hf_v2_current.stereo_link_enabled != hf_v2_previous.stereo_link_enabled ||
+        hf_v2_current.spectral_flux_enabled != hf_v2_previous.spectral_flux_enabled;
     const bool needs_transition =
         current.enabled != previous.enabled ||
         current.mode != previous.mode ||
-        hf_switch_changed;
+        hf_switch_changed || hf_v2_changed;
 
     if (needs_transition)
         begin_audio_config_transition();
@@ -1610,6 +1763,8 @@ static esp_err_t api_character_handler(httpd_req_t *req)
             update_hf_a_strength ? hf_a_strength_value : old_a_strength,
             update_hf_b_strength ? hf_b_strength_value : old_b_strength);
     }
+    if (err == ESP_OK && (update_hf_v2_soft || update_hf_v2_link || update_hf_v2_flux))
+        err = dsp_engine_set_character_hf_v2(&hf_v2_current);
 
     if (needs_transition)
         end_audio_config_transition();
