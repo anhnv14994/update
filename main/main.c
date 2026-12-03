@@ -50,8 +50,29 @@ static void dsp_pcm_callback(
     if (!data || input_len < 4U)
         return;
 
-    (void)dsp_engine_process_f32_inplace(
+    const esp_err_t err = dsp_engine_process_f32_inplace(
         data, input_len, output_capacity, output_len);
+    if (err == ESP_OK)
+        return;
+
+    /* Fail-safe format conversion (backwards in-place expansion) so the
+     * output callback never interprets PCM16 bytes as float32.
+     */
+    const size_t frames = input_len / (2U * sizeof(int16_t));
+    const size_t required = frames * 2U * sizeof(float);
+    if ((input_len & 0x03U) != 0U || required > output_capacity)
+        return;
+
+    int16_t *pcm = (int16_t *)(void *)data;
+    float *samples = (float *)(void *)data;
+    for (size_t frame = frames; frame > 0U; --frame) {
+        const size_t index = frame - 1U;
+        const int16_t left = pcm[index * 2U];
+        const int16_t right = pcm[index * 2U + 1U];
+        samples[index * 2U] = (float)left * (1.0f / 32768.0f);
+        samples[index * 2U + 1U] = (float)right * (1.0f / 32768.0f);
+    }
+    *output_len = required;
 }
 
 static void audio_output_callback(const uint8_t *data, size_t len, void *user_data)
