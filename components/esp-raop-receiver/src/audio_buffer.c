@@ -55,7 +55,8 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
 #define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
 /* A/B experiment: bypass only the DSP float32 polyphase resampler. */
-#define FLOAT_POLYPHASE_RESAMPLER_ENABLED 0
+/* Use low-cost sample-slip crossfade for float32 clock-drift correction. */
+#define FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED 1
 
 #define DSP_PIPE_FRAMES           16
 #define DSP_TASK_STACK_SIZE       8192
@@ -180,6 +181,11 @@ static uint32_t drift_inserts = 0; /* PCM16-only compatibility */
 static uint32_t drift_drops = 0;
 static float drift_integral_ppm = 0.0f;
 static float drift_correction_ppm = 0.0f;
+
+/* Sample-slip phase accumulator. Positive ppm lengthens the output stream. */
+static float drift_sample_accumulator = 0.0f;
+static uint32_t drift_sample_inserts = 0;
+static uint32_t drift_sample_drops = 0;
 
 #define RESAMPLER_TAPS             64U
 #define RESAMPLER_PHASES           64U
@@ -567,7 +573,91 @@ static void reset_drift_and_resampler(void)
     drift_last_update_ms = 0;
     drift_integral_ppm = 0.0f;
     drift_correction_ppm = 0.0f;
+    drift_sample_accumulator = 0.0f;
+    drift_sample_inserts = 0;
+    drift_sample_drops = 0;
     memset(&s_resampler, 0, sizeof(s_resampler));
+}
+
+/*
+ * Apply at most one sample slip per block. A 32-frame transition gradually
+ * changes the source-time offset by one sample, using linear interpolation
+ * only inside that short crossfade window. The rest of the block is copied
+ * sample-for-sample. This avoids a hard discontinuity without a FIR resampler.
+ *
+ * Positive correction inserts one output frame; negative correction removes
+ * one. Stereo channels always share the same fractional source position.
+ */
+static size_t sample_slip_crossfade_f32(
+    const float *input, size_t input_frames, float *output,
+    size_t output_capacity_frames, float correction_ppm, bool *modified)
+{
+    if (modified) *modified = false;
+    if (!input || !output || input_frames < 40U) return 0U;
+
+    drift_sample_accumulator +=
+        (float)input_frames * correction_ppm * 0.000001f;
+
+    int slip = 0;
+    if (drift_sample_accumulator >= 1.0f) {
+        slip = 1;
+        drift_sample_accumulator -= 1.0f;
+        drift_sample_inserts++;
+    } else if (drift_sample_accumulator <= -1.0f) {
+        slip = -1;
+        drift_sample_accumulator += 1.0f;
+        drift_sample_drops++;
+    }
+    if (slip == 0) return input_frames;
+
+    const size_t output_frames =
+        (slip > 0) ? input_frames + 1U : input_frames - 1U;
+    if (output_frames > output_capacity_frames) {
+        drift_sample_accumulator += (float)slip;
+        if (slip > 0) drift_sample_inserts--;
+        else drift_sample_drops--;
+        return input_frames;
+    }
+
+    const size_t center = input_frames / 2U;
+    const size_t fade_start = center - 16U;
+    const size_t fade_end = center + 16U;
+    const float fade_span = (float)(fade_end - fade_start);
+
+    for (size_t out_frame = 0; out_frame < output_frames; ++out_frame) {
+        float source_pos = (float)out_frame;
+        if (slip > 0) {
+            if (out_frame >= fade_end) source_pos -= 1.0f;
+            else if (out_frame > fade_start) {
+                const float blend = (float)(out_frame - fade_start) / fade_span;
+                source_pos -= blend;
+            }
+        } else {
+            if (out_frame >= fade_end) source_pos += 1.0f;
+            else if (out_frame > fade_start) {
+                const float blend = (float)(out_frame - fade_start) / fade_span;
+                source_pos += blend;
+            }
+        }
+
+        if (source_pos < 0.0f) source_pos = 0.0f;
+        if (source_pos > (float)(input_frames - 1U))
+            source_pos = (float)(input_frames - 1U);
+
+        const size_t index0 = (size_t)source_pos;
+        const size_t index1 = (index0 + 1U < input_frames) ? index0 + 1U : index0;
+        const float fraction = source_pos - (float)index0;
+        const size_t out_offset = out_frame * 2U;
+        const size_t in0_offset = index0 * 2U;
+        const size_t in1_offset = index1 * 2U;
+
+        output[out_offset] = input[in0_offset] +
+            (input[in1_offset] - input[in0_offset]) * fraction;
+        output[out_offset + 1U] = input[in0_offset + 1U] +
+            (input[in1_offset + 1U] - input[in0_offset + 1U]) * fraction;
+    }
+    if (modified) *modified = true;
+    return output_frames;
 }
 
 /* ========================================================================
@@ -1540,14 +1630,14 @@ static void audio_output_task(void *arg)
             }
         }
 
-#if DRIFT_COMPENSATION_ENABLED
-#if FLOAT_POLYPHASE_RESAMPLER_ENABLED
-        /* Advance fractional phase on every float block, including after PAD. */
+#if DRIFT_COMPENSATION_ENABLED && FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED
+        /*
+         * Keep the PI controller, but correct only when accumulated drift
+         * reaches one PCM frame. No per-sample FIR/polyphase work is done.
+         */
         if (audio_buf.tap_cb) {
-            /* Use a fresh timestamp after any alignment silence was written. */
             const int64_t drift_now_us = esp_timer_get_time();
             const uint32_t drift_now_ms = (uint32_t)(drift_now_us / 1000);
-            /* PAD advances the timeline; otherwise retain the actual DAC end. */
             const int64_t drift_timeline_us = pad ? start_us : dac_end_us;
             const float ppm = (drift_timeline_us != 0)
                 ? drift_update_ppm(
@@ -1556,27 +1646,22 @@ static void audio_output_task(void *arg)
             const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
             const size_t output_capacity_frames =
                 OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES;
-            const size_t output_frames = resample_stereo_f32(
+            bool slipped = false;
+            const size_t output_frames = sample_slip_crossfade_f32(
                 (const float *)(const void *)s_output_copy,
                 input_frames,
                 (float *)(void *)s_resampled_copy,
                 output_capacity_frames,
-                ppm);
+                ppm,
+                &slipped);
             if (output_frames > 0U) {
                 out_len = output_frames * FLOAT_FRAME_BYTES;
-                output_data = s_resampled_copy;
+                if (slipped)
+                    output_data = s_resampled_copy;
             } else {
                 have_frame = false;
             }
         }
-#else
-        /* Bypass only the float32 polyphase resampler for A/B testing.
-         * The original DSP block is forwarded with its original frame count.
-         */
-        if (audio_buf.tap_cb) {
-            output_data = s_output_copy;
-        }
-#endif
 #endif
 
         if (!have_frame || out_len == 0U) {
@@ -1698,6 +1783,8 @@ static void audio_output_task(void *arg)
                 "dma_lead=%d ms "
                 "drift+=%u "
                 "drift-=%u "
+                "sample_slip+=%u "
+                "sample_slip-=%u "
                 "drift_ppm=%d "
                 "ema=%d ms",
                 underruns,
@@ -1714,12 +1801,16 @@ static void audio_output_task(void *arg)
                 dma_lead,
                 drift_inserts,
                 drift_drops,
+                drift_sample_inserts,
+                drift_sample_drops,
                 (int)(drift_correction_ppm + 0.5f),
                 (int)(drift_ema_us / 1000));
 
             stats_reset();
             drift_inserts = 0;
             drift_drops = 0;
+            drift_sample_inserts = 0;
+            drift_sample_drops = 0;
         }
     }
 
