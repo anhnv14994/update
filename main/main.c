@@ -46,7 +46,7 @@ static void dsp_pcm_callback(
 }
 
 static void audio_output_callback(
-    const float *samples,
+    float *samples,
     size_t frames,
     void *user_data)
 {
@@ -54,10 +54,9 @@ static void audio_output_callback(
     if (!samples || frames == 0U)
         return;
 
-    /* Spatial runs in-place on the float32 DSP-ring output frame. */
-    float *mutable_samples = (float *)(void *)samples;
+    /* Spatial runs in-place on the float32 output frame. */
     if (g_stereo_ctx)
-        stereo_spatial_process_f32(g_stereo_ctx, mutable_samples, frames);
+        stereo_spatial_process_f32(g_stereo_ctx, samples, frames);
 
     i2s_output_write_f32(samples, frames);
 }
@@ -242,7 +241,7 @@ void app_main(void)
 {
     esp_err_t ret;
 
-    ESP_LOGI(TAG, "ESP AirPlay Receiver starting...");
+    ESP_LOGI(TAG, "ESP AirPlay Receiver V7.0 starting...");
 
     // Initialize NVS
     ret = nvs_flash_init();
