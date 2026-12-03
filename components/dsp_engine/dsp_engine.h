@@ -139,8 +139,17 @@ const uint8_t *dsp_engine_process(const uint8_t *pcm_in,
                                   size_t len_bytes,
                                   size_t *out_len);
 
-/* In-place variant for writable real-time pipeline frames; no scratch copy. */
+/* In-place compatibility path: PCM16 input/output. */
 void dsp_engine_process_inplace(uint8_t *pcm, size_t len_bytes);
+
+/* Real-time float path: PCM16 input expands in-place to interleaved float32.
+ * output_capacity_bytes must be at least (input_len_bytes / 4) * 8.
+ */
+esp_err_t dsp_engine_process_f32_inplace(
+    uint8_t *buffer,
+    size_t input_len_bytes,
+    size_t output_capacity_bytes,
+    size_t *output_len_bytes);
 
 /* ============================================================
  * DSP enable
