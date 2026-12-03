@@ -11,6 +11,7 @@
 
 #include <string.h>
 #include <stdint.h>
+#include <math.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdatomic.h>
@@ -297,7 +298,7 @@ static bool consume_skip_one(void)
 static float s_resample_ratio = 1.0f;
 static float s_resample_target_ratio = 1.0f;
 static float s_resample_phase = 0.0f;
-static float s_resample_history[2][2] = {{0.0f}};
+static float s_resample_history[3][2] = {{0.0f}};
 static bool s_resample_history_valid = false;
 
 static void resampler_reset(void)
@@ -347,16 +348,20 @@ static inline float resampler_sample_at(
     const float *input, size_t frames, int index, unsigned channel)
 {
     if (index < 0) {
-        if (!s_resample_history_valid)
+        if (!s_resample_history_valid || index < -3)
             return input[channel];
-        return s_resample_history[index == -1 ? 1 : 0][channel];
+        return s_resample_history[index + 3][channel];
     }
     if ((size_t)index >= frames)
         return input[(frames - 1U) * 2U + channel];
     return input[(size_t)index * 2U + channel];
 }
 
-/* Four-point Catmull-Rom interpolation with fractional phase carried per block. */
+/*
+ * Four-point Catmull-Rom with two-frame look-ahead.
+ * The last two source frames are carried into the next block, keeping
+ * all four interpolation taps valid across packet boundaries.
+ */
 static size_t resample_float_block(
     const float *input, size_t input_frames,
     float *output, size_t output_capacity)
@@ -364,13 +369,20 @@ static size_t resample_float_block(
     if (!input || !output || input_frames == 0U)
         return 0U;
 
+    if (input_frames < 3U) {
+        memcpy(output, input, input_frames * 2U * sizeof(float));
+        s_resample_phase = 0.0f;
+        return input_frames;
+    }
+
     const float source_step = 1.0f / s_resample_ratio;
     float source_position = s_resample_phase;
     size_t output_frames = 0U;
 
-    while (source_position < (float)input_frames &&
+    /* index+2 must remain within this packet; the final two frames are held. */
+    while (source_position < (float)(input_frames - 2U) &&
            output_frames < output_capacity) {
-        const int index = (int)source_position;
+        const int index = (int)floorf(source_position);
         const float t = source_position - (float)index;
         const float t2 = t * t;
         const float t3 = t2 * t;
@@ -392,16 +404,16 @@ static size_t resample_float_block(
     }
 
     s_resample_phase = source_position - (float)input_frames;
-    if (s_resample_phase < 0.0f || s_resample_phase >= 1.01f)
-        s_resample_phase = 0.0f;
+    if (s_resample_phase < -2.01f || s_resample_phase > -0.99f)
+        s_resample_phase = -2.0f;
 
-    if (input_frames >= 2U) {
-        s_resample_history[0][0] = input[(input_frames - 2U) * 2U];
-        s_resample_history[0][1] = input[(input_frames - 2U) * 2U + 1U];
-        s_resample_history[1][0] = input[(input_frames - 1U) * 2U];
-        s_resample_history[1][1] = input[(input_frames - 1U) * 2U + 1U];
-        s_resample_history_valid = true;
-    }
+    s_resample_history[0][0] = input[(input_frames - 3U) * 2U];
+    s_resample_history[0][1] = input[(input_frames - 3U) * 2U + 1U];
+    s_resample_history[1][0] = input[(input_frames - 2U) * 2U];
+    s_resample_history[1][1] = input[(input_frames - 2U) * 2U + 1U];
+    s_resample_history[2][0] = input[(input_frames - 1U) * 2U];
+    s_resample_history[2][1] = input[(input_frames - 1U) * 2U + 1U];
+    s_resample_history_valid = true;
 
     return output_frames;
 }
