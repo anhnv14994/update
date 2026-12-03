@@ -139,7 +139,10 @@ const uint8_t *dsp_engine_process(const uint8_t *pcm_in,
                                   size_t len_bytes,
                                   size_t *out_len);
 
-/* In-place variant for writable real-time pipeline frames; no scratch copy. */
+/* V7.0 live path: normalized interleaved stereo float32, in-place. */
+void dsp_engine_process_f32_inplace(float *samples, size_t frames);
+
+/* PCM16 compatibility adapter for older callers. */
 void dsp_engine_process_inplace(uint8_t *pcm, size_t len_bytes);
 
 /* ============================================================
