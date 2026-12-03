@@ -7,7 +7,8 @@
 // Audio output callback - called when audio needs to be written to hardware
 typedef void (*audio_output_callback_t)(const uint8_t *data, size_t len, void *user_ctx);
 
-// DSP callback may expand decoded PCM16 in-place. output_len is bytes written.
+// DSP callback converts PCM16 stereo to normalized float32 stereo in-place.
+ // output_len must be a non-zero multiple of FLOAT_FRAME_BYTES.
 typedef void (*audio_pcm_tap_cb_t)(
     uint8_t *data,
     size_t input_len,
