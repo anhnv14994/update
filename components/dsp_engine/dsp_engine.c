@@ -297,6 +297,7 @@ typedef struct {
     float prev_block_power_b;
     float flux_env_a;
     float flux_env_b;
+    bool stereo_link_state;
     float mix_a;
     float mix_b;
     bool b_state_active;
@@ -3678,97 +3679,133 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     }
                 }
 
-                const float abs_a_link = fmaxf(abs_a[0], abs_a[1]);
-                float alpha_link = (abs_a_link > hf->fast_env_a_link)
-                    ? character_filters.hf_fast_attack_alpha
-                    : character_filters.hf_fast_release_alpha;
-                if (a_active) {
-                    hf->fast_env_a_link += alpha_link *
-                        (abs_a_link - hf->fast_env_a_link);
-                } else {
-                    hf->fast_env_a_link = 0.0f;
+                if (hf->stereo_link_state != hf_v2_stereo_link) {
+                    /* Seed the new topology from live channel envelopes to avoid a detector jump. */
+                    hf->fast_env_a_link = fmaxf(hf->fast_env_a[0], hf->fast_env_a[1]);
+                    hf->slow_env_a_link = fmaxf(hf->slow_env_a[0], hf->slow_env_a[1]);
+                    hf->fast_env_b_link = fmaxf(hf->fast_env_b[0], hf->fast_env_b[1]);
+                    hf->slow_env_b_link = fmaxf(hf->slow_env_b[0], hf->slow_env_b[1]);
+                    hf->stereo_link_state = hf_v2_stereo_link;
                 }
-                alpha_link = (abs_a_link > hf->slow_env_a_link)
-                    ? character_filters.hf_slow_attack_alpha
-                    : character_filters.hf_slow_release_alpha;
-                hf->slow_env_a_link += alpha_link *
-                    (abs_a_link - hf->slow_env_a_link);
 
-                const float transient_a_fast = hf_v2_stereo_link
-                    ? hf->fast_env_a_link
-                    : fmaxf(hf->fast_env_a[0], hf->fast_env_a[1]);
-                const float transient_a_slow = hf_v2_stereo_link
-                    ? hf->slow_env_a_link
-                    : fmaxf(hf->slow_env_a[0], hf->slow_env_a[1]);
-                float transient_a_raw = 0.0f;
-                if (a_active) {
-                    transient_a_raw = clampf_local(
-                        (transient_a_fast - 1.25f * transient_a_slow - 0.0006f) /
-                        (transient_a_fast + 0.0012f), 0.0f, 1.0f);
+                float transient_a_control[2] = {0.0f, 0.0f};
+                float transient_b_control[2] = {0.0f, 0.0f};
+                float hf_sib_guard[2] = {1.0f, 1.0f};
+                if (hf_v2_stereo_link) {
+                    const float abs_a_link = fmaxf(abs_a[0], abs_a[1]);
+                    float alpha_link = (abs_a_link > hf->fast_env_a_link)
+                        ? character_filters.hf_fast_attack_alpha
+                        : character_filters.hf_fast_release_alpha;
+                    if (a_active) {
+                        hf->fast_env_a_link += alpha_link *
+                            (abs_a_link - hf->fast_env_a_link);
+                    } else {
+                        hf->fast_env_a_link = 0.0f;
+                    }
+                    alpha_link = (abs_a_link > hf->slow_env_a_link)
+                        ? character_filters.hf_slow_attack_alpha
+                        : character_filters.hf_slow_release_alpha;
+                    hf->slow_env_a_link += alpha_link *
+                        (abs_a_link - hf->slow_env_a_link);
+
+                    const float a_raw = a_active
+                        ? clampf_local(
+                            (hf->fast_env_a_link - 1.25f * hf->slow_env_a_link - 0.0006f) /
+                                (hf->fast_env_a_link + 0.0012f),
+                            0.0f, 1.0f)
+                        : 0.0f;
+                    const float a_control = hf_v2_soft_decision
+                        ? smoothstep01(a_raw) : a_raw;
+                    transient_a_control[0] = a_control;
+                    transient_a_control[1] = a_control;
+
+                    if (b_active) {
+                        const float abs_b_link = fmaxf(abs_b[0], abs_b[1]);
+                        float alpha = (abs_b_link > hf->fast_env_b_link)
+                            ? character_filters.hf_fast_attack_alpha
+                            : character_filters.hf_fast_release_alpha;
+                        hf->fast_env_b_link += alpha *
+                            (abs_b_link - hf->fast_env_b_link);
+                        alpha = (abs_b_link > hf->slow_env_b_link)
+                            ? character_filters.hf_slow_attack_alpha
+                            : character_filters.hf_slow_release_alpha;
+                        hf->slow_env_b_link += alpha *
+                            (abs_b_link - hf->slow_env_b_link);
+
+                        const float numerator =
+                            hf->fast_env_b_link - 1.30f * hf->slow_env_b_link - 0.0009f;
+                        const float b_raw = numerator > 0.0f
+                            ? clampf_local(
+                                numerator / (hf->fast_env_b_link + 0.0015f),
+                                0.0f, 1.0f)
+                            : 0.0f;
+                        const float b_control = hf_v2_soft_decision
+                            ? smoothstep01(b_raw) : b_raw;
+                        transient_b_control[0] = b_control;
+                        transient_b_control[1] = b_control;
+
+                        /* Shared guard makes HF B's stereo image move as one. */
+                        const float reference = hf->slow_env_a_link + 0.0005f;
+                        if (hf->slow_env_b_link > 0.75f * reference) {
+                            if (hf->slow_env_b_link >= 2.0f * reference) {
+                                hf_sib_guard[0] = hf_sib_guard[1] = 0.65f;
+                            } else {
+                                const float position = clampf_local(
+                                    (hf->slow_env_b_link / reference - 0.75f) / 1.25f,
+                                    0.0f, 1.0f);
+                                const float shaped = hf_v2_soft_decision
+                                    ? smoothstep01(position) : position;
+                                hf_sib_guard[0] = hf_sib_guard[1] =
+                                    1.0f - 0.35f * shaped;
+                            }
+                        }
+                    }
+                } else {
+                    for (unsigned ch = 0; ch < 2; ++ch) {
+                        const float a_raw = a_active
+                            ? clampf_local(
+                                (hf->fast_env_a[ch] - 1.25f * hf->slow_env_a[ch] - 0.0006f) /
+                                    (hf->fast_env_a[ch] + 0.0012f),
+                                0.0f, 1.0f)
+                            : 0.0f;
+                        transient_a_control[ch] = hf_v2_soft_decision
+                            ? smoothstep01(a_raw) : a_raw;
+
+                        if (b_active) {
+                            const float numerator =
+                                hf->fast_env_b[ch] - 1.30f * hf->slow_env_b[ch] - 0.0009f;
+                            const float b_raw = numerator > 0.0f
+                                ? clampf_local(
+                                    numerator / (hf->fast_env_b[ch] + 0.0015f),
+                                    0.0f, 1.0f)
+                                : 0.0f;
+                            transient_b_control[ch] = hf_v2_soft_decision
+                                ? smoothstep01(b_raw) : b_raw;
+
+                            /* Preserve the original per-channel sibling guard in L/R-local mode. */
+                            const float reference = hf->slow_env_a[ch] + 0.0005f;
+                            if (hf->slow_env_b[ch] > 0.75f * reference) {
+                                if (hf->slow_env_b[ch] >= 2.0f * reference) {
+                                    hf_sib_guard[ch] = 0.65f;
+                                } else {
+                                    const float position = clampf_local(
+                                        (hf->slow_env_b[ch] / reference - 0.75f) / 1.25f,
+                                        0.0f, 1.0f);
+                                    const float shaped = hf_v2_soft_decision
+                                        ? smoothstep01(position) : position;
+                                    hf_sib_guard[ch] = 1.0f - 0.35f * shaped;
+                                }
+                            }
+                        }
+                    }
                 }
-                const float transient_a_control = hf_v2_soft_decision
-                    ? smoothstep01(transient_a_raw) : transient_a_raw;
+
                 const float flux_gate_a = hf_v2_spectral_flux
                     ? (0.70f + 0.30f * clampf_local(hf->flux_env_a, 0.0f, 1.0f))
                     : 1.0f;
-
-                float transient_b_control = 0.0f;
-                float flux_gate_b = 1.0f;
-                float hf_sib_guard = 1.0f;
-                if (b_active) {
-                    const float abs_b_link = fmaxf(abs_b[0], abs_b[1]);
-                    float alpha = (abs_b_link > hf->fast_env_b_link)
-                        ? character_filters.hf_fast_attack_alpha
-                        : character_filters.hf_fast_release_alpha;
-                    hf->fast_env_b_link += alpha *
-                        (abs_b_link - hf->fast_env_b_link);
-                    alpha = (abs_b_link > hf->slow_env_b_link)
-                        ? character_filters.hf_slow_attack_alpha
-                        : character_filters.hf_slow_release_alpha;
-                    hf->slow_env_b_link += alpha *
-                        (abs_b_link - hf->slow_env_b_link);
-
-                    const float transient_b_fast = hf_v2_stereo_link
-                        ? hf->fast_env_b_link
-                        : fmaxf(hf->fast_env_b[0], hf->fast_env_b[1]);
-                    const float transient_b_slow = hf_v2_stereo_link
-                        ? hf->slow_env_b_link
-                        : fmaxf(hf->slow_env_b[0], hf->slow_env_b[1]);
-                    const float transient_b_numerator =
-                        transient_b_fast - 1.30f * transient_b_slow - 0.0009f;
-                    float transient_b_raw = 0.0f;
-                    if (transient_b_numerator > 0.0f) {
-                        transient_b_raw = clampf_local(
-                            transient_b_numerator / (transient_b_fast + 0.0015f),
-                            0.0f, 1.0f);
-                    }
-                    transient_b_control = hf_v2_soft_decision
-                        ? smoothstep01(transient_b_raw) : transient_b_raw;
-
-                    /* B's sibling guard uses the same detector topology as A. */
-                    const float sibling_a = hf_v2_stereo_link
-                        ? hf->slow_env_a_link
-                        : fmaxf(hf->slow_env_a[0], hf->slow_env_a[1]);
-                    const float sibling_b = hf_v2_stereo_link
-                        ? hf->slow_env_b_link
-                        : fmaxf(hf->slow_env_b[0], hf->slow_env_b[1]);
-                    const float reference = sibling_a + 0.0005f;
-                    if (sibling_b > 0.75f * reference) {
-                        if (sibling_b >= 2.0f * reference) {
-                            hf_sib_guard = 0.65f;
-                        } else {
-                            const float position = clampf_local(
-                                (sibling_b / reference - 0.75f) / 1.25f,
-                                0.0f, 1.0f);
-                            hf_sib_guard = 1.0f - 0.35f *
-                                (hf_v2_soft_decision
-                                    ? smoothstep01(position) : position);
-                        }
-                    }
-                    flux_gate_b = hf_v2_spectral_flux
-                        ? (0.70f + 0.30f * clampf_local(hf->flux_env_b, 0.0f, 1.0f))
-                        : 1.0f;
-                }
+                const float flux_gate_b = hf_v2_spectral_flux
+                    ? (0.70f + 0.30f * clampf_local(hf->flux_env_b, 0.0f, 1.0f))
+                    : 1.0f;
 
                 if (hf_v2_spectral_flux) {
                     hf_block_power_a += band_a[0] * band_a[0] +
@@ -3782,7 +3819,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     float y = x[ch];
                     if (a_active) {
-                        y += band_a[ch] * transient_a_control * hf->mix_a *
+                        y += band_a[ch] * transient_a_control[ch] * hf->mix_a *
                             0.09648f * flux_gate_a;
                     }
 
@@ -3800,8 +3837,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     }
 
                     if (b_active) {
-                        y += band_b[ch] * transient_b_control * hf->mix_b *
-                            0.05925f * hf_sib_guard * flux_gate_b;
+                        y += band_b[ch] * transient_b_control[ch] * hf->mix_b *
+                            0.05925f * hf_sib_guard[ch] * flux_gate_b;
                     }
 
                     if (ch == 0) yl = y;
