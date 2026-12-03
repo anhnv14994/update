@@ -3937,8 +3937,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
      * square between adjacent 352-frame blocks. The smoothed result gates
      * the next block, adding no FFT, allocation or extra sample-rate filter.
      */
-    if (hf_v2_spectral_flux &&
-        (character_hf_a_requested || character_hf_b_requested) && frames > 0U) {
+    if (hf_v2_spectral_flux && frames > 0U) {
         const float block_seconds = (float)frames / DSP_SAMPLE_RATE_HZ;
         const float flux_alpha = 1.0f - expf(-block_seconds / 0.024f);
         const float mean_a = hf_block_power_a / (2.0f * (float)frames);
