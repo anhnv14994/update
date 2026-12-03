@@ -3473,9 +3473,23 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 #if CONFIG_DSP_CHARACTER_PROFILE
                 const uint32_t residual_filter_cycles =
                     (uint32_t)(esp_cpu_get_cycle_count() - residual_filter_start);
-                if (active_stage_mask & DSP_CHARACTER_STAGE_1) {
+                const bool stage1_profile_active =
+                    (active_stage_mask & DSP_CHARACTER_STAGE_1) != 0U;
+                const bool stage2_profile_active =
+                    (active_stage_mask & DSP_CHARACTER_STAGE_2) != 0U;
+                if (stage1_profile_active && stage2_profile_active) {
+                    /*
+                     * The 15 Hz residual HPF processes the sum of both
+                     * stages. Split its measured cost evenly so the per-stage
+                     * diagnostics do not falsely charge all shared work to
+                     * Stage 1 and under-report Stage 2.
+                     */
+                    character_stage_cycles[0] += residual_filter_cycles / 2U;
+                    character_stage_cycles[1] +=
+                        residual_filter_cycles - residual_filter_cycles / 2U;
+                } else if (stage1_profile_active) {
                     character_stage_cycles[0] += residual_filter_cycles;
-                } else if (active_stage_mask & DSP_CHARACTER_STAGE_2) {
+                } else if (stage2_profile_active) {
                     character_stage_cycles[1] += residual_filter_cycles;
                 }
 #endif
