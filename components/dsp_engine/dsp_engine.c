@@ -3963,6 +3963,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     } else if (!hf_v2_spectral_flux) {
         s_character_hf_state.flux_env_a = 1.0f;
         s_character_hf_state.flux_env_b = 1.0f;
+        s_character_hf_state.prev_block_power_a = 0.0f;
+        s_character_hf_state.prev_block_power_b = 0.0f;
     }
 
 
