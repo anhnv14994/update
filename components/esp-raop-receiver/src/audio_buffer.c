@@ -36,8 +36,9 @@ static const char *TAG = "audio_buffer";
 #define MAX_PAD_US                (40 * 1000LL)
 #define SILENCE_CHUNK_FRAMES      352
 
-#define DRIFT_DEADBAND_US         (1 * 1000LL)
-#define DRIFT_MIN_INTERVAL_MS     125 /* compatibility path only */
+#define DRIFT_DEADBAND_US         (10 * 1000LL) /* legacy PCM16 compatibility */
+#define DRIFT_PI_DEADBAND_US       (1 * 1000LL)
+#define DRIFT_MIN_INTERVAL_MS     125
 #define DRIFT_EMA_SHIFT           6
 #define DRIFT_PI_KP_PPM_PER_MS    5.0f
 #define DRIFT_PI_KI_PPM_PER_MS_S  0.8f
@@ -181,9 +182,9 @@ static stereo_resampler_state_t s_resampler = {0};
  * Static work buffers
  * ======================================================================== */
 
-static uint8_t s_output_copy[OUTPUT_FRAME_MAX_SIZE];
-static uint8_t s_resampled_copy[OUTPUT_FRAME_MAX_SIZE];
-static uint8_t s_silence[SILENCE_CHUNK_FRAMES * FLOAT_FRAME_BYTES];
+static uint8_t s_output_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
+static uint8_t s_resampled_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
+static uint8_t s_silence[SILENCE_CHUNK_FRAMES * FLOAT_FRAME_BYTES] __attribute__((aligned(4)));
 
 /* ========================================================================
  * Ring helpers
@@ -355,7 +356,7 @@ static float drift_update_ppm(int64_t level_us, uint32_t now_ms)
     drift_last_update_ms = now_ms;
 
     float error_ms = (float)(I2S_LEAD_US - drift_ema_us) * 0.001f;
-    if (fabsf(error_ms) < (float)DRIFT_DEADBAND_US * 0.001f)
+    if (fabsf(error_ms) < (float)DRIFT_PI_DEADBAND_US * 0.001f)
         error_ms = 0.0f;
 
     drift_integral_ppm += error_ms * DRIFT_PI_KI_PPM_PER_MS_S *
@@ -1389,50 +1390,52 @@ static void audio_output_task(void *arg)
 
             write_silence_us(pad_us);
             start_us += pad_us;
-
-        } else {
+        } else if (!audio_buf.tap_cb) {
+            /* PCM16-only compatibility path retains the legacy correction. */
             int adj = 0;
-
 #if DRIFT_COMPENSATION_ENABLED
-            const uint32_t now_ms = (uint32_t)(current_us / 1000);
-            if (audio_buf.tap_cb) {
-                const float ppm = (dac_end_us != 0)
-                    ? drift_update_ppm(dac_end_us - current_us, now_ms)
-                    : 0.0f;
-                const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
-                const size_t output_capacity_frames =
-                    OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES;
-                const size_t output_frames = resample_stereo_f32(
-                    (const float *)(const void *)s_output_copy,
-                    input_frames,
-                    (float *)(void *)s_resampled_copy,
-                    output_capacity_frames,
-                    ppm);
-                if (output_frames > 0U) {
-                    out_len = output_frames * FLOAT_FRAME_BYTES;
-                    output_data = s_resampled_copy;
-                } else {
-                    have_frame = false;
-                }
-            } else if (dac_end_us != 0) {
-                adj = drift_step(dac_end_us - current_us, now_ms);
+            if (dac_end_us != 0) {
+                adj = drift_step(
+                    dac_end_us - current_us,
+                    (uint32_t)(current_us / 1000));
             }
 #endif
-
-            /* PCM16-only compatibility path. */
-            if (!audio_buf.tap_cb) {
-                if (adj > 0 &&
-                    out_len + PCM16_FRAME_BYTES <= OUTPUT_FRAME_MAX_SIZE) {
-                    memcpy(
-                        s_output_copy + out_len,
-                        s_output_copy + out_len - PCM16_FRAME_BYTES,
-                        PCM16_FRAME_BYTES);
-                    out_len += PCM16_FRAME_BYTES;
-                } else if (adj < 0 && out_len > PCM16_FRAME_BYTES) {
-                    out_len -= PCM16_FRAME_BYTES;
-                }
+            if (adj > 0 &&
+                out_len + PCM16_FRAME_BYTES <= OUTPUT_FRAME_MAX_SIZE) {
+                memcpy(
+                    s_output_copy + out_len,
+                    s_output_copy + out_len - PCM16_FRAME_BYTES,
+                    PCM16_FRAME_BYTES);
+                out_len += PCM16_FRAME_BYTES;
+            } else if (adj < 0 && out_len > PCM16_FRAME_BYTES) {
+                out_len -= PCM16_FRAME_BYTES;
             }
         }
+
+#if DRIFT_COMPENSATION_ENABLED
+        /* Advance fractional phase on every float block, including after PAD. */
+        if (audio_buf.tap_cb) {
+            const uint32_t now_ms = (uint32_t)(current_us / 1000);
+            const float ppm = (dac_end_us != 0)
+                ? drift_update_ppm(dac_end_us - current_us, now_ms)
+                : 0.0f;
+            const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
+            const size_t output_capacity_frames =
+                OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES;
+            const size_t output_frames = resample_stereo_f32(
+                (const float *)(const void *)s_output_copy,
+                input_frames,
+                (float *)(void *)s_resampled_copy,
+                output_capacity_frames,
+                ppm);
+            if (output_frames > 0U) {
+                out_len = output_frames * FLOAT_FRAME_BYTES;
+                output_data = s_resampled_copy;
+            } else {
+                have_frame = false;
+            }
+        }
+#endif
 
         /* -------------------------------------------------------------
          * Last flush check before I2S.
