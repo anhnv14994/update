@@ -294,7 +294,22 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <input type="range" min="0" max="100" step="1" value="0" id="characterHfBStrength">
         <div class="peq-subtitle">0–100% · tối đa +0.5 dB transient lift. Tăng để cymbal/tiếng gõ rõ attack hơn; quá cao dễ làm treble sắc hoặc splashy.</div>
       </div>
-      <div class="peq-subtitle">A/B độc lập. Tăng strength làm hiệu ứng transient rõ hơn, không phải treble shelf liên tục. Bắt đầu thấp; HF B có spectral guard nhẹ. Mix ramp 8 ms.</div>
+      <div class="peq-subtitle">A/B độc lập. Tăng strength làm hiệu ứng transient rõ hơn, không phải treble shelf liên tục. Mix ramp 8 ms.</div>
+
+      <div class="character-diag-title">HF V2 · hybrid detector controls · lưu theo preset</div>
+      <div class="feature">
+        <div class="feature-text"><div class="feature-name">Soft transient decision</div><div class="feature-info">ON = smoothstep C1 cho detector attack; OFF = raw/linear control. Không đổi filter band hay mức lift tối đa.</div></div>
+        <label class="switch"><input type="checkbox" id="characterHfSoftDecision" checked><span class="slider-toggle"></span></label>
+      </div>
+      <div class="feature">
+        <div class="feature-text"><div class="feature-name">Stereo-linked detector</div><div class="feature-info">ON = dùng detector/gain chung cho L/R để giữ chuyển động stereo đồng nhất. OFF = detector và sibling guard riêng từng kênh.</div></div>
+        <label class="switch"><input type="checkbox" id="characterHfStereoLink"><span class="slider-toggle"></span></label>
+      </div>
+      <div class="feature">
+        <div class="feature-text"><div class="feature-name">Block power-flux proxy</div><div class="feature-info">ON = đo mức tăng năng lượng dải A/B giữa hai block 352 mẫu; gate làm dịu tối đa 30% khi tín hiệu ổn định. Không FFT, có độ trễ điều khiển một block.</div></div>
+        <label class="switch"><input type="checkbox" id="characterHfSpectralFlux"><span class="slider-toggle"></span></label>
+      </div>
+      <div class="peq-subtitle">Mặc định benchmark: Soft ON, Stereo Link OFF, Block Flux OFF. Thử từng công tắc riêng trước, sau đó mới thử tổ hợp. HF Air H2 vẫn là nhánh harmonic riêng.</div>
 
       <div class="character-diag-title">HF harmonic refinement · lưu theo preset</div>
       <div class="band">
@@ -1354,6 +1369,12 @@ function renderCharacter(){
     !!c.dynamic_saturation_enabled;
   document.getElementById("characterHfAEnabled").checked = !!c.hf_a_enabled;
   document.getElementById("characterHfBEnabled").checked = !!c.hf_b_enabled;
+  document.getElementById("characterHfSoftDecision").checked =
+    c.hf_v2_soft_decision_enabled !== false;
+  document.getElementById("characterHfStereoLink").checked =
+    !!c.hf_v2_stereo_link_enabled;
+  document.getElementById("characterHfSpectralFlux").checked =
+    !!c.hf_v2_spectral_flux_enabled;
   document.getElementById("dynamicLoudnessEnabled").checked =
     !!(state && state.dynamic_loudness_enabled);
   const bassMaxDb = Math.max(0, Math.min(5, Number((state && state.dynamic_bass_max_db) ?? 4)));
@@ -1470,7 +1491,10 @@ function characterHfPayload(){
     hf_a_enabled: document.getElementById("characterHfAEnabled").checked,
     hf_b_enabled: document.getElementById("characterHfBEnabled").checked,
     hf_a_strength_pct: Number(document.getElementById("characterHfAStrength").value),
-    hf_b_strength_pct: Number(document.getElementById("characterHfBStrength").value)
+    hf_b_strength_pct: Number(document.getElementById("characterHfBStrength").value),
+    hf_v2_soft_decision_enabled: document.getElementById("characterHfSoftDecision").checked,
+    hf_v2_stereo_link_enabled: document.getElementById("characterHfStereoLink").checked,
+    hf_v2_spectral_flux_enabled: document.getElementById("characterHfSpectralFlux").checked
   };
 }
 
@@ -1492,7 +1516,10 @@ function scheduleCharacterHFUpdate(){
 
 [
   ["characterHfAEnabled", "HF A"],
-  ["characterHfBEnabled", "HF B"]
+  ["characterHfBEnabled", "HF B"],
+  ["characterHfSoftDecision", "Soft Decision"],
+  ["characterHfStereoLink", "Stereo Link"],
+  ["characterHfSpectralFlux", "Block Flux"]
 ].forEach(([id, label]) => {
   document.getElementById(id).addEventListener("change", async e => {
     await updateCharacterHF();
