@@ -325,11 +325,12 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="peq-subtitle">Khi bật, DSP ước lượng mức nghe từ AirPlay volume × master preset so với điểm SPL đã hiệu chuẩn. Đường bù bass quanh 110 Hz chỉ tăng, tối đa theo thanh kéo; treble quanh 11 kHz tăng khi nghe nhỏ và dịu xuống khi nghe lớn. Mô hình dựa trên contour ISO 226:2023 cho tone thuần, được giới hạn cho nhạc thực tế; không thay thế đo đáp tuyến loa/phòng. ON/OFF, bass limit và điểm hiệu chuẩn được lưu riêng theo từng preset.</div>
 
       <div class="character-diag-title">Processing time · µs per 352-sample frame</div>
-      <div class="peq-subtitle">Cycle-counter elapsed time; may include scheduler preemption, so compare relative stage cost.</div>
+      <div class="peq-subtitle">Cycle-counter elapsed time; may include scheduler preemption. The total is the sum of measured Character stages and HF work, excluding small shared loop/control overhead.</div>
       <div class="exciter-note">
         Character Stage 1: <strong id="charStage1Stats">0 / 0 µs</strong><br>
         Character Stage 2: <strong id="charStage2Stats">0 / 0 µs</strong><br>
         HF A/B + Air H2: <strong id="charHfStats">0 / 0 µs</strong><br>
+        Character measured total: <strong id="charTotalStats">0 µs avg</strong><br>
         <span id="charDiagBlocks">0 measured frames</span>
       </div>
 
@@ -1573,6 +1574,10 @@ function renderCharacterDiagnostics(d){
     `${Number(avg[1] || 0)} / ${Number(max[1] || 0)} µs avg / max`;
   document.getElementById("charHfStats").textContent =
     `${Number(avg[2] || 0)} / ${Number(max[2] || 0)} µs avg / max`;
+  const characterTotalAvg =
+    Number(avg[0] || 0) + Number(avg[1] || 0) + Number(avg[2] || 0);
+  document.getElementById("charTotalStats").textContent =
+    `${characterTotalAvg} µs avg / block`;
   document.getElementById("charDiagBlocks").textContent =
     `${Number(d.blocks || 0)} measured audio frames · ${Number(d.cpu_mhz || 0)} MHz`;
 
