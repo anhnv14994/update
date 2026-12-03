@@ -1459,8 +1459,8 @@ static void audio_output_task(void *arg)
                 "dsp_wait=%u "
                 "dsp_drop=%u "
                 "dma_lead=%d ms "
-                "drift+=%u "
-                "drift-=%u "
+                "servo_up=%u "
+                "servo_down=%u "
                 "ema=%d ms",
                 underruns,
                 pads,
