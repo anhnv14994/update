@@ -199,9 +199,10 @@ static void start_ap_mode(void)
     };
     ESP_ERROR_CHECK(esp_wifi_set_country(&country));
 
-    ESP_LOGI(TAG, "Starting AP with SSID: '%s' (len=%d), Password: (len=%d)",
-             (char*)wifi_config.ap.ssid, wifi_config.ap.ssid_len,
-             (char*)wifi_config.ap.password, strlen((char*)wifi_config.ap.password));
+    ESP_LOGI(TAG, "Starting AP with SSID: '%s' (len=%u), password length=%u",
+             (char *)wifi_config.ap.ssid,
+             (unsigned)wifi_config.ap.ssid_len,
+             (unsigned)strlen((char *)wifi_config.ap.password));
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));

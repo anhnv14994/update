@@ -1,0 +1,32 @@
+name: ESP-IDF build
+
+on:
+  push:
+    branches:
+      - v7.0-dsp-float-pipeline
+  pull_request:
+    branches:
+      - v6-9-ios18-dsp-ui
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-esp32s3:
+    name: ESP32-S3 / ESP-IDF 5.2
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.2
+          target: esp32s3
+          path: .
+          command: idf.py -D SDKCONFIG_DEFAULTS=sdkconfig.defaults build

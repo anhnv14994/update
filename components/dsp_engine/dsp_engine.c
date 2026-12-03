@@ -28,6 +28,9 @@ static const char *TAG = "dsp_engine";
  * ============================================================ */
 
 #define DSP_SAMPLE_RATE_HZ   44100.0f
+#define DSP_MAX_PCM_FRAMES   (DSP_SCRATCH_MAX_BYTES / 4U)
+#define DSP_MAX_PCM_FLOATS   (DSP_MAX_PCM_FRAMES * 2U)
+#define DSP_PEQ_SMOOTH_ALPHA 0.002830453811f /* 8 ms coefficient glide at 44.1 kHz. */
 
 /* Fixed subsonic protection: 4th-order Butterworth HPF, always active. */
 #define DSP_SUBSONIC_HPF_HZ       30.0f
@@ -165,6 +168,12 @@ static float s_peq_state[DSP_NUM_STAGES][4]; /* w0L,w1L,w0R,w1R */
 #else
 static biquad_state_t s_state[DSP_NUM_STAGES][2];
 #endif
+
+static biquad_coef_t s_peq_smooth_coefs[DSP_NUM_STAGES];
+static bool s_peq_smooth_initialized = false;
+
+/* Compatibility-only staging area; the live RAOP path uses float32 directly. */
+static float s_legacy_float[DSP_MAX_PCM_FLOATS];
 
 /* Two cascaded 2nd-order sections form a 4th-order Butterworth HPF. */
 static biquad_coef_t  s_subsonic_hpf_coefs[2];
@@ -1071,6 +1080,8 @@ static void reset_stream_processing_state(void)
 #else
     memset(s_state, 0, sizeof(s_state));
 #endif
+    memset(s_peq_smooth_coefs, 0, sizeof(s_peq_smooth_coefs));
+    s_peq_smooth_initialized = false;
     memset(s_subsonic_hpf_state, 0, sizeof(s_subsonic_hpf_state));
     reset_character_states();
     memset(&s_output_state, 0, sizeof(s_output_state));
@@ -2668,26 +2679,12 @@ esp_err_t dsp_engine_get_character_diagnostics(dsp_character_diagnostics_t *out)
  * Audio processing
  * ============================================================ */
 
-static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
-    const uint8_t *pcm_in,
-    uint8_t *pcm_out,
-    size_t len_bytes,
-    size_t *out_len)
+static void IRAM_ATTR dsp_engine_process_f32_internal(
+    float *samples,
+    size_t frames)
 {
-    if (!out_len)
-        return pcm_in;
-
-
-    *out_len =
-        len_bytes;
-
-
-    if (!pcm_in ||
-        len_bytes < 4 ||
-        (len_bytes & 0x03) != 0) {
-
-        return pcm_in;
-    }
+    if (!samples || frames == 0U)
+        return;
 
     if (atomic_exchange_explicit(
             &s_stream_reset_requested, false, memory_order_acq_rel)) {
@@ -2724,7 +2721,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     } cached;
 
     if (!s_lock)
-        return pcm_in;
+        return;
 
     if (xSemaphoreTake(s_lock, 0) == pdTRUE) {
         cached.enabled = s_enabled;
@@ -2742,7 +2739,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         xSemaphoreGive(s_lock);
     } else if (!cached.valid) {
         /* Startup contention: pass this first frame through rather than wait. */
-        return pcm_in;
+        return;
     }
 
     enabled = cached.enabled;
@@ -2826,14 +2823,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
          * low-volume compensation active in global bypass. AirPlay volume
          * is applied after Stereo Spatial by the final I2S output stage.
          */
-        int16_t *bypass_out = (int16_t *)(pcm_out ? pcm_out : s_scratch);
-        if (!pcm_out) {
-            if (!s_scratch || len_bytes > s_scratch_len)
-                return pcm_in;
-            memcpy(bypass_out, pcm_in, len_bytes);
-        }
-
-        const size_t bypass_frames = len_bytes / 4U;
+        float *bypass_out = samples;
+        const size_t bypass_frames = frames;
         const bool loudness_active =
             fabsf(target_loudness_bass - 1.0f) > 0.0001f ||
             fabsf(target_loudness_treble - 1.0f) > 0.0001f ||
@@ -2848,8 +2839,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     (target_loudness_treble - s_output_state.treble_gain);
             }
 
-            float left = (float)bypass_out[frame * 2U] * (1.0f / 32768.0f);
-            float right = (float)bypass_out[frame * 2U + 1U] * (1.0f / 32768.0f);
+            float left = bypass_out[frame * 2U];
+            float right = bypass_out[frame * 2U + 1U];
 
             left = subsonic_hpf_process_sample(left, 0U);
             right = subsonic_hpf_process_sample(right, 1U);
@@ -2902,8 +2893,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
             left = clampf_local(left, -0.985f, 0.985f);
             right = clampf_local(right, -0.985f, 0.985f);
-            bypass_out[frame * 2U] = float_to_pcm16_rounded(left);
-            bypass_out[frame * 2U + 1U] = float_to_pcm16_rounded(right);
+            bypass_out[frame * 2U] = left;
+            bypass_out[frame * 2U + 1U] = right;
         }
 
         if (fabsf(target_loudness_bass - 1.0f) < 0.0001f &&
@@ -2916,7 +2907,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             s_output_state.filter_initialized[1] = false;
         }
 
-        return pcm_out ? pcm_out : s_scratch;
+        return;
     }
 
 
@@ -2931,53 +2922,26 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     const bool diag_detail = (diag_feature_mask & DSP_CHARACTER_FEATURE_DETAIL) != 0;
     const bool diag_drive = (diag_feature_mask & DSP_CHARACTER_FEATURE_DRIVE) != 0;
 
-    const size_t frames =
-        len_bytes / 4;
-
-
-    const size_t required =
-        len_bytes;
-
-
-    /*
-     * Scratch buffer.
-     */
-
-    if (!pcm_out && (!s_scratch || required > s_scratch_len)) {
-        ESP_LOGE(
-            TAG,
-            "PCM frame exceeds preallocated DSP scratch: %u > %u",
-            (unsigned)required,
-            (unsigned)s_scratch_len
-        );
-        return pcm_in;
-    }
-
-
-#if !CONFIG_DSP_PEQ_USE_ESP_DSP && !CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
-    const int16_t *in =
-        (const int16_t *)pcm_in;
+#if CONFIG_DSP_PEQ_USE_ESP_DSP || CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
+    if (frames > DSP_MAX_PCM_FRAMES)
+        return;
 #endif
 
-    /*
-     * Phase 2: the pipeline tap may supply its DSP-ring frame as the
-     * destination. In-place operation removes the scratch-to-frame copy.
-     * The legacy API still uses s_scratch and keeps its original semantics.
-     */
-    int16_t *out =
-        (int16_t *)(pcm_out ? pcm_out : s_scratch);
+#if !CONFIG_DSP_PEQ_USE_ESP_DSP && !CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
+    if (!s_peq_smooth_initialized) {
+        memcpy(s_peq_smooth_coefs, coefs, sizeof(s_peq_smooth_coefs));
+        s_peq_smooth_initialized = true;
+    }
+#endif
 
 #if CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
-    if (frames > DSP_PEQ_MAX_FRAMES) {
-        return pcm_in;
-    }
+    if (frames > DSP_PEQ_MAX_FRAMES)
+        return;
 
-    /* PCM16 -> planar float channels. */
-    const int16_t *pcm_samples = (const int16_t *)pcm_in;
-    const float pcm_scale = 1.0f / 32768.0f;
+    /* Float32 -> planar arrays only for this opt-in experimental backend. */
     for (size_t frame = 0; frame < frames; ++frame) {
-        s_peq_left[frame] = (float)pcm_samples[frame * 2U] * pcm_scale;
-        s_peq_right[frame] = (float)pcm_samples[frame * 2U + 1U] * pcm_scale;
+        s_peq_left[frame] = samples[frame * 2U];
+        s_peq_right[frame] = samples[frame * 2U + 1U];
     }
 
     /*
@@ -2991,20 +2955,17 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             coeff, s_peq_state[stage][0]) != ESP_OK ||
             dsps_biquad_f32(s_peq_right, s_peq_right, (int)frames,
                             coeff, s_peq_state[stage][1]) != ESP_OK) {
-            return pcm_in;
+            return;
         }
     }
 #elif CONFIG_DSP_PEQ_USE_ESP_DSP
     if ((frames * 2U) > DSP_PEQ_MAX_FLOATS) {
-        return pcm_in;
+        return;
     }
 
-    /* PCM16 -> interleaved float once per block. */
-    const int16_t *pcm_samples = (const int16_t *)pcm_in;
-    const float pcm_scale = 1.0f / 32768.0f;
-    for (size_t sample = 0; sample < frames * 2U; ++sample) {
-        s_peq_interleaved[sample] = (float)pcm_samples[sample] * pcm_scale;
-    }
+    /* Float32 -> interleaved scratch for the opt-in ESP-DSP backend. */
+    for (size_t sample = 0; sample < frames * 2U; ++sample)
+        s_peq_interleaved[sample] = samples[sample];
 
     /*
      * Run the complete PEQ cascade block-wise. ESP-DSP's stereo kernel
@@ -3019,7 +2980,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (int)frames,
                 (float *)&coefs[stage],
                 s_peq_state[stage]) != ESP_OK) {
-            return pcm_in;
+            return;
         }
     }
 #endif
@@ -3203,12 +3164,20 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         float yl = s_peq_interleaved[i * 2U];
         float yr = s_peq_interleaved[i * 2U + 1U];
 #else
-        float yl = (float)in[i * 2U] * (1.0f / 32768.0f);
-        float yr = (float)in[i * 2U + 1U] * (1.0f / 32768.0f);
+        float yl = samples[i * 2U];
+        float yr = samples[i * 2U + 1U];
 
-        /* Native transposed DF-II PEQ cascade (reference backend). */
+        /* Native transposed DF-II PEQ cascade with continuous coefficient glide. */
         for (uint8_t stage = 0; stage < num_stages; ++stage) {
-            const biquad_coef_t *c = &coefs[stage];
+            biquad_coef_t *c = &s_peq_smooth_coefs[stage];
+            const biquad_coef_t *target = &coefs[stage];
+
+            c->b0 += DSP_PEQ_SMOOTH_ALPHA * (target->b0 - c->b0);
+            c->b1 += DSP_PEQ_SMOOTH_ALPHA * (target->b1 - c->b1);
+            c->b2 += DSP_PEQ_SMOOTH_ALPHA * (target->b2 - c->b2);
+            c->a1 += DSP_PEQ_SMOOTH_ALPHA * (target->a1 - c->a1);
+            c->a2 += DSP_PEQ_SMOOTH_ALPHA * (target->a2 - c->a2);
+
             yl = biquad_process_sample(yl, c, &s_state[stage][0]);
             yr = biquad_process_sample(yr, c, &s_state[stage][1]);
         }
@@ -3606,8 +3575,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         yr = clampf_local(yr, -0.985f, 0.985f);
 
 
-        out[i * 2] = float_to_pcm16_rounded(yl);
-        out[i * 2 + 1] = float_to_pcm16_rounded(yr);
+        samples[i * 2U] = yl;
+        samples[i * 2U + 1U] = yr;
     }
 
 
@@ -3651,25 +3620,61 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     }
 #endif
 
-    return pcm_out ? pcm_out : s_scratch;
+    return;
 }
 
-/* Compatibility API: retain the original non-mutating scratch-buffer path. */
+/* Float32 real-time path used by the V7.0 RAOP pipeline. */
+void dsp_engine_process_f32_inplace(float *samples, size_t frames)
+{
+    dsp_engine_process_f32_internal(samples, frames);
+}
+
+/* Compatibility API: PCM16 callers are staged through one float conversion. */
 const uint8_t *dsp_engine_process(
     const uint8_t *pcm_in,
     size_t len_bytes,
     size_t *out_len)
 {
-    return dsp_engine_process_internal(
-        pcm_in, NULL, len_bytes, out_len);
+    if (!out_len)
+        return pcm_in;
+
+    *out_len = len_bytes;
+    if (!pcm_in || len_bytes < 4U || (len_bytes & 0x03U) != 0U)
+        return pcm_in;
+
+    const size_t frames = len_bytes / 4U;
+    if (frames > DSP_MAX_PCM_FRAMES || !s_scratch || len_bytes > s_scratch_len)
+        return pcm_in;
+
+    const int16_t *input = (const int16_t *)(const void *)pcm_in;
+    for (size_t sample = 0; sample < frames * 2U; ++sample)
+        s_legacy_float[sample] = (float)input[sample] * (1.0f / 32768.0f);
+
+    dsp_engine_process_f32_internal(s_legacy_float, frames);
+
+    int16_t *output = (int16_t *)(void *)s_scratch;
+    for (size_t sample = 0; sample < frames * 2U; ++sample)
+        output[sample] = float_to_pcm16_rounded(s_legacy_float[sample]);
+
+    return s_scratch;
 }
 
-/* Real-time pipeline API: process the writable DSP-ring frame in-place. */
-void dsp_engine_process_inplace(
-    uint8_t *pcm,
-    size_t len_bytes)
+/* Compatibility in-place PCM16 API. The RAOP fast path does not use this adapter. */
+void dsp_engine_process_inplace(uint8_t *pcm, size_t len_bytes)
 {
-    size_t out_len = len_bytes;
-    (void)dsp_engine_process_internal(
-        pcm, pcm, len_bytes, &out_len);
+    if (!pcm || len_bytes < 4U || (len_bytes & 0x03U) != 0U)
+        return;
+
+    const size_t frames = len_bytes / 4U;
+    if (frames > DSP_MAX_PCM_FRAMES)
+        return;
+
+    int16_t *samples = (int16_t *)(void *)pcm;
+    for (size_t sample = 0; sample < frames * 2U; ++sample)
+        s_legacy_float[sample] = (float)samples[sample] * (1.0f / 32768.0f);
+
+    dsp_engine_process_f32_internal(s_legacy_float, frames);
+
+    for (size_t sample = 0; sample < frames * 2U; ++sample)
+        samples[sample] = float_to_pcm16_rounded(s_legacy_float[sample]);
 }

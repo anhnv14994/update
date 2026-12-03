@@ -97,6 +97,7 @@ typedef struct {
 
     biquad_state_t apf[SS_APF_STAGES];
 
+    float limiter_gain;
 } stereo_spatial_runtime_t;
 
 
@@ -502,7 +503,7 @@ stereo_spatial_init(uint32_t sample_rate)
         0,
         sizeof(ctx->runtime)
     );
-
+    ctx->runtime.limiter_gain = 1.0f;
 
     ctx->work_capacity = SS_INITIAL_BLOCK_FRAMES;
 
@@ -718,10 +719,11 @@ void stereo_spatial_request_stream_reset(stereo_spatial_ctx_t *ctx)
     }
 }
 
-void IRAM_ATTR stereo_spatial_process_i16(
+static void IRAM_ATTR stereo_spatial_process_internal(
     stereo_spatial_ctx_t *ctx,
-    int16_t *buffer,
-    size_t frames)
+    void *buffer,
+    size_t frames,
+    bool float_buffer)
 {
     if (!ctx || !buffer || frames == 0)
         return;
@@ -729,6 +731,7 @@ void IRAM_ATTR stereo_spatial_process_i16(
     if (atomic_exchange_explicit(
             &ctx->stream_reset_requested, false, memory_order_acq_rel)) {
         memset(&ctx->runtime, 0, sizeof(ctx->runtime));
+        ctx->runtime.limiter_gain = 1.0f;
     }
 
     /*
@@ -787,6 +790,8 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
     float *mid  = ctx->work_l;
     float *side = ctx->work_r;
+    float *samples_f32 = (float *)buffer;
+    int16_t *samples_i16 = (int16_t *)buffer;
 
 
     /* ========================================================
@@ -797,11 +802,13 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
     for (size_t i = 0; i < frames; ++i) {
 
-        const float l =
-            (float)buffer[i * 2 + 0] * inv32768;
+        const float l = float_buffer
+            ? samples_f32[i * 2 + 0]
+            : (float)samples_i16[i * 2 + 0] * inv32768;
 
-        const float r =
-            (float)buffer[i * 2 + 1] * inv32768;
+        const float r = float_buffer
+            ? samples_f32[i * 2 + 1]
+            : (float)samples_i16[i * 2 + 1] * inv32768;
 
         mid[i]  = 0.5f * (l + r);
         side[i] = 0.5f * (l - r);
@@ -915,20 +922,53 @@ void IRAM_ATTR stereo_spatial_process_i16(
         float r = m - s;
 
         /*
-        * Linked safety ceiling. Keep L/R ratio intact if the
-        * Side EQ or decorrelator creates an over-range peak.
-        */
+         * Stereo-linked output limiter after Side EQ/decorrelation.
+         * Attack is immediate; release is smoothed to avoid gain chatter.
+         * One shared gain preserves L/R balance.
+         */
         const float peak = fmaxf(fabsf(l), fabsf(r));
-        if (peak > 0.999969f) {
-            const float linked_gain = 0.999969f / peak;
-            l *= linked_gain;
-            r *= linked_gain;
+        const float knee = 0.965f;
+        const float ceiling = 0.985f;
+        float target_gain = 1.0f;
+        if (peak > knee) {
+            const float over = peak - knee;
+            const float limited_peak =
+                knee + over / (1.0f + over / (ceiling - knee));
+            target_gain = limited_peak / peak;
         }
 
-        buffer[i * 2 + 0] =
-            float_to_i16(l * 32768.0f);
+        if (target_gain < ctx->runtime.limiter_gain) {
+            ctx->runtime.limiter_gain = target_gain;
+        } else {
+            ctx->runtime.limiter_gain +=
+                0.0015f * (target_gain - ctx->runtime.limiter_gain);
+        }
 
-        buffer[i * 2 + 1] =
-            float_to_i16(r * 32768.0f);
+        l *= ctx->runtime.limiter_gain;
+        r *= ctx->runtime.limiter_gain;
+
+        if (float_buffer) {
+            samples_f32[i * 2 + 0] = l;
+            samples_f32[i * 2 + 1] = r;
+        } else {
+            samples_i16[i * 2 + 0] = float_to_i16(l * 32768.0f);
+            samples_i16[i * 2 + 1] = float_to_i16(r * 32768.0f);
+        }
     }
+}
+
+void IRAM_ATTR stereo_spatial_process_i16(
+    stereo_spatial_ctx_t *ctx,
+    int16_t *buffer,
+    size_t frames)
+{
+    stereo_spatial_process_internal(ctx, buffer, frames, false);
+}
+
+void IRAM_ATTR stereo_spatial_process_f32(
+    stereo_spatial_ctx_t *ctx,
+    float *buffer,
+    size_t frames)
+{
+    stereo_spatial_process_internal(ctx, buffer, frames, true);
 }

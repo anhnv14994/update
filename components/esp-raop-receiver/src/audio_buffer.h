@@ -4,11 +4,11 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-// Audio output callback - called when audio needs to be written to hardware
-typedef void (*audio_output_callback_t)(const uint8_t *data, size_t len, void *user_ctx);
+// Audio output callback - normalized interleaved stereo float32.
+typedef void (*audio_output_callback_t)(float *samples, size_t frames, void *user_ctx);
 
-// PCM tap callback - called with audio data at the moment it is sent to hardware
-typedef void (*audio_pcm_tap_cb_t)(const uint8_t *data, size_t len, void *user_ctx);
+// Float DSP tap - mutable normalized interleaved stereo float32.
+typedef void (*audio_pcm_tap_cb_t)(float *samples, size_t frames, void *user_ctx);
 
 // Initialize the audio buffer with output callback
 void audio_buffer_init(audio_output_callback_t output_cb, void *user_ctx,

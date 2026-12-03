@@ -30,43 +30,35 @@ static httpd_handle_t web_server = NULL;
 static raop_handle_t *raop_handle = NULL;
 static struct udp_pcb *dns_pcb = NULL;
 
-// PCM tap runs PEQ + Analog Character + subsonic HPF + preset master in float,
-// then quantizes to PCM16 with TPDF dither. Stereo Spatial follows in PCM16;
-// final AirPlay volume is ramped and dithered at its PCM16 output boundary.
-// RAOP buffers decoded full-scale PCM so volume does not precede Character.
+// ALAC decodes to PCM16 once; all subsequent DSP, Spatial and output stages
+// remain float32 until the single final PCM24 I2S quantization.
 stereo_spatial_ctx_t *g_stereo_ctx = NULL;
 
 
 static void dsp_pcm_callback(
-    const uint8_t *data,
-    size_t len,
+    float *samples,
+    size_t frames,
     void *user_ctx)
 {
     (void)user_ctx;
-
-    /*
-     * audio_buffer passes the writable DSP-ring frame here.
-     * Process it directly: no scratch-to-frame memcpy on the hot path.
-     * The callback type is const for API compatibility with older users.
-     */
-    if (data && len >= 4) {
-        dsp_engine_process_inplace((uint8_t *)data, len);
-    }
+    if (samples && frames > 0U)
+        dsp_engine_process_f32_inplace(samples, frames);
 }
 
-static void audio_output_callback(const uint8_t *data, size_t len, void *user_data)
+static void audio_output_callback(
+    float *samples,
+    size_t frames,
+    void *user_data)
 {
-    // Dữ liệu 'data' đã được dsp_pcm_callback xử lý hoàn tất tại audio_dsp_task
-    size_t out_len = len;
+    (void)user_data;
+    if (!samples || frames == 0U)
+        return;
 
-    // 1. Process Stereo Spatial (nếu bật)
-    if (g_stereo_ctx && data) {
-        size_t frames = out_len / (sizeof(int16_t) * 2);
-        stereo_spatial_process_i16(g_stereo_ctx, (int16_t *)(uintptr_t)data, frames);
-    }
+    /* Spatial runs in-place on the float32 output frame. */
+    if (g_stereo_ctx)
+        stereo_spatial_process_f32(g_stereo_ctx, samples, frames);
 
-    // 2. Xuất thẳng ra I2S
-    i2s_output_write(data, out_len);
+    i2s_output_write_f32(samples, frames);
 }
 
 static float raop_volume_to_linear_gain(float volume)
@@ -249,7 +241,7 @@ void app_main(void)
 {
     esp_err_t ret;
 
-    ESP_LOGI(TAG, "ESP AirPlay Receiver starting...");
+    ESP_LOGI(TAG, "ESP AirPlay Receiver V7.0 starting...");
 
     // Initialize NVS
     ret = nvs_flash_init();
