@@ -22,8 +22,13 @@ static const char *TAG = "audio_buffer";
  * ======================================================================== */
 
 #define BUFFER_FRAMES             384
-#define MAX_FRAME_SIZE            2048
-#define SAMPLE_RATE_HZ            44100
+#define MAX_FRAME_SIZE            2048U /* Raw decoded PCM16 bytes. */
+#define SAMPLE_RATE_HZ            44100U
+#define MAX_FRAME_FRAMES          (MAX_FRAME_SIZE / 4U)
+#define MAX_FRAME_FLOATS          (MAX_FRAME_FRAMES * 2U)
+#define MAX_OUTPUT_FRAMES         (MAX_FRAME_FRAMES + 2U)
+#define DRIFT_ADJUST_PPM           180.0f
+#define DRIFT_MAX_PPM              250.0f
 
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
@@ -63,8 +68,8 @@ typedef struct {
 } audio_frame_t;
 
 typedef struct {
-    uint8_t  data[MAX_FRAME_SIZE];
-    size_t   len;
+    float    samples[MAX_FRAME_FLOATS];
+    size_t   frames;
     uint32_t playtime;
 } dsp_frame_t;
 
@@ -163,8 +168,9 @@ static uint32_t drift_drops = 0;
  * Static work buffers
  * ======================================================================== */
 
-static uint8_t s_output_copy[MAX_FRAME_SIZE];
-static uint8_t s_silence[SILENCE_CHUNK_FRAMES * 4];
+static float s_output_copy[MAX_FRAME_FLOATS];
+static float s_resampled_copy[MAX_OUTPUT_FRAMES * 2U];
+static float s_silence[SILENCE_CHUNK_FRAMES * 2U];
 
 /* ========================================================================
  * Ring helpers
@@ -220,9 +226,9 @@ static inline uint32_t dsp_ring_count(uint32_t r, uint32_t w)
  * Time helpers
  * ======================================================================== */
 
-static inline int64_t frame_us(size_t bytes)
+static inline int64_t frames_to_us(size_t frames)
 {
-    return ((int64_t)(bytes / 4) * 1000000LL) / SAMPLE_RATE_HZ;
+    return ((int64_t)frames * 1000000LL) / SAMPLE_RATE_HZ;
 }
 
 static inline uint32_t gettime_ms(void)
@@ -277,34 +283,124 @@ static bool consume_skip_one(void)
  * Drift
  * ======================================================================== */
 
-static int drift_step(int64_t level_us, uint32_t now_ms)
+/*
+ * Asynchronous sample-rate servo.
+ *
+ * The old path inserted or removed a PCM sample at one point in a packet.
+ * This path steers a fractional resampler by a bounded amount instead, so
+ * clock correction is distributed continuously and never creates a hard
+ * sample discontinuity.
+ */
+static float s_resample_ratio = 1.0f;
+static float s_resample_target_ratio = 1.0f;
+static float s_resample_phase = 0.0f;
+static float s_resample_history[2][2] = {{0.0f}};
+static bool s_resample_history_valid = false;
+
+static void resampler_reset(void)
+{
+    s_resample_ratio = 1.0f;
+    s_resample_target_ratio = 1.0f;
+    s_resample_phase = 0.0f;
+    memset(s_resample_history, 0, sizeof(s_resample_history));
+    s_resample_history_valid = false;
+    drift_ema_us = 0;
+    drift_ema_init = false;
+    drift_last_adjust_ms = 0;
+    drift_inserts = 0;
+    drift_drops = 0;
+}
+
+static void drift_update(int64_t lead_us, uint32_t now_ms)
 {
     if (!drift_ema_init) {
-        drift_ema_us = level_us;
+        drift_ema_us = lead_us;
         drift_ema_init = true;
     } else {
-        drift_ema_us +=
-            (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
+        drift_ema_us += (lead_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
     }
 
-    if ((uint32_t)(now_ms - drift_last_adjust_ms) <
-        DRIFT_MIN_INTERVAL_MS) {
-        return 0;
-    }
-
-    if (drift_ema_us < I2S_LEAD_US - DRIFT_DEADBAND_US) {
+    if ((uint32_t)(now_ms - drift_last_adjust_ms) >= DRIFT_MIN_INTERVAL_MS) {
         drift_last_adjust_ms = now_ms;
-        drift_inserts++;
-        return +1;
+        if (drift_ema_us < I2S_LEAD_US - DRIFT_DEADBAND_US) {
+            s_resample_target_ratio = 1.0f + DRIFT_ADJUST_PPM * 1.0e-6f;
+            drift_inserts++;
+        } else if (drift_ema_us > I2S_LEAD_US + DRIFT_DEADBAND_US) {
+            s_resample_target_ratio = 1.0f - DRIFT_ADJUST_PPM * 1.0e-6f;
+            drift_drops++;
+        } else {
+            s_resample_target_ratio = 1.0f;
+        }
     }
 
-    if (drift_ema_us > I2S_LEAD_US + DRIFT_DEADBAND_US) {
-        drift_last_adjust_ms = now_ms;
-        drift_drops++;
-        return -1;
+    s_resample_ratio += 0.035f * (s_resample_target_ratio - s_resample_ratio);
+    const float min_ratio = 1.0f - DRIFT_MAX_PPM * 1.0e-6f;
+    const float max_ratio = 1.0f + DRIFT_MAX_PPM * 1.0e-6f;
+    if (s_resample_ratio < min_ratio) s_resample_ratio = min_ratio;
+    if (s_resample_ratio > max_ratio) s_resample_ratio = max_ratio;
+}
+
+static inline float resampler_sample_at(
+    const float *input, size_t frames, int index, unsigned channel)
+{
+    if (index < 0) {
+        if (!s_resample_history_valid)
+            return input[channel];
+        return s_resample_history[index == -1 ? 1 : 0][channel];
+    }
+    if ((size_t)index >= frames)
+        return input[(frames - 1U) * 2U + channel];
+    return input[(size_t)index * 2U + channel];
+}
+
+/* Four-point Catmull-Rom interpolation with fractional phase carried per block. */
+static size_t resample_float_block(
+    const float *input, size_t input_frames,
+    float *output, size_t output_capacity)
+{
+    if (!input || !output || input_frames == 0U)
+        return 0U;
+
+    const float source_step = 1.0f / s_resample_ratio;
+    float source_position = s_resample_phase;
+    size_t output_frames = 0U;
+
+    while (source_position < (float)input_frames &&
+           output_frames < output_capacity) {
+        const int index = (int)source_position;
+        const float t = source_position - (float)index;
+        const float t2 = t * t;
+        const float t3 = t2 * t;
+
+        for (unsigned ch = 0; ch < 2U; ++ch) {
+            const float p0 = resampler_sample_at(input, input_frames, index - 1, ch);
+            const float p1 = resampler_sample_at(input, input_frames, index, ch);
+            const float p2 = resampler_sample_at(input, input_frames, index + 1, ch);
+            const float p3 = resampler_sample_at(input, input_frames, index + 2, ch);
+
+            output[output_frames * 2U + ch] = 0.5f * (
+                2.0f * p1 +
+                (-p0 + p2) * t +
+                (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+                (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
+        }
+        output_frames++;
+        source_position += source_step;
     }
 
-    return 0;
+    s_resample_phase = source_position - (float)input_frames;
+    if (s_resample_phase < 0.0f || s_resample_phase >= 1.01f)
+        s_resample_phase = 0.0f;
+
+    if (input_frames >= 2U) {
+        s_resample_history[0][0] = input[(input_frames - 2U) * 2U];
+        s_resample_history[0][1] = input[(input_frames - 2U) * 2U + 1U];
+        s_resample_history[1][0] = input[(input_frames - 1U) * 2U];
+        s_resample_history[1][1] = input[(input_frames - 1U) * 2U + 1U];
+        s_resample_history_valid = true;
+    }
+
+    return output_frames;
 }
 
 /* ========================================================================
@@ -323,18 +419,12 @@ static void write_silence_us(int64_t us)
         if (frames > SILENCE_CHUNK_FRAMES)
             frames = SILENCE_CHUNK_FRAMES;
 
-        size_t bytes = (size_t)frames * 4;
+        memset(s_silence, 0, (size_t)frames * 2U * sizeof(float));
+        if (audio_buf.output_cb)
+            audio_buf.output_cb(s_silence, (size_t)frames, audio_buf.user_ctx);
 
-        memset(s_silence, 0, bytes);
-
-        if (audio_buf.output_cb) {
-            audio_buf.output_cb(
-                s_silence,
-                bytes,
-                audio_buf.user_ctx);
-        }
-
-        us -= frame_us(bytes);
+        us -= frames_to_us((size_t)frames);
+        resampler_reset();
     }
 }
 
@@ -401,6 +491,7 @@ static void handle_flush_request(void)
     dac_end_us = 0;
     underrun_grace_until_us = 0;
     audio_buf.start_time = 0;
+    resampler_reset();
 
     ESP_LOGD(TAG, "Lock-free buffer flushed");
 }
@@ -564,8 +655,17 @@ static void audio_dsp_task(void *arg)
             src->data,
             raw_len);
 
-        dst->len = raw_len;
+        if ((raw_len & 0x03U) != 0U) {
+            atomic_store_explicit(&audio_buf.read_idx, next_raw_r, memory_order_release);
+            atomic_fetch_add_explicit(&out_stats.dsp_drops, 1U, memory_order_relaxed);
+            continue;
+        }
+
+        dst->frames = raw_len / 4U;
         dst->playtime = src->playtime;
+        const int16_t *raw_pcm = (const int16_t *)(const void *)src->data;
+        for (size_t sample = 0; sample < dst->frames * 2U; ++sample)
+            dst->samples[sample] = (float)raw_pcm[sample] * (1.0f / 32768.0f);
 
         /* -------------------------------------------------------------
          * DSP processing outside both ring ownership domains.
@@ -578,8 +678,8 @@ static void audio_dsp_task(void *arg)
             const int64_t dsp_start_us = esp_timer_get_time();
 
             audio_buf.tap_cb(
-                dst->data,
-                dst->len,
+                dst->samples,
+                dst->frames,
                 audio_buf.tap_user_ctx);
 
             const uint32_t dsp_elapsed_us =
@@ -592,7 +692,7 @@ static void audio_dsp_task(void *arg)
 
             atomic_fetch_add_explicit(
                 &out_stats.dsp_total_samples,
-                (uint32_t)(dst->len / SAMPLE_BYTES),
+                (uint32_t)dst->frames,
                 memory_order_relaxed);
 
             uint32_t previous_max =
@@ -788,10 +888,8 @@ static void audio_output_task(void *arg)
                 continue;
             }
 
-            memset(
-                s_silence,
-                0,
-                sizeof(s_silence));
+            memset(s_silence, 0, sizeof(s_silence));
+            resampler_reset();
 
             int64_t now_us =
                 esp_timer_get_time();
@@ -804,14 +902,12 @@ static void audio_output_task(void *arg)
             if (audio_buf.output_cb) {
                 audio_buf.output_cb(
                     s_silence,
-                    SILENCE_CHUNK_FRAMES * 4,
+                    SILENCE_CHUNK_FRAMES,
                     audio_buf.user_ctx);
             }
 
             dac_end_us =
-                start_us +
-                frame_us(
-                    SILENCE_CHUNK_FRAMES * 4);
+                start_us + frames_to_us(SILENCE_CHUNK_FRAMES);
 
             atomic_fetch_sub_explicit(
                 &timing_correction.pause_frames,
@@ -829,7 +925,7 @@ static void audio_output_task(void *arg)
         bool drop = false;
         bool pad = false;
 
-        size_t out_len = 0;
+        size_t out_frames = 0;
         uint32_t playtime = 0;
 
         int64_t pad_us = 0;
@@ -873,11 +969,9 @@ static void audio_output_task(void *arg)
             playtime =
                 frame->playtime;
 
-            out_len =
-                frame->len;
-
-            if (out_len > MAX_FRAME_SIZE)
-                out_len = MAX_FRAME_SIZE;
+            out_frames = frame->frames;
+            if (out_frames > MAX_FRAME_FRAMES)
+                out_frames = MAX_FRAME_FRAMES;
 
             /* ---------------------------------------------------------
              * Timing calculation outside any ring lock.
@@ -1000,10 +1094,8 @@ static void audio_output_task(void *arg)
                     memory_order_relaxed);
 
             } else {
-                memcpy(
-                    s_output_copy,
-                    frame->data,
-                    out_len);
+                memcpy(s_output_copy, frame->samples,
+                       out_frames * 2U * sizeof(float));
 
                 atomic_store_explicit(
                     &dsp_read_idx,
@@ -1052,10 +1144,14 @@ static void audio_output_task(void *arg)
                 &audio_buf.frames[candidate_idx];
 
             playtime = frame->playtime;
-            out_len = frame->len;
-
-            if (out_len > MAX_FRAME_SIZE)
-                out_len = MAX_FRAME_SIZE;
+            size_t raw_len = frame->len;
+            if (raw_len > MAX_FRAME_SIZE)
+                raw_len = MAX_FRAME_SIZE;
+            raw_len &= ~(size_t)0x03U;
+            out_frames = raw_len / 4U;
+            const int16_t *raw_pcm = (const int16_t *)(const void *)frame->data;
+            for (size_t sample = 0; sample < out_frames * 2U; ++sample)
+                s_output_copy[sample] = (float)raw_pcm[sample] * (1.0f / 32768.0f);
 
             /* ---------------------------------------------------------
              * Timing outside the raw ring.
@@ -1168,10 +1264,7 @@ static void audio_output_task(void *arg)
                     memory_order_relaxed);
 
             } else {
-                memcpy(
-                    s_output_copy,
-                    frame->data,
-                    out_len);
+                /* Raw PCM16 was converted to float above. */
 
                 atomic_store_explicit(
                     &audio_buf.read_idx,
@@ -1233,38 +1326,14 @@ static void audio_output_task(void *arg)
             write_silence_us(pad_us);
             start_us += pad_us;
 
-        } else {
-            int adj = 0;
+        }
 
 #if DRIFT_COMPENSATION_ENABLED
-            if (dac_end_us != 0) {
-                int64_t level_us =
-                    dac_end_us - current_us;
-
-                adj =
-                    drift_step(
-                        level_us,
-                        (uint32_t)(current_us / 1000));
-            }
-#endif
-
-            if (adj > 0 &&
-                out_len + SAMPLE_BYTES <= MAX_FRAME_SIZE) {
-
-                memcpy(
-                    s_output_copy + out_len,
-                    s_output_copy + out_len - SAMPLE_BYTES,
-                    SAMPLE_BYTES);
-
-                out_len += SAMPLE_BYTES;
-
-            } else if (
-                adj < 0 &&
-                out_len > SAMPLE_BYTES) {
-
-                out_len -= SAMPLE_BYTES;
-            }
+        if (!pad && dac_end_us != 0) {
+            drift_update(dac_end_us - current_us,
+                         (uint32_t)(current_us / 1000));
         }
+#endif
 
         /* -------------------------------------------------------------
          * Last flush check before I2S.
@@ -1276,15 +1345,17 @@ static void audio_output_task(void *arg)
             continue;
         }
 
-        if (audio_buf.output_cb) {
-            audio_buf.output_cb(
-                s_output_copy,
-                out_len,
-                audio_buf.user_ctx);
+        size_t resampled_frames = resample_float_block(
+            s_output_copy, out_frames, s_resampled_copy, MAX_OUTPUT_FRAMES);
+        if (resampled_frames == 0U) {
+            vTaskDelay(1);
+            continue;
         }
 
-        dac_end_us =
-            start_us + frame_us(out_len);
+        if (audio_buf.output_cb)
+            audio_buf.output_cb(s_resampled_copy, resampled_frames, audio_buf.user_ctx);
+
+        dac_end_us = start_us + frames_to_us(resampled_frames);
 
         /* -------------------------------------------------------------
          * Statistics.
@@ -1543,11 +1614,7 @@ void audio_buffer_start(void)
     underrun_grace_until_us = 0;
     stats_reset();
 
-    drift_ema_us = 0;
-    drift_ema_init = false;
-    drift_last_adjust_ms = 0;
-    drift_inserts = 0;
-    drift_drops = 0;
+    resampler_reset();
 
     atomic_store_explicit(
         &timing_correction.skip_frames,
@@ -1701,7 +1768,7 @@ bool audio_buffer_write(
     if (!audio_buf.frames || !data || !audio_buf.running)
         return false;
 
-    if (len == 0 || len > MAX_FRAME_SIZE)
+    if (len == 0 || len > MAX_FRAME_SIZE || (len & 0x03U) != 0U)
         return false;
 
     /* -------------------------------------------------------------
