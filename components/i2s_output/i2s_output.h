@@ -29,6 +29,10 @@ void i2s_output_set_volume(float volume);
 /* Smooth final-output transitions for DSP/preset updates and new streams. */
 void i2s_output_transition_begin(void);
 void i2s_output_transition_end(void);
-void i2s_output_request_fade_in(void);\n\n// PCM5102A hardware soft mute via XSMT (LOW=mute, HIGH=unmute).\nvoid i2s_output_soft_mute(void);\nvoid i2s_output_soft_unmute(void);
+void i2s_output_request_fade_in(void);
+
+// PCM5102A hardware soft mute via XSMT (LOW=mute, HIGH=unmute).
+void i2s_output_soft_mute(void);
+void i2s_output_soft_unmute(void);
 
 #endif // I2S_OUTPUT_H
