@@ -650,10 +650,7 @@ static void audio_dsp_task(void *arg)
          * advanced by this consumer.
          * ------------------------------------------------------------- */
 
-        memcpy(
-            dst->data,
-            src->data,
-            raw_len);
+        /* Convert decoder PCM16 to normalized float directly in DSP ring. */
 
         if ((raw_len & 0x03U) != 0U) {
             atomic_store_explicit(&audio_buf.read_idx, next_raw_r, memory_order_release);
