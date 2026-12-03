@@ -164,7 +164,9 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_relaxed);
     atomic_store_explicit(&transition_restart_requested, false, memory_order_relaxed);
 
-    pcm5102_xsmt_init();\n\n    ESP_LOGI(TAG, "Initializing I2S with pins - BCK: %d, WS: %d, DOUT: %d",
+    pcm5102_xsmt_init();
+
+    ESP_LOGI(TAG, "Initializing I2S with pins - BCK: %d, WS: %d, DOUT: %d",
              bck_pin, ws_pin, dout_pin);
 
     i2s_chan_config_t chan_cfg =
@@ -216,7 +218,8 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
         return;
     }
 
-    /* Keep DAC muted after clocks are stable; PLAYING explicitly unmutes it. */\n    ESP_LOGI(TAG, "I2S initialized successfully; PCM5102A remains soft-muted");
+    /* Keep DAC muted after clocks are stable; PLAYING explicitly unmutes it. */
+    ESP_LOGI(TAG, "I2S initialized successfully; PCM5102A remains soft-muted");
 }
 
 void i2s_output_write_f32(const float *samples, size_t frame_count)
