@@ -473,6 +473,17 @@ static inline float clampf_local(float x, float lo, float hi)
     return x;
 }
 
+/*
+ * C1-continuous soft decision for transient/guard control signals.
+ * The endpoints have zero slope, reducing abrupt modulation when a detector
+ * crosses its activation or saturation threshold.
+ */
+static inline float smoothstep01(float x)
+{
+    x = clampf_local(x, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
 /* Audio-task-owned PRNG: TPDF dither at the Float -> PCM16 boundary. */
 static uint32_t s_dsp_dither_rng = 0xA341316CU;
 
@@ -3588,10 +3599,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         (abs_a - hf->slow_env_a[ch]);
 
                     if (a_active) {
-                        transient_a = clampf_local(
+                        const float transient_a_raw = clampf_local(
                             (hf->fast_env_a[ch] -
                              1.25f * hf->slow_env_a[ch] - 0.0006f) /
                             (hf->fast_env_a[ch] + 0.0012f), 0.0f, 1.0f);
+                        /* Graded transient decision; retain the same 0..1 range. */
+                        transient_a = smoothstep01(transient_a_raw);
                     }
 
                     float y = x;
@@ -3632,12 +3645,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             hf->fast_env_b[ch] -
                             1.30f * hf->slow_env_b[ch] - 0.0009f;
                         float transient_b = 0.0f;
-                        /* The clamped result is exactly zero below threshold. */
+                        /* Soft-knee decision keeps the original trigger and ceiling. */
                         if (transient_b_numerator > 0.0f) {
-                            transient_b = clampf_local(
+                            const float transient_b_raw = clampf_local(
                                 transient_b_numerator /
                                     (hf->fast_env_b[ch] + 0.0015f),
                                 0.0f, 1.0f);
+                            transient_b = smoothstep01(transient_b_raw);
                         }
 
                         /* Partial guard only: cymbals can share this spectrum.
@@ -3653,10 +3667,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         } else {
                             const float hf_sib_ratio =
                                 hf_sib_power / hf_sib_reference;
+                            const float guard_position = clampf_local(
+                                (hf_sib_ratio - 0.75f) / 1.25f,
+                                0.0f, 1.0f);
+                            /* Preserve the 1.00..0.65 guard range without corner slopes. */
                             hf_sib_guard = 1.0f - 0.35f *
-                                clampf_local(
-                                    (hf_sib_ratio - 0.75f) / 1.25f,
-                                    0.0f, 1.0f);
+                                smoothstep01(guard_position);
                         }
 
                         y += band_b * transient_b * hf->mix_b *
