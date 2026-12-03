@@ -14,7 +14,10 @@
  */
 void i2s_output_init(int bck_pin, int ws_pin, int dout_pin);
 
-// Write PCM audio data to I2S
+// Write interleaved normalized float32 audio; final volume/fade and 24-bit quantization happen here.
+void i2s_output_write_f32(const float *samples, size_t frames);
+
+// Compatibility wrapper for interleaved stereo PCM16 input.
 void i2s_output_write(const uint8_t *data, size_t len);
 
 // Stop and release I2S channel
