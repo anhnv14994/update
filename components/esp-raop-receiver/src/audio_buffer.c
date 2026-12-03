@@ -1437,6 +1437,14 @@ static void audio_output_task(void *arg)
         }
 #endif
 
+        if (!have_frame || out_len == 0U) {
+            if (audio_buf.tap_cb) {
+                atomic_fetch_add_explicit(
+                    &out_stats.dsp_drops, 1U, memory_order_relaxed);
+            }
+            continue;
+        }
+
         /* -------------------------------------------------------------
          * Last flush check before I2S.
          * ------------------------------------------------------------- */
