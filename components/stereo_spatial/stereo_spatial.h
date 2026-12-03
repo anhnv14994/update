@@ -31,6 +31,8 @@ void stereo_spatial_set_config(stereo_spatial_ctx_t *ctx, const stereo_spatial_c
 /* Request audio-task-owned filter-history reset at the next block. */
 void stereo_spatial_request_stream_reset(stereo_spatial_ctx_t *ctx);
 void stereo_spatial_process_i16(stereo_spatial_ctx_t *ctx, int16_t *buffer, size_t frames);
+/* Float32 interleaved path: preserves filter output until final I2S quantization. */
+void stereo_spatial_process_f32(stereo_spatial_ctx_t *ctx, float *buffer, size_t frames);
 
 #ifdef __cplusplus
 }
