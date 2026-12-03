@@ -2922,9 +2922,10 @@ static void IRAM_ATTR dsp_engine_process_f32_internal(
     const bool diag_detail = (diag_feature_mask & DSP_CHARACTER_FEATURE_DETAIL) != 0;
     const bool diag_drive = (diag_feature_mask & DSP_CHARACTER_FEATURE_DRIVE) != 0;
 
-    if (frames > DSP_MAX_PCM_FRAMES &&
-        (CONFIG_DSP_PEQ_USE_ESP_DSP || CONFIG_DSP_PEQ_USE_ESP_DSP_AES3))
+#if CONFIG_DSP_PEQ_USE_ESP_DSP || CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
+    if (frames > DSP_MAX_PCM_FRAMES)
         return;
+#endif
 
 #if !CONFIG_DSP_PEQ_USE_ESP_DSP && !CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
     if (!s_peq_smooth_initialized) {
