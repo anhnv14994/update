@@ -30,10 +30,11 @@ static httpd_handle_t web_server = NULL;
 static raop_handle_t *raop_handle = NULL;
 static struct udp_pcb *dns_pcb = NULL;
 
-// PCM tap runs PEQ + Analog Character + subsonic HPF + preset master in float,
-// then quantizes to PCM16 with TPDF dither. Stereo Spatial follows in PCM16;
-// final AirPlay volume is ramped and dithered at its PCM16 output boundary.
-// RAOP buffers decoded full-scale PCM so volume does not precede Character.
+// DSP tap retains its current PCM16 output boundary. From there, output-side
+// conversion, Stereo Spatial, AirPlay volume/fade and final 24-bit I2S packing
+// remain float until the DAC interface. RAOP buffers decoded full-scale PCM.
+#define AUDIO_FLOAT_CHUNK_FRAMES 512U
+static float s_output_float_samples[AUDIO_FLOAT_CHUNK_FRAMES * 2U];
 stereo_spatial_ctx_t *g_stereo_ctx = NULL;
 
 
@@ -56,17 +57,32 @@ static void dsp_pcm_callback(
 
 static void audio_output_callback(const uint8_t *data, size_t len, void *user_data)
 {
-    // Dữ liệu 'data' đã được dsp_pcm_callback xử lý hoàn tất tại audio_dsp_task
-    size_t out_len = len;
+    (void)user_data;
 
-    // 1. Process Stereo Spatial (nếu bật)
-    if (g_stereo_ctx && data) {
-        size_t frames = out_len / (sizeof(int16_t) * 2);
-        stereo_spatial_process_i16(g_stereo_ctx, (int16_t *)(uintptr_t)data, frames);
+    if (!data || len == 0 || (len & 0x03U) != 0U)
+        return;
+
+    /* RAOP audio buffers are interleaved stereo PCM16 at this boundary. */
+    const int16_t *pcm = (const int16_t *)(const void *)data;
+    const size_t total_frames = len / (2U * sizeof(int16_t));
+
+    size_t offset = 0;
+    while (offset < total_frames) {
+        size_t frames = total_frames - offset;
+        if (frames > AUDIO_FLOAT_CHUNK_FRAMES)
+            frames = AUDIO_FLOAT_CHUNK_FRAMES;
+
+        for (size_t i = 0; i < frames * 2U; ++i) {
+            s_output_float_samples[i] =
+                (float)pcm[offset * 2U + i] * (1.0f / 32768.0f);
+        }
+
+        if (g_stereo_ctx)
+            stereo_spatial_process_f32(g_stereo_ctx, s_output_float_samples, frames);
+
+        i2s_output_write_f32(s_output_float_samples, frames);
+        offset += frames;
     }
-
-    // 2. Xuất thẳng ra I2S
-    i2s_output_write(data, out_len);
 }
 
 static float raop_volume_to_linear_gain(float volume)
