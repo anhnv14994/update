@@ -923,11 +923,16 @@ static void IRAM_ATTR stereo_spatial_process_internal(
         * Linked safety ceiling. Keep L/R ratio intact if the
         * Side EQ or decorrelator creates an over-range peak.
         */
-        const float peak = fmaxf(fabsf(l), fabsf(r));
-        if (peak > 0.999969f) {
-            const float linked_gain = 0.999969f / peak;
-            l *= linked_gain;
-            r *= linked_gain;
+        /* Preserve float headroom; the final I2S stage applies one linked
+         * soft knee after Spatial and AirPlay volume. Keep legacy PCM16 safe.
+         */
+        if (!float_buffer) {
+            const float peak = fmaxf(fabsf(l), fabsf(r));
+            if (peak > 0.999969f) {
+                const float linked_gain = 0.999969f / peak;
+                l *= linked_gain;
+                r *= linked_gain;
+            }
         }
 
         if (float_buffer) {
