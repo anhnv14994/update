@@ -124,7 +124,7 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
     i2s_std_config_t std_cfg = {
         .clk_cfg = {
             .sample_rate_hz = 44100,
-            .clk_src = I2S_CLK_SRC_PLL_160M,
+            .clk_src = I2S_CLK_SRC_XTAL,
             .mclk_multiple = I2S_MCLK_MULTIPLE_256,
         },
         .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
