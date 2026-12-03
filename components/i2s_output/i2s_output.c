@@ -26,6 +26,47 @@ static uint32_t dither_rng = 0x6D2B79F5U;
 
 static i2s_chan_handle_t tx_handle = NULL;
 
+/* PCM5102A XSMT: LOW=mute, HIGH=unmute. GPIO4 is separate from I2S pins. */
+#define PCM5102_XSMT_GPIO GPIO_NUM_4
+static bool xsmt_gpio_ready = false;
+
+static void pcm5102_xsmt_init(void)
+{
+    const gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << PCM5102_XSMT_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    const esp_err_t err = gpio_config(&cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "PCM5102A XSMT GPIO init failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    /* Assert mute immediately; remain muted until a stream starts. */
+    gpio_set_level(PCM5102_XSMT_GPIO, 0);
+    xsmt_gpio_ready = true;
+    ESP_LOGI(TAG, "PCM5102A XSMT on GPIO%d: MUTED", PCM5102_XSMT_GPIO);
+}
+
+void i2s_output_soft_mute(void)
+{
+    if (!xsmt_gpio_ready)
+        return;
+    gpio_set_level(PCM5102_XSMT_GPIO, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+void i2s_output_soft_unmute(void)
+{
+    if (!xsmt_gpio_ready)
+        return;
+    gpio_set_level(PCM5102_XSMT_GPIO, 1);
+    ESP_LOGI(TAG, "PCM5102A XSMT: UNMUTED");
+}
+
 static inline float dither_uniform(void)
 {
     dither_rng = dither_rng * 1664525U + 1013904223U;
@@ -122,7 +163,7 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_relaxed);
     atomic_store_explicit(&transition_restart_requested, false, memory_order_relaxed);
 
-    ESP_LOGI(TAG, "Initializing I2S with pins - BCK: %d, WS: %d, DOUT: %d",
+    pcm5102_xsmt_init();\n\n    ESP_LOGI(TAG, "Initializing I2S with pins - BCK: %d, WS: %d, DOUT: %d",
              bck_pin, ws_pin, dout_pin);
 
     i2s_chan_config_t chan_cfg =
@@ -174,7 +215,7 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
         return;
     }
 
-    ESP_LOGI(TAG, "I2S initialized successfully; final volume stage enabled");
+    /* Keep DAC muted after clocks are stable; PLAYING explicitly unmutes it. */\n    ESP_LOGI(TAG, "I2S initialized successfully; PCM5102A remains soft-muted");
 }
 
 void i2s_output_write_f32(const float *samples, size_t frame_count)
