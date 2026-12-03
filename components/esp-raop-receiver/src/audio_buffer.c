@@ -10,6 +10,7 @@
 #include "esp_rom_sys.h"
 
 #include <string.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -21,9 +22,13 @@ static const char *TAG = "audio_buffer";
  * Configuration
  * ======================================================================== */
 
-#define BUFFER_FRAMES             384
-#define MAX_FRAME_SIZE            2048
-#define SAMPLE_RATE_HZ            44100
+#define BUFFER_FRAMES             384U
+#define MAX_FRAME_SIZE            2048U /* PCM16 stereo input */
+#define DSP_FRAME_MAX_SIZE        (MAX_FRAME_SIZE * 2U) /* float32 stereo */
+#define OUTPUT_FRAME_MAX_SIZE    (DSP_FRAME_MAX_SIZE + 64U)
+#define PCM16_FRAME_BYTES         4U
+#define FLOAT_FRAME_BYTES         8U
+#define SAMPLE_RATE_HZ            44100U
 
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
@@ -31,9 +36,12 @@ static const char *TAG = "audio_buffer";
 #define MAX_PAD_US                (40 * 1000LL)
 #define SILENCE_CHUNK_FRAMES      352
 
-#define DRIFT_DEADBAND_US         (10 * 1000LL)
-#define DRIFT_MIN_INTERVAL_MS     125
+#define DRIFT_DEADBAND_US         (1 * 1000LL)
+#define DRIFT_MIN_INTERVAL_MS     125 /* compatibility path only */
 #define DRIFT_EMA_SHIFT           6
+#define DRIFT_PI_KP_PPM_PER_MS    5.0f
+#define DRIFT_PI_KI_PPM_PER_MS_S  0.8f
+#define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
 
 #define DSP_PIPE_FRAMES           16
@@ -48,8 +56,6 @@ static const char *TAG = "audio_buffer";
 
 #define AUDIO_STOP_WAIT_MS        500
 
-#define SAMPLE_BYTES              4
-
 /* ========================================================================
  * SPSC frame types
  *
@@ -63,7 +69,7 @@ typedef struct {
 } audio_frame_t;
 
 typedef struct {
-    uint8_t  data[MAX_FRAME_SIZE];
+    uint8_t  data[DSP_FRAME_MAX_SIZE];
     size_t   len;
     uint32_t playtime;
 } dsp_frame_t;
@@ -156,15 +162,28 @@ static audio_stats_t out_stats = {0};
 static int64_t  drift_ema_us = 0;
 static bool     drift_ema_init = false;
 static uint32_t drift_last_adjust_ms = 0;
-static uint32_t drift_inserts = 0;
+static uint32_t drift_last_update_ms = 0;
+static uint32_t drift_inserts = 0; /* PCM16-only compatibility */
 static uint32_t drift_drops = 0;
+static float drift_integral_ppm = 0.0f;
+static float drift_correction_ppm = 0.0f;
+
+typedef struct {
+    float previous_left;
+    float previous_right;
+    float phase;
+    bool valid;
+} stereo_resampler_state_t;
+
+static stereo_resampler_state_t s_resampler = {0};
 
 /* ========================================================================
  * Static work buffers
  * ======================================================================== */
 
-static uint8_t s_output_copy[MAX_FRAME_SIZE];
-static uint8_t s_silence[SILENCE_CHUNK_FRAMES * 4];
+static uint8_t s_output_copy[OUTPUT_FRAME_MAX_SIZE];
+static uint8_t s_resampled_copy[OUTPUT_FRAME_MAX_SIZE];
+static uint8_t s_silence[SILENCE_CHUNK_FRAMES * FLOAT_FRAME_BYTES];
 
 /* ========================================================================
  * Ring helpers
@@ -220,9 +239,17 @@ static inline uint32_t dsp_ring_count(uint32_t r, uint32_t w)
  * Time helpers
  * ======================================================================== */
 
+static inline size_t output_frame_bytes(void)
+{
+    return audio_buf.tap_cb ? FLOAT_FRAME_BYTES : PCM16_FRAME_BYTES;
+}
+
 static inline int64_t frame_us(size_t bytes)
 {
-    return ((int64_t)(bytes / 4) * 1000000LL) / SAMPLE_RATE_HZ;
+    const size_t frame_bytes = output_frame_bytes();
+    return frame_bytes
+        ? ((int64_t)(bytes / frame_bytes) * 1000000LL) / SAMPLE_RATE_HZ
+        : 0;
 }
 
 static inline uint32_t gettime_ms(void)
@@ -307,6 +334,113 @@ static int drift_step(int64_t level_us, uint32_t now_ms)
     return 0;
 }
 
+/* PI clock-drift controller, bounded to +/-250 ppm. */
+static float drift_update_ppm(int64_t level_us, uint32_t now_ms)
+{
+    if (!drift_ema_init) {
+        drift_ema_us = level_us;
+        drift_ema_init = true;
+        drift_last_update_ms = now_ms;
+        drift_correction_ppm = 0.0f;
+        return 0.0f;
+    }
+
+    drift_ema_us += (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
+
+    uint32_t elapsed_ms = now_ms - drift_last_update_ms;
+    if (elapsed_ms == 0U)
+        return drift_correction_ppm;
+    if (elapsed_ms > 100U)
+        elapsed_ms = 100U;
+    drift_last_update_ms = now_ms;
+
+    float error_ms = (float)(I2S_LEAD_US - drift_ema_us) * 0.001f;
+    if (fabsf(error_ms) < (float)DRIFT_DEADBAND_US * 0.001f)
+        error_ms = 0.0f;
+
+    drift_integral_ppm += error_ms * DRIFT_PI_KI_PPM_PER_MS_S *
+                          ((float)elapsed_ms * 0.001f);
+    drift_integral_ppm = fminf(
+        fmaxf(drift_integral_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
+
+    drift_correction_ppm =
+        error_ms * DRIFT_PI_KP_PPM_PER_MS + drift_integral_ppm;
+    drift_correction_ppm = fminf(
+        fmaxf(drift_correction_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
+    return drift_correction_ppm;
+}
+
+/* Linear stereo resampler with continuity across input block boundaries. */
+static size_t resample_stereo_f32(
+    const float *input,
+    size_t input_frames,
+    float *output,
+    size_t output_capacity_frames,
+    float correction_ppm)
+{
+    if (!input || !output || input_frames == 0U)
+        return 0U;
+
+    if (!s_resampler.valid) {
+        s_resampler.previous_left = input[0];
+        s_resampler.previous_right = input[1];
+        s_resampler.phase = 1.0f;
+        s_resampler.valid = true;
+    }
+
+    float ratio = 1.0f + correction_ppm * 0.000001f;
+    ratio = fminf(fmaxf(ratio, 0.99975f), 1.00025f);
+    const float input_step = 1.0f / ratio;
+
+    size_t produced = 0U;
+    while (s_resampler.phase <= (float)input_frames &&
+           produced < output_capacity_frames) {
+        float left;
+        float right;
+
+        if (s_resampler.phase >= (float)input_frames) {
+            left = input[(input_frames - 1U) * 2U];
+            right = input[(input_frames - 1U) * 2U + 1U];
+        } else {
+            const size_t index = (size_t)s_resampler.phase;
+            const float fraction = s_resampler.phase - (float)index;
+            const float left0 = (index == 0U)
+                ? s_resampler.previous_left : input[(index - 1U) * 2U];
+            const float right0 = (index == 0U)
+                ? s_resampler.previous_right : input[(index - 1U) * 2U + 1U];
+            const float left1 = input[index * 2U];
+            const float right1 = input[index * 2U + 1U];
+
+            left = left0 + (left1 - left0) * fraction;
+            right = right0 + (right1 - right0) * fraction;
+        }
+
+        output[produced * 2U] = left;
+        output[produced * 2U + 1U] = right;
+        produced++;
+        s_resampler.phase += input_step;
+    }
+
+    s_resampler.phase -= (float)input_frames;
+    if (s_resampler.phase < 0.0f)
+        s_resampler.phase = 0.0f;
+
+    s_resampler.previous_left = input[(input_frames - 1U) * 2U];
+    s_resampler.previous_right = input[(input_frames - 1U) * 2U + 1U];
+    return produced;
+}
+
+static void reset_drift_and_resampler(void)
+{
+    drift_ema_us = 0;
+    drift_ema_init = false;
+    drift_last_adjust_ms = 0;
+    drift_last_update_ms = 0;
+    drift_integral_ppm = 0.0f;
+    drift_correction_ppm = 0.0f;
+    memset(&s_resampler, 0, sizeof(s_resampler));
+}
+
 /* ========================================================================
  * Silence
  * ======================================================================== */
@@ -323,7 +457,7 @@ static void write_silence_us(int64_t us)
         if (frames > SILENCE_CHUNK_FRAMES)
             frames = SILENCE_CHUNK_FRAMES;
 
-        size_t bytes = (size_t)frames * 4;
+        size_t bytes = (size_t)frames * output_frame_bytes();
 
         memset(s_silence, 0, bytes);
 
@@ -400,6 +534,9 @@ static void handle_flush_request(void)
 
     dac_end_us = 0;
     underrun_grace_until_us = 0;
+    reset_drift_and_resampler();
+    drift_inserts = 0;
+    drift_drops = 0;
     audio_buf.start_time = 0;
 
     ESP_LOGD(TAG, "Lock-free buffer flushed");
@@ -574,13 +711,24 @@ static void audio_dsp_task(void *arg)
         if (!audio_buf.running)
             break;
 
+        bool tap_output_valid = true;
         if (audio_buf.tap_cb) {
             const int64_t dsp_start_us = esp_timer_get_time();
 
+            const size_t input_len = dst->len;
+            size_t output_len = input_len;
             audio_buf.tap_cb(
                 dst->data,
-                dst->len,
+                input_len,
+                sizeof(dst->data),
+                &output_len,
                 audio_buf.tap_user_ctx);
+
+            tap_output_valid =
+                output_len > 0U &&
+                output_len <= sizeof(dst->data) &&
+                (output_len % FLOAT_FRAME_BYTES) == 0U;
+            dst->len = tap_output_valid ? output_len : 0U;
 
             const uint32_t dsp_elapsed_us =
                 (uint32_t)(esp_timer_get_time() - dsp_start_us);
@@ -592,7 +740,7 @@ static void audio_dsp_task(void *arg)
 
             atomic_fetch_add_explicit(
                 &out_stats.dsp_total_samples,
-                (uint32_t)(dst->len / SAMPLE_BYTES),
+                (uint32_t)(input_len / PCM16_FRAME_BYTES),
                 memory_order_relaxed);
 
             uint32_t previous_max =
@@ -680,6 +828,12 @@ static void audio_dsp_task(void *arg)
                 &flush_generation,
                 memory_order_acquire) !=
             processing_generation) {
+            continue;
+        }
+
+        if (!tap_output_valid) {
+            atomic_fetch_add_explicit(
+                &out_stats.dsp_drops, 1U, memory_order_relaxed);
             continue;
         }
 
@@ -804,14 +958,14 @@ static void audio_output_task(void *arg)
             if (audio_buf.output_cb) {
                 audio_buf.output_cb(
                     s_silence,
-                    SILENCE_CHUNK_FRAMES * 4,
+                    SILENCE_CHUNK_FRAMES * output_frame_bytes(),
                     audio_buf.user_ctx);
             }
 
             dac_end_us =
                 start_us +
                 frame_us(
-                    SILENCE_CHUNK_FRAMES * 4);
+                    SILENCE_CHUNK_FRAMES * output_frame_bytes());
 
             atomic_fetch_sub_explicit(
                 &timing_correction.pause_frames,
@@ -827,6 +981,7 @@ static void audio_output_task(void *arg)
 
         bool have_frame = false;
         bool drop = false;
+        const uint8_t *output_data = s_output_copy;
         bool pad = false;
 
         size_t out_len = 0;
@@ -876,8 +1031,10 @@ static void audio_output_task(void *arg)
             out_len =
                 frame->len;
 
-            if (out_len > MAX_FRAME_SIZE)
-                out_len = MAX_FRAME_SIZE;
+            if (out_len > DSP_FRAME_MAX_SIZE)
+                out_len = DSP_FRAME_MAX_SIZE;
+            if ((out_len % FLOAT_FRAME_BYTES) != 0U)
+                out_len = 0U;
 
             /* ---------------------------------------------------------
              * Timing calculation outside any ring lock.
@@ -1237,32 +1394,43 @@ static void audio_output_task(void *arg)
             int adj = 0;
 
 #if DRIFT_COMPENSATION_ENABLED
-            if (dac_end_us != 0) {
-                int64_t level_us =
-                    dac_end_us - current_us;
-
-                adj =
-                    drift_step(
-                        level_us,
-                        (uint32_t)(current_us / 1000));
+            const uint32_t now_ms = (uint32_t)(current_us / 1000);
+            if (audio_buf.tap_cb) {
+                const float ppm = (dac_end_us != 0)
+                    ? drift_update_ppm(dac_end_us - current_us, now_ms)
+                    : 0.0f;
+                const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
+                const size_t output_capacity_frames =
+                    OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES;
+                const size_t output_frames = resample_stereo_f32(
+                    (const float *)(const void *)s_output_copy,
+                    input_frames,
+                    (float *)(void *)s_resampled_copy,
+                    output_capacity_frames,
+                    ppm);
+                if (output_frames > 0U) {
+                    out_len = output_frames * FLOAT_FRAME_BYTES;
+                    output_data = s_resampled_copy;
+                } else {
+                    have_frame = false;
+                }
+            } else if (dac_end_us != 0) {
+                adj = drift_step(dac_end_us - current_us, now_ms);
             }
 #endif
 
-            if (adj > 0 &&
-                out_len + SAMPLE_BYTES <= MAX_FRAME_SIZE) {
-
-                memcpy(
-                    s_output_copy + out_len,
-                    s_output_copy + out_len - SAMPLE_BYTES,
-                    SAMPLE_BYTES);
-
-                out_len += SAMPLE_BYTES;
-
-            } else if (
-                adj < 0 &&
-                out_len > SAMPLE_BYTES) {
-
-                out_len -= SAMPLE_BYTES;
+            /* PCM16-only compatibility path. */
+            if (!audio_buf.tap_cb) {
+                if (adj > 0 &&
+                    out_len + PCM16_FRAME_BYTES <= OUTPUT_FRAME_MAX_SIZE) {
+                    memcpy(
+                        s_output_copy + out_len,
+                        s_output_copy + out_len - PCM16_FRAME_BYTES,
+                        PCM16_FRAME_BYTES);
+                    out_len += PCM16_FRAME_BYTES;
+                } else if (adj < 0 && out_len > PCM16_FRAME_BYTES) {
+                    out_len -= PCM16_FRAME_BYTES;
+                }
             }
         }
 
@@ -1278,7 +1446,7 @@ static void audio_output_task(void *arg)
 
         if (audio_buf.output_cb) {
             audio_buf.output_cb(
-                s_output_copy,
+                output_data,
                 out_len,
                 audio_buf.user_ctx);
         }
@@ -1377,6 +1545,7 @@ static void audio_output_task(void *arg)
                 "dma_lead=%d ms "
                 "drift+=%u "
                 "drift-=%u "
+                "drift_ppm=%d "
                 "ema=%d ms",
                 underruns,
                 pads,
@@ -1392,6 +1561,7 @@ static void audio_output_task(void *arg)
                 dma_lead,
                 drift_inserts,
                 drift_drops,
+                (int)(drift_correction_ppm + 0.5f),
                 (int)(drift_ema_us / 1000));
 
             stats_reset();
@@ -1543,9 +1713,7 @@ void audio_buffer_start(void)
     underrun_grace_until_us = 0;
     stats_reset();
 
-    drift_ema_us = 0;
-    drift_ema_init = false;
-    drift_last_adjust_ms = 0;
+    reset_drift_and_resampler();
     drift_inserts = 0;
     drift_drops = 0;
 
