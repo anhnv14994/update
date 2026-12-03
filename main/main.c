@@ -30,59 +30,36 @@ static httpd_handle_t web_server = NULL;
 static raop_handle_t *raop_handle = NULL;
 static struct udp_pcb *dns_pcb = NULL;
 
-// DSP tap retains its current PCM16 output boundary. From there, output-side
-// conversion, Stereo Spatial, AirPlay volume/fade and final 24-bit I2S packing
-// remain float until the DAC interface. RAOP buffers decoded full-scale PCM.
-#define AUDIO_FLOAT_CHUNK_FRAMES 512U
-static float s_output_float_samples[AUDIO_FLOAT_CHUNK_FRAMES * 2U];
+// ALAC decodes to PCM16 once; all subsequent DSP, Spatial and output stages
+// remain float32 until the single final PCM24 I2S quantization.
 stereo_spatial_ctx_t *g_stereo_ctx = NULL;
 
 
 static void dsp_pcm_callback(
-    const uint8_t *data,
-    size_t len,
+    float *samples,
+    size_t frames,
     void *user_ctx)
 {
     (void)user_ctx;
-
-    /*
-     * audio_buffer passes the writable DSP-ring frame here.
-     * Process it directly: no scratch-to-frame memcpy on the hot path.
-     * The callback type is const for API compatibility with older users.
-     */
-    if (data && len >= 4) {
-        dsp_engine_process_inplace((uint8_t *)data, len);
-    }
+    if (samples && frames > 0U)
+        dsp_engine_process_f32_inplace(samples, frames);
 }
 
-static void audio_output_callback(const uint8_t *data, size_t len, void *user_data)
+static void audio_output_callback(
+    const float *samples,
+    size_t frames,
+    void *user_data)
 {
     (void)user_data;
-
-    if (!data || len == 0 || (len & 0x03U) != 0U)
+    if (!samples || frames == 0U)
         return;
 
-    /* RAOP audio buffers are interleaved stereo PCM16 at this boundary. */
-    const int16_t *pcm = (const int16_t *)(const void *)data;
-    const size_t total_frames = len / (2U * sizeof(int16_t));
+    /* Spatial runs in-place on the float32 DSP-ring output frame. */
+    float *mutable_samples = (float *)(void *)samples;
+    if (g_stereo_ctx)
+        stereo_spatial_process_f32(g_stereo_ctx, mutable_samples, frames);
 
-    size_t offset = 0;
-    while (offset < total_frames) {
-        size_t frames = total_frames - offset;
-        if (frames > AUDIO_FLOAT_CHUNK_FRAMES)
-            frames = AUDIO_FLOAT_CHUNK_FRAMES;
-
-        for (size_t i = 0; i < frames * 2U; ++i) {
-            s_output_float_samples[i] =
-                (float)pcm[offset * 2U + i] * (1.0f / 32768.0f);
-        }
-
-        if (g_stereo_ctx)
-            stereo_spatial_process_f32(g_stereo_ctx, s_output_float_samples, frames);
-
-        i2s_output_write_f32(s_output_float_samples, frames);
-        offset += frames;
-    }
+    i2s_output_write_f32(samples, frames);
 }
 
 static float raop_volume_to_linear_gain(float volume)
