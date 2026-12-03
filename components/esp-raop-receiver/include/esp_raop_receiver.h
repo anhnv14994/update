@@ -76,17 +76,16 @@ typedef struct {
 /**
  * @brief Audio output callback
  *
- * Called when PCM audio data is ready to be written to hardware.
- * In SOFTWARE volume mode, audio is pre-scaled.
- * In HARDWARE volume mode, audio is at full scale.
+ * Called with normalized interleaved stereo float32 after buffering and DSP.
+ * The frame count is the number of stereo sample frames at 44.1 kHz.
  *
- * @param data PCM audio data (16-bit stereo, 44.1kHz)
- * @param len Length in bytes
+ * @param samples Interleaved normalized float32 stereo samples
+ * @param frames Number of stereo sample frames
  * @param user_ctx User context pointer from config
  */
 typedef void (*raop_audio_output_cb_t)(
-    const uint8_t *data,
-    size_t len,
+    const float *samples,
+    size_t frames,
     void *user_ctx
 );
 
@@ -115,18 +114,17 @@ typedef void (*raop_event_cb_t)(
 );
 
 /**
- * @brief PCM tap callback — called for every decoded audio frame before buffering.
- *        Provides raw PCM for external processing (e.g. FFT/visualisation).
- *        Must not block.
+ * @brief Mutable float DSP tap executed by the audio DSP worker.
+ *        Input is decoded PCM16 converted to normalized stereo float32.
+ *        The callback must not block, allocate or retain the pointer.
  *
- * @param data     PCM audio data (16-bit stereo interleaved, 44.1kHz)
- * @param len      Length in bytes
- * @param playtime When this frame is scheduled to play (ms, from esp_timer)
+ * @param samples Mutable normalized interleaved float32 stereo samples
+ * @param frames Number of stereo sample frames at 44.1 kHz
  * @param user_ctx User context pointer from config
  */
 typedef void (*raop_pcm_tap_cb_t)(
-    const uint8_t *data,
-    size_t len,
+    float *samples,
+    size_t frames,
     void *user_ctx
 );
 
