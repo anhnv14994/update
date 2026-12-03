@@ -30,7 +30,7 @@ static const char *TAG = "audio_buffer";
 #define FLOAT_FRAME_BYTES         8U
 #define SAMPLE_RATE_HZ            44100U
 
-/* Guard the in-place PCM16 -> float32 expansion and resampler headroom. */
+/* Guard the in-place PCM16 -> float32 expansion and sample-slip headroom. */
 _Static_assert(DSP_FRAME_MAX_SIZE >=
                (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) * FLOAT_FRAME_BYTES,
                "DSP ring slot must hold expanded float32 audio");
@@ -327,7 +327,8 @@ static void write_silence_us(int64_t us)
                 audio_buf.user_ctx);
         }
 
-        us -= frame_us(bytes);    }
+        us -= frame_us(bytes);
+    }
 }
 
 /* ========================================================================
@@ -528,7 +529,8 @@ static void audio_dsp_task(void *arg)
                     memory_order_relaxed);
 
                 continue;
-            }        }
+            }
+        }
 
         /* -------------------------------------------------------------
          * Reserve current DSP output slot.
@@ -728,6 +730,7 @@ static void audio_output_task(void *arg)
          * Flush is coordinated here because this task owns the DSP read
          * side.  This keeps both rings true SPSC on the hot path.
          * ------------------------------------------------------------- */
+
         handle_flush_request();
 
         if (audio_buf.start_time == 0) {
@@ -926,6 +929,7 @@ static void audio_output_task(void *arg)
             if (dac_end_us > now_us) {
                 int64_t dac_rel_us =
                     dac_end_us - now_us;
+
                 if (dac_rel_us > schedule_us)
                     schedule_us = dac_rel_us;
             }
@@ -1125,6 +1129,7 @@ static void audio_output_task(void *arg)
 
                 if (wait_ms > 10)
                     wait_ms = 10;
+
                 vTaskDelay(pdMS_TO_TICKS(wait_ms));
                 continue;
             }
@@ -1319,7 +1324,8 @@ static void audio_output_task(void *arg)
             continue;
         }
 
-        if (audio_buf.output_cb) {            audio_buf.output_cb(
+        if (audio_buf.output_cb) {
+            audio_buf.output_cb(
                 output_data,
                 out_len,
                 audio_buf.user_ctx);
@@ -1523,6 +1529,7 @@ void audio_buffer_init(
     dsp_frames = heap_caps_malloc(
         DSP_PIPE_FRAMES * sizeof(dsp_frame_t),
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+
     if (!dsp_frames) {
         ESP_LOGE(TAG, "Failed to allocate DSP pipeline in PSRAM");
         vSemaphoreDelete(audio_buf.dsp_done);
@@ -1722,6 +1729,7 @@ void audio_buffer_stop(void)
             if (xSemaphoreTake(
                     audio_buf.dsp_done,
                     pdMS_TO_TICKS(AUDIO_STOP_WAIT_MS)) != pdTRUE) {
+
                 ESP_LOGW(TAG, "DSP task stop timeout; deleting task");
 
                 if (audio_buf.dsp_task)
@@ -1920,7 +1928,8 @@ void audio_buffer_get_timing(
                 ? BUFFER_FRAMES - 1
                 : raw_w - 1;
 
-        raw_head_playtime =            audio_buf.frames[idx].playtime;
+        raw_head_playtime =
+            audio_buf.frames[idx].playtime;
     }
 
     /* -------------------------------------------------------------
