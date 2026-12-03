@@ -42,13 +42,13 @@ static esp_err_t save_hf_v2_options_for(
     if (id < 0 || id >= DSP_NUM_PRESETS || !config)
         return ESP_ERR_INVALID_ARG;
 
-    dsp_hf_v2_options_blob_t blob = {
-        .magic = DSP_HF_V2_MAGIC,
-        .version = DSP_HF_V2_VERSION,
-        .soft_decision_enabled = config->soft_decision_enabled ? 1U : 0U,
-        .stereo_link_enabled = config->stereo_link_enabled ? 1U : 0U,
-        .spectral_flux_enabled = config->spectral_flux_enabled ? 1U : 0U
-    };
+    dsp_hf_v2_options_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = DSP_HF_V2_MAGIC;
+    blob.version = DSP_HF_V2_VERSION;
+    blob.soft_decision_enabled = config->soft_decision_enabled ? 1U : 0U;
+    blob.stereo_link_enabled = config->stereo_link_enabled ? 1U : 0U;
+    blob.spectral_flux_enabled = config->spectral_flux_enabled ? 1U : 0U;
 
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
