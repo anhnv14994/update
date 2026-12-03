@@ -10,6 +10,7 @@
 #include "esp_rom_sys.h"
 
 #include <string.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -21,9 +22,23 @@ static const char *TAG = "audio_buffer";
  * Configuration
  * ======================================================================== */
 
-#define BUFFER_FRAMES             384
-#define MAX_FRAME_SIZE            2048
-#define SAMPLE_RATE_HZ            44100
+#define BUFFER_FRAMES             384U
+#define MAX_FRAME_SIZE            2048U /* PCM16 stereo input */
+#define DSP_FRAME_MAX_SIZE        (MAX_FRAME_SIZE * 2U) /* float32 stereo */
+#define OUTPUT_FRAME_MAX_SIZE    (DSP_FRAME_MAX_SIZE + 64U)
+#define PCM16_FRAME_BYTES         4U
+#define FLOAT_FRAME_BYTES         8U
+#define SAMPLE_RATE_HZ            44100U
+
+/* Guard the in-place PCM16 -> float32 expansion and resampler headroom. */
+_Static_assert(DSP_FRAME_MAX_SIZE >=
+               (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) * FLOAT_FRAME_BYTES,
+               "DSP ring slot must hold expanded float32 audio");
+_Static_assert((OUTPUT_FRAME_MAX_SIZE % FLOAT_FRAME_BYTES) == 0U,
+               "Output work buffer must contain whole float32 frames");
+_Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
+               (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) + 2U,
+               "Output work buffer needs drift-resampling margin");
 
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
@@ -31,9 +46,13 @@ static const char *TAG = "audio_buffer";
 #define MAX_PAD_US                (40 * 1000LL)
 #define SILENCE_CHUNK_FRAMES      352
 
-#define DRIFT_DEADBAND_US         (10 * 1000LL)
+#define DRIFT_DEADBAND_US         (10 * 1000LL) /* legacy PCM16 compatibility */
+#define DRIFT_PI_DEADBAND_US       (1 * 1000LL)
 #define DRIFT_MIN_INTERVAL_MS     125
 #define DRIFT_EMA_SHIFT           6
+#define DRIFT_PI_KP_PPM_PER_MS    5.0f
+#define DRIFT_PI_KI_PPM_PER_MS_S  0.8f
+#define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
 
 #define DSP_PIPE_FRAMES           16
@@ -48,8 +67,6 @@ static const char *TAG = "audio_buffer";
 
 #define AUDIO_STOP_WAIT_MS        500
 
-#define SAMPLE_BYTES              4
-
 /* ========================================================================
  * SPSC frame types
  *
@@ -63,7 +80,7 @@ typedef struct {
 } audio_frame_t;
 
 typedef struct {
-    uint8_t  data[MAX_FRAME_SIZE];
+    uint8_t  data[DSP_FRAME_MAX_SIZE];
     size_t   len;
     uint32_t playtime;
 } dsp_frame_t;
@@ -156,15 +173,35 @@ static audio_stats_t out_stats = {0};
 static int64_t  drift_ema_us = 0;
 static bool     drift_ema_init = false;
 static uint32_t drift_last_adjust_ms = 0;
-static uint32_t drift_inserts = 0;
+static uint32_t drift_last_update_ms = 0;
+static uint32_t drift_inserts = 0; /* PCM16-only compatibility */
 static uint32_t drift_drops = 0;
+static float drift_integral_ppm = 0.0f;
+static float drift_correction_ppm = 0.0f;
+
+#define RESAMPLER_TAPS             64U
+#define RESAMPLER_PHASES           64U
+#define RESAMPLER_PAST_TAPS        31
+#define RESAMPLER_FUTURE_TAPS      32
+
+typedef struct {
+    float history[63U * 2U]; /* 63 previous stereo frames, oldest first. */
+    float phase;
+    bool valid;
+} stereo_resampler_state_t;
+
+static stereo_resampler_state_t s_resampler = {0};
+/* 65 rows include the phase-1 endpoint for interpolation. */
+static float s_resampler_coeffs[RESAMPLER_PHASES + 1U][RESAMPLER_TAPS];
+static bool s_resampler_coeffs_ready = false;
 
 /* ========================================================================
  * Static work buffers
  * ======================================================================== */
 
-static uint8_t s_output_copy[MAX_FRAME_SIZE];
-static uint8_t s_silence[SILENCE_CHUNK_FRAMES * 4];
+static uint8_t s_output_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
+static uint8_t s_resampled_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
+static uint8_t s_silence[SILENCE_CHUNK_FRAMES * FLOAT_FRAME_BYTES] __attribute__((aligned(4)));
 
 /* ========================================================================
  * Ring helpers
@@ -220,9 +257,17 @@ static inline uint32_t dsp_ring_count(uint32_t r, uint32_t w)
  * Time helpers
  * ======================================================================== */
 
+static inline size_t output_frame_bytes(void)
+{
+    return audio_buf.tap_cb ? FLOAT_FRAME_BYTES : PCM16_FRAME_BYTES;
+}
+
 static inline int64_t frame_us(size_t bytes)
 {
-    return ((int64_t)(bytes / 4) * 1000000LL) / SAMPLE_RATE_HZ;
+    const size_t frame_bytes = output_frame_bytes();
+    return frame_bytes
+        ? ((int64_t)(bytes / frame_bytes) * 1000000LL) / SAMPLE_RATE_HZ
+        : 0;
 }
 
 static inline uint32_t gettime_ms(void)
@@ -307,6 +352,222 @@ static int drift_step(int64_t level_us, uint32_t now_ms)
     return 0;
 }
 
+/* PI clock-drift controller, bounded to +/-250 ppm. */
+static float drift_update_ppm(int64_t level_us, uint32_t now_ms)
+{
+    if (!drift_ema_init) {
+        drift_ema_us = level_us;
+        drift_ema_init = true;
+        drift_last_update_ms = now_ms;
+        drift_correction_ppm = 0.0f;
+        return 0.0f;
+    }
+
+    drift_ema_us += (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
+
+    uint32_t elapsed_ms = now_ms - drift_last_update_ms;
+    if (elapsed_ms == 0U)
+        return drift_correction_ppm;
+    if (elapsed_ms > 100U)
+        elapsed_ms = 100U;
+    drift_last_update_ms = now_ms;
+
+    float error_ms = (float)(I2S_LEAD_US - drift_ema_us) * 0.001f;
+    if (fabsf(error_ms) < (float)DRIFT_PI_DEADBAND_US * 0.001f)
+        error_ms = 0.0f;
+
+    drift_integral_ppm += error_ms * DRIFT_PI_KI_PPM_PER_MS_S *
+                          ((float)elapsed_ms * 0.001f);
+    drift_integral_ppm = fminf(
+        fmaxf(drift_integral_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
+
+    drift_correction_ppm =
+        error_ms * DRIFT_PI_KP_PPM_PER_MS + drift_integral_ppm;
+    drift_correction_ppm = fminf(
+        fmaxf(drift_correction_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
+    return drift_correction_ppm;
+}
+
+/*
+ * Build a 64-tap Blackman-windowed sinc polyphase table once during
+ * audio_buffer_init(), not on the real-time output task.
+ */
+static void init_resampler_coefficients(void)
+{
+    if (s_resampler_coeffs_ready)
+        return;
+
+    const float pi = 3.14159265358979323846f;
+    for (unsigned phase = 0; phase <= RESAMPLER_PHASES; ++phase) {
+        const float fraction = (float)phase / (float)RESAMPLER_PHASES;
+        float sum = 0.0f;
+
+        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap) {
+            const int offset = (int)tap - RESAMPLER_PAST_TAPS;
+            const float x = (float)offset - fraction;
+            const float sinc = (fabsf(x) < 1.0e-7f)
+                ? 1.0f
+                : sinf(pi * x) / (pi * x);
+
+            const float window = (fabsf(x) >= 32.0f)
+                ? 0.0f
+                : (0.42f +
+                   0.50f * cosf(pi * x / 32.0f) +
+                   0.08f * cosf(2.0f * pi * x / 32.0f));
+
+            const float coefficient = sinc * window;
+            s_resampler_coeffs[phase][tap] = coefficient;
+            sum += coefficient;
+        }
+
+        const float inverse_sum = 1.0f / fmaxf(sum, 1.0e-12f);
+        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap)
+            s_resampler_coeffs[phase][tap] *= inverse_sum;
+    }
+
+    s_resampler_coeffs_ready = true;
+}
+
+/*
+ * Streaming 64-tap stereo polyphase resampler. The fractional phase is
+ * continuous across blocks; 63 history frames cover the left wing when
+ * samples near a block boundary are deferred for the 32-sample right wing.
+ * This avoids the high-frequency droop of linear interpolation.
+ */
+static size_t resample_stereo_f32(
+    const float *input,
+    size_t input_frames,
+    float *output,
+    size_t output_capacity_frames,
+    float correction_ppm)
+{
+    if (!input || !output || input_frames == 0U ||
+        !s_resampler_coeffs_ready)
+        return 0U;
+
+    if (!s_resampler.valid) {
+        for (size_t frame = 0; frame < 63U; ++frame) {
+            s_resampler.history[frame * 2U] = input[0];
+            s_resampler.history[frame * 2U + 1U] = input[1];
+        }
+        s_resampler.phase = 1.0f;
+        s_resampler.valid = true;
+    }
+
+    float ratio = 1.0f + correction_ppm * 0.000001f;
+    ratio = fminf(fmaxf(ratio, 0.99975f), 1.00025f);
+    const float input_step = 1.0f / ratio;
+
+    size_t produced = 0U;
+    while (produced < output_capacity_frames) {
+        const float position = s_resampler.phase - 1.0f;
+        const int32_t center = (int32_t)floorf(position);
+        const float fraction = position - (float)center;
+
+        /* Exact integer phase needs one sample only and must not be deferred. */
+        if (fraction < 1.0e-6f) {
+            float left;
+            float right;
+            if (center < 0) {
+                const int32_t history_index = 63 + center;
+                if (history_index < 0)
+                    break;
+                left = s_resampler.history[(size_t)history_index * 2U];
+                right = s_resampler.history[(size_t)history_index * 2U + 1U];
+            } else {
+                if ((size_t)center >= input_frames)
+                    break;
+                left = input[(size_t)center * 2U];
+                right = input[(size_t)center * 2U + 1U];
+            }
+
+            output[produced * 2U] = left;
+            output[produced * 2U + 1U] = right;
+            produced++;
+            s_resampler.phase += input_step;
+            continue;
+        }
+
+        /* Defer positions whose right-hand FIR wing belongs to the next block. */
+        if (center + RESAMPLER_FUTURE_TAPS >= (int32_t)input_frames)
+            break;
+        if (center - RESAMPLER_PAST_TAPS < -63)
+            break;
+
+        const float phase_position = fraction * (float)RESAMPLER_PHASES;
+        unsigned phase_index = (unsigned)phase_position;
+        if (phase_index >= RESAMPLER_PHASES)
+            phase_index = RESAMPLER_PHASES - 1U;
+        const float phase_lerp = phase_position - (float)phase_index;
+
+        const float *coeff0 = s_resampler_coeffs[phase_index];
+        const float *coeff1 = s_resampler_coeffs[phase_index + 1U];
+        float left = 0.0f;
+        float right = 0.0f;
+
+        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap) {
+            const int32_t sample_index =
+                center + (int32_t)tap - RESAMPLER_PAST_TAPS;
+            const float coefficient = coeff0[tap] +
+                phase_lerp * (coeff1[tap] - coeff0[tap]);
+
+            float sample_left;
+            float sample_right;
+            if (sample_index < 0) {
+                const size_t history_index =
+                    (size_t)(63 + sample_index);
+                sample_left = s_resampler.history[history_index * 2U];
+                sample_right = s_resampler.history[history_index * 2U + 1U];
+            } else {
+                const size_t index = (size_t)sample_index;
+                sample_left = input[index * 2U];
+                sample_right = input[index * 2U + 1U];
+            }
+
+            left += sample_left * coefficient;
+            right += sample_right * coefficient;
+        }
+
+        output[produced * 2U] = left;
+        output[produced * 2U + 1U] = right;
+        produced++;
+        s_resampler.phase += input_step;
+    }
+
+    s_resampler.phase -= (float)input_frames;
+
+    /* Retain the previous 63 stereo samples for the next block's FIR left wing. */
+    if (input_frames >= 63U) {
+        memcpy(
+            s_resampler.history,
+            &input[(input_frames - 63U) * 2U],
+            sizeof(s_resampler.history));
+    } else {
+        const size_t keep_frames = 63U - input_frames;
+        memmove(
+            s_resampler.history,
+            &s_resampler.history[input_frames * 2U],
+            keep_frames * 2U * sizeof(float));
+        memcpy(
+            &s_resampler.history[keep_frames * 2U],
+            input,
+            input_frames * 2U * sizeof(float));
+    }
+
+    return produced;
+}
+
+static void reset_drift_and_resampler(void)
+{
+    drift_ema_us = 0;
+    drift_ema_init = false;
+    drift_last_adjust_ms = 0;
+    drift_last_update_ms = 0;
+    drift_integral_ppm = 0.0f;
+    drift_correction_ppm = 0.0f;
+    memset(&s_resampler, 0, sizeof(s_resampler));
+}
+
 /* ========================================================================
  * Silence
  * ======================================================================== */
@@ -323,7 +584,7 @@ static void write_silence_us(int64_t us)
         if (frames > SILENCE_CHUNK_FRAMES)
             frames = SILENCE_CHUNK_FRAMES;
 
-        size_t bytes = (size_t)frames * 4;
+        size_t bytes = (size_t)frames * output_frame_bytes();
 
         memset(s_silence, 0, bytes);
 
@@ -400,6 +661,9 @@ static void handle_flush_request(void)
 
     dac_end_us = 0;
     underrun_grace_until_us = 0;
+    reset_drift_and_resampler();
+    drift_inserts = 0;
+    drift_drops = 0;
     audio_buf.start_time = 0;
 
     ESP_LOGD(TAG, "Lock-free buffer flushed");
@@ -574,13 +838,24 @@ static void audio_dsp_task(void *arg)
         if (!audio_buf.running)
             break;
 
+        bool tap_output_valid = true;
         if (audio_buf.tap_cb) {
             const int64_t dsp_start_us = esp_timer_get_time();
 
+            const size_t input_len = dst->len;
+            size_t output_len = input_len;
             audio_buf.tap_cb(
                 dst->data,
-                dst->len,
+                input_len,
+                sizeof(dst->data),
+                &output_len,
                 audio_buf.tap_user_ctx);
+
+            tap_output_valid =
+                output_len > 0U &&
+                output_len <= sizeof(dst->data) &&
+                (output_len % FLOAT_FRAME_BYTES) == 0U;
+            dst->len = tap_output_valid ? output_len : 0U;
 
             const uint32_t dsp_elapsed_us =
                 (uint32_t)(esp_timer_get_time() - dsp_start_us);
@@ -592,7 +867,7 @@ static void audio_dsp_task(void *arg)
 
             atomic_fetch_add_explicit(
                 &out_stats.dsp_total_samples,
-                (uint32_t)(dst->len / SAMPLE_BYTES),
+                (uint32_t)(input_len / PCM16_FRAME_BYTES),
                 memory_order_relaxed);
 
             uint32_t previous_max =
@@ -680,6 +955,12 @@ static void audio_dsp_task(void *arg)
                 &flush_generation,
                 memory_order_acquire) !=
             processing_generation) {
+            continue;
+        }
+
+        if (!tap_output_valid) {
+            atomic_fetch_add_explicit(
+                &out_stats.dsp_drops, 1U, memory_order_relaxed);
             continue;
         }
 
@@ -804,14 +1085,14 @@ static void audio_output_task(void *arg)
             if (audio_buf.output_cb) {
                 audio_buf.output_cb(
                     s_silence,
-                    SILENCE_CHUNK_FRAMES * 4,
+                    SILENCE_CHUNK_FRAMES * output_frame_bytes(),
                     audio_buf.user_ctx);
             }
 
             dac_end_us =
                 start_us +
                 frame_us(
-                    SILENCE_CHUNK_FRAMES * 4);
+                    SILENCE_CHUNK_FRAMES * output_frame_bytes());
 
             atomic_fetch_sub_explicit(
                 &timing_correction.pause_frames,
@@ -827,6 +1108,7 @@ static void audio_output_task(void *arg)
 
         bool have_frame = false;
         bool drop = false;
+        const uint8_t *output_data = s_output_copy;
         bool pad = false;
 
         size_t out_len = 0;
@@ -876,8 +1158,10 @@ static void audio_output_task(void *arg)
             out_len =
                 frame->len;
 
-            if (out_len > MAX_FRAME_SIZE)
-                out_len = MAX_FRAME_SIZE;
+            if (out_len > DSP_FRAME_MAX_SIZE)
+                out_len = DSP_FRAME_MAX_SIZE;
+            if ((out_len % FLOAT_FRAME_BYTES) != 0U)
+                out_len = 0U;
 
             /* ---------------------------------------------------------
              * Timing calculation outside any ring lock.
@@ -1232,38 +1516,64 @@ static void audio_output_task(void *arg)
 
             write_silence_us(pad_us);
             start_us += pad_us;
-
-        } else {
+        } else if (!audio_buf.tap_cb) {
+            /* PCM16-only compatibility path retains the legacy correction. */
             int adj = 0;
-
 #if DRIFT_COMPENSATION_ENABLED
             if (dac_end_us != 0) {
-                int64_t level_us =
-                    dac_end_us - current_us;
-
-                adj =
-                    drift_step(
-                        level_us,
-                        (uint32_t)(current_us / 1000));
+                adj = drift_step(
+                    dac_end_us - current_us,
+                    (uint32_t)(current_us / 1000));
             }
 #endif
-
             if (adj > 0 &&
-                out_len + SAMPLE_BYTES <= MAX_FRAME_SIZE) {
-
+                out_len + PCM16_FRAME_BYTES <= OUTPUT_FRAME_MAX_SIZE) {
                 memcpy(
                     s_output_copy + out_len,
-                    s_output_copy + out_len - SAMPLE_BYTES,
-                    SAMPLE_BYTES);
-
-                out_len += SAMPLE_BYTES;
-
-            } else if (
-                adj < 0 &&
-                out_len > SAMPLE_BYTES) {
-
-                out_len -= SAMPLE_BYTES;
+                    s_output_copy + out_len - PCM16_FRAME_BYTES,
+                    PCM16_FRAME_BYTES);
+                out_len += PCM16_FRAME_BYTES;
+            } else if (adj < 0 && out_len > PCM16_FRAME_BYTES) {
+                out_len -= PCM16_FRAME_BYTES;
             }
+        }
+
+#if DRIFT_COMPENSATION_ENABLED
+        /* Advance fractional phase on every float block, including after PAD. */
+        if (audio_buf.tap_cb) {
+            /* Use a fresh timestamp after any alignment silence was written. */
+            const int64_t drift_now_us = esp_timer_get_time();
+            const uint32_t drift_now_ms = (uint32_t)(drift_now_us / 1000);
+            /* PAD advances the timeline; otherwise retain the actual DAC end. */
+            const int64_t drift_timeline_us = pad ? start_us : dac_end_us;
+            const float ppm = (drift_timeline_us != 0)
+                ? drift_update_ppm(
+                    drift_timeline_us - drift_now_us, drift_now_ms)
+                : 0.0f;
+            const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
+            const size_t output_capacity_frames =
+                OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES;
+            const size_t output_frames = resample_stereo_f32(
+                (const float *)(const void *)s_output_copy,
+                input_frames,
+                (float *)(void *)s_resampled_copy,
+                output_capacity_frames,
+                ppm);
+            if (output_frames > 0U) {
+                out_len = output_frames * FLOAT_FRAME_BYTES;
+                output_data = s_resampled_copy;
+            } else {
+                have_frame = false;
+            }
+        }
+#endif
+
+        if (!have_frame || out_len == 0U) {
+            if (audio_buf.tap_cb) {
+                atomic_fetch_add_explicit(
+                    &out_stats.dsp_drops, 1U, memory_order_relaxed);
+            }
+            continue;
         }
 
         /* -------------------------------------------------------------
@@ -1278,7 +1588,7 @@ static void audio_output_task(void *arg)
 
         if (audio_buf.output_cb) {
             audio_buf.output_cb(
-                s_output_copy,
+                output_data,
                 out_len,
                 audio_buf.user_ctx);
         }
@@ -1377,6 +1687,7 @@ static void audio_output_task(void *arg)
                 "dma_lead=%d ms "
                 "drift+=%u "
                 "drift-=%u "
+                "drift_ppm=%d "
                 "ema=%d ms",
                 underruns,
                 pads,
@@ -1392,6 +1703,7 @@ static void audio_output_task(void *arg)
                 dma_lead,
                 drift_inserts,
                 drift_drops,
+                (int)(drift_correction_ppm + 0.5f),
                 (int)(drift_ema_us / 1000));
 
             stats_reset();
@@ -1419,6 +1731,8 @@ void audio_buffer_init(
     void *user_ctx,
     audio_pcm_tap_cb_t tap_cb)
 {
+    init_resampler_coefficients();
+
     if (audio_buf.frames) {
         audio_buf.output_cb = output_cb;
         audio_buf.user_ctx = user_ctx;
@@ -1543,9 +1857,7 @@ void audio_buffer_start(void)
     underrun_grace_until_us = 0;
     stats_reset();
 
-    drift_ema_us = 0;
-    drift_ema_init = false;
-    drift_last_adjust_ms = 0;
+    reset_drift_and_resampler();
     drift_inserts = 0;
     drift_drops = 0;
 

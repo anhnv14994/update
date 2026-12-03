@@ -30,43 +30,69 @@ static httpd_handle_t web_server = NULL;
 static raop_handle_t *raop_handle = NULL;
 static struct udp_pcb *dns_pcb = NULL;
 
-// PCM tap runs PEQ + Analog Character + subsonic HPF + preset master in float,
-// then quantizes to PCM16 with TPDF dither. Stereo Spatial follows in PCM16;
-// final AirPlay volume is ramped and dithered at its PCM16 output boundary.
-// RAOP buffers decoded full-scale PCM so volume does not precede Character.
+// The RAOP DSP ring expands decoded PCM16 to float32 after PEQ/Character.
+// Spatial, AirPlay gain/fade and final PCM24 packing stay float until I2S.
 stereo_spatial_ctx_t *g_stereo_ctx = NULL;
 
 
 static void dsp_pcm_callback(
-    const uint8_t *data,
-    size_t len,
+    uint8_t *data,
+    size_t input_len,
+    size_t output_capacity,
+    size_t *output_len,
     void *user_ctx)
 {
     (void)user_ctx;
+    if (!output_len)
+        return;
 
-    /*
-     * audio_buffer passes the writable DSP-ring frame here.
-     * Process it directly: no scratch-to-frame memcpy on the hot path.
-     * The callback type is const for API compatibility with older users.
+    *output_len = 0U;
+    if (!data || input_len < 4U)
+        return;
+
+    const esp_err_t err = dsp_engine_process_f32_inplace(
+        data, input_len, output_capacity, output_len);
+    if (err == ESP_OK)
+        return;
+
+    /* Fail-safe format conversion (backwards in-place expansion) so the
+     * output callback never interprets PCM16 bytes as float32.
      */
-    if (data && len >= 4) {
-        dsp_engine_process_inplace((uint8_t *)data, len);
+    const size_t frames = input_len / (2U * sizeof(int16_t));
+    const size_t required = frames * 2U * sizeof(float);
+    if ((input_len & 0x03U) != 0U || required > output_capacity)
+        return;
+
+    for (size_t frame = frames; frame > 0U; --frame) {
+        const size_t index = frame - 1U;
+        int16_t left_q15;
+        int16_t right_q15;
+        memcpy(&left_q15, data + index * 4U, sizeof(left_q15));
+        memcpy(&right_q15, data + index * 4U + sizeof(left_q15), sizeof(right_q15));
+
+        const float left = (float)left_q15 * (1.0f / 32768.0f);
+        const float right = (float)right_q15 * (1.0f / 32768.0f);
+        memcpy(data + index * 8U, &left, sizeof(left));
+        memcpy(data + index * 8U + sizeof(left), &right, sizeof(right));
     }
+    *output_len = required;
 }
 
 static void audio_output_callback(const uint8_t *data, size_t len, void *user_data)
 {
-    // Dữ liệu 'data' đã được dsp_pcm_callback xử lý hoàn tất tại audio_dsp_task
-    size_t out_len = len;
+    (void)user_data;
 
-    // 1. Process Stereo Spatial (nếu bật)
-    if (g_stereo_ctx && data) {
-        size_t frames = out_len / (sizeof(int16_t) * 2);
-        stereo_spatial_process_i16(g_stereo_ctx, (int16_t *)(uintptr_t)data, frames);
-    }
+    if (!data || len == 0U || (len % (2U * sizeof(float))) != 0U)
+        return;
 
-    // 2. Xuất thẳng ra I2S
-    i2s_output_write(data, out_len);
+    /* V7.0 DSP ring publishes normalized interleaved float32 stereo. */
+    float *samples = (float *)(uintptr_t)data;
+    const size_t frames = len / (2U * sizeof(float));
+
+    if (g_stereo_ctx)
+        stereo_spatial_process_f32(g_stereo_ctx, samples, frames);
+
+    i2s_output_write_f32(samples, frames);
 }
 
 static float raop_volume_to_linear_gain(float volume)

@@ -45,7 +45,8 @@ static const char *TAG = "stereo_spatial";
  * This allocation is NOT performed inside the normal
  * processing path once the required size is known.
  */
-#define SS_INITIAL_BLOCK_FRAMES    512
+/* 512-frame RAOP maximum plus 8-frame fractional-resampler headroom. */
+#define SS_INITIAL_BLOCK_FRAMES    520U
 
 /* ============================================================
  * INTERNAL TYPES
@@ -718,10 +719,11 @@ void stereo_spatial_request_stream_reset(stereo_spatial_ctx_t *ctx)
     }
 }
 
-void IRAM_ATTR stereo_spatial_process_i16(
+static void IRAM_ATTR stereo_spatial_process_internal(
     stereo_spatial_ctx_t *ctx,
-    int16_t *buffer,
-    size_t frames)
+    void *buffer,
+    size_t frames,
+    bool float_buffer)
 {
     if (!ctx || !buffer || frames == 0)
         return;
@@ -758,10 +760,11 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
 
     /*
-     * The audio engine normally gives blocks <= 512 frames.
+     * The RAOP DSP path is bounded to 512 input frames; the V7.0
+     * fractional resampler can expand that to at most 520 output frames.
      *
-     * If an unexpectedly large block arrives, this function
-     * currently avoids reallocating in the audio path.
+     * If an unexpectedly larger block arrives, avoid reallocating in
+     * the real-time audio path.
      */
     if (frames > ctx->work_capacity) {
 
@@ -787,6 +790,8 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
     float *mid  = ctx->work_l;
     float *side = ctx->work_r;
+    float *samples_f32 = (float *)buffer;
+    int16_t *samples_i16 = (int16_t *)buffer;
 
 
     /* ========================================================
@@ -797,11 +802,13 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
     for (size_t i = 0; i < frames; ++i) {
 
-        const float l =
-            (float)buffer[i * 2 + 0] * inv32768;
+        const float l = float_buffer
+            ? samples_f32[i * 2 + 0]
+            : (float)samples_i16[i * 2 + 0] * inv32768;
 
-        const float r =
-            (float)buffer[i * 2 + 1] * inv32768;
+        const float r = float_buffer
+            ? samples_f32[i * 2 + 1]
+            : (float)samples_i16[i * 2 + 1] * inv32768;
 
         mid[i]  = 0.5f * (l + r);
         side[i] = 0.5f * (l - r);
@@ -918,17 +925,40 @@ void IRAM_ATTR stereo_spatial_process_i16(
         * Linked safety ceiling. Keep L/R ratio intact if the
         * Side EQ or decorrelator creates an over-range peak.
         */
-        const float peak = fmaxf(fabsf(l), fabsf(r));
-        if (peak > 0.999969f) {
-            const float linked_gain = 0.999969f / peak;
-            l *= linked_gain;
-            r *= linked_gain;
+        /* Preserve float headroom; the final I2S stage applies one linked
+         * soft knee after Spatial and AirPlay volume. Keep legacy PCM16 safe.
+         */
+        if (!float_buffer) {
+            const float peak = fmaxf(fabsf(l), fabsf(r));
+            if (peak > 0.999969f) {
+                const float linked_gain = 0.999969f / peak;
+                l *= linked_gain;
+                r *= linked_gain;
+            }
         }
 
-        buffer[i * 2 + 0] =
-            float_to_i16(l * 32768.0f);
-
-        buffer[i * 2 + 1] =
-            float_to_i16(r * 32768.0f);
+        if (float_buffer) {
+            samples_f32[i * 2 + 0] = l;
+            samples_f32[i * 2 + 1] = r;
+        } else {
+            samples_i16[i * 2 + 0] = float_to_i16(l * 32768.0f);
+            samples_i16[i * 2 + 1] = float_to_i16(r * 32768.0f);
+        }
     }
+}
+
+void IRAM_ATTR stereo_spatial_process_i16(
+    stereo_spatial_ctx_t *ctx,
+    int16_t *buffer,
+    size_t frames)
+{
+    stereo_spatial_process_internal(ctx, buffer, frames, false);
+}
+
+void IRAM_ATTR stereo_spatial_process_f32(
+    stereo_spatial_ctx_t *ctx,
+    float *buffer,
+    size_t frames)
+{
+    stereo_spatial_process_internal(ctx, buffer, frames, true);
 }

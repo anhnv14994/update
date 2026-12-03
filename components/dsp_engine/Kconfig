@@ -2,11 +2,12 @@ menu "DSP Engine"
 
 config DSP_CHARACTER_PROFILE
     bool "Enable Analog Character per-stage cycle profiling"
-    default n
+    default y
     help
         Enable per-stage cycle-counter instrumentation for Character DSP.
-        This adds cycle-counter reads inside the sample loop and is intended
-        only for profiling builds. Keep disabled for normal playback.
+        Enabled by default during V7.0 performance validation so the web DSP
+        diagnostics can report Stage 1, Stage 2, and HF CPU time. Disable for
+        final production builds after the two-stage load has been validated.
 
 
 config DSP_PEQ_USE_ESP_DSP

@@ -7,8 +7,14 @@
 // Audio output callback - called when audio needs to be written to hardware
 typedef void (*audio_output_callback_t)(const uint8_t *data, size_t len, void *user_ctx);
 
-// PCM tap callback - called with audio data at the moment it is sent to hardware
-typedef void (*audio_pcm_tap_cb_t)(const uint8_t *data, size_t len, void *user_ctx);
+// DSP callback converts PCM16 stereo to normalized float32 stereo in-place.
+ // output_len must be a non-zero multiple of FLOAT_FRAME_BYTES.
+typedef void (*audio_pcm_tap_cb_t)(
+    uint8_t *data,
+    size_t input_len,
+    size_t output_capacity,
+    size_t *output_len,
+    void *user_ctx);
 
 // Initialize the audio buffer with output callback
 void audio_buffer_init(audio_output_callback_t output_cb, void *user_ctx,

@@ -76,11 +76,11 @@ typedef struct {
 /**
  * @brief Audio output callback
  *
- * Called when PCM audio data is ready to be written to hardware.
- * In SOFTWARE volume mode, audio is pre-scaled.
- * In HARDWARE volume mode, audio is at full scale.
+ * Called when a decoded frame is ready for hardware output.
+ * Without pcm_tap_cb, data is interleaved PCM16 stereo.
+ * With pcm_tap_cb, data is normalized interleaved float32 stereo.
  *
- * @param data PCM audio data (16-bit stereo, 44.1kHz)
+ * @param data Audio frame data
  * @param len Length in bytes
  * @param user_ctx User context pointer from config
  */
@@ -115,18 +115,22 @@ typedef void (*raop_event_cb_t)(
 );
 
 /**
- * @brief PCM tap callback — called for every decoded audio frame before buffering.
- *        Provides raw PCM for external processing (e.g. FFT/visualisation).
- *        Must not block.
+ * @brief Convert each decoded PCM16 stereo frame to normalized float32 stereo.
+ *        Write interleaved float32 samples in-place and set output_len to a
+ *        non-zero multiple of 8 bytes, no greater than output_capacity.
+ *        Must not block or allocate.
  *
- * @param data     PCM audio data (16-bit stereo interleaved, 44.1kHz)
- * @param len      Length in bytes
- * @param playtime When this frame is scheduled to play (ms, from esp_timer)
- * @param user_ctx User context pointer from config
+ * @param data             Writable frame storage
+ * @param input_len        Input PCM16 byte length
+ * @param output_capacity  Maximum writable bytes in data
+ * @param output_len       Set to valid output byte length
+ * @param user_ctx         User context pointer from config
  */
 typedef void (*raop_pcm_tap_cb_t)(
-    const uint8_t *data,
-    size_t len,
+    uint8_t *data,
+    size_t input_len,
+    size_t output_capacity,
+    size_t *output_len,
     void *user_ctx
 );
 
@@ -153,7 +157,7 @@ typedef struct {
     // Optional callbacks
     raop_event_cb_t event_cb;                ///< Event notifications (optional)
     raop_volume_cb_t volume_cb;              ///< Volume control (required if HARDWARE mode)
-    raop_pcm_tap_cb_t pcm_tap_cb;            ///< PCM tap for visualisation (optional, must not block)
+    raop_pcm_tap_cb_t pcm_tap_cb;            ///< PCM processing/expansion hook (optional, must not block)
 
     // User context
     void *user_ctx;  ///< Passed to all callbacks

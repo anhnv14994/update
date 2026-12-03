@@ -106,7 +106,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
   <div class="titlebar">
     DSP <span>SOUND</span>
     <div style="font-size:9px;letter-spacing:1.5px;color:#e0b155;margin-top:6px;">
-      V6.9 · SPL-CALIBRATED LOUDNESS · HF HARMONIC AIR · CHARACTER REFINEMENT
+      V7.0 · FLOAT32 PIPELINE · SMOOTH PEQ · POLYPHASE DRIFT
     </div>
   </div>
 
@@ -298,7 +298,11 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 
       <div class="character-diag-title">HF harmonic refinement · lưu theo preset</div>
       <div class="band">
-        <div class="band-head"><span class="freq-role">HF AIR · H2</span><span class="gain-val" id="characterAirVal">0%</span></div>
+        <div class="band-head">
+          <span class="freq-role">HF AIR · H2</span>
+          <span class="gain-val" id="characterAirVal">0%</span>
+          <button type="button" id="characterAirOff" style="padding:5px 10px;border:1px solid #777;border-radius:7px;background:#202329;color:#ddd;font-size:11px;font-weight:700;">OFF</button>
+        </div>
         <input type="range" min="0" max="100" step="1" value="0" id="characterAir">
         <div class="peq-subtitle">0–100% · Tạo H2 rất nhẹ từ nguồn 2–5 kHz, band-pass đầu ra quanh 5 kHz (xấp xỉ 4–6 kHz). Không phải high-shelf, không boost treble trực tiếp. Bắt đầu 10–20%; chỉ tăng nếu cymbal/vocal vẫn tự nhiên.</div>
       </div>
@@ -325,11 +329,12 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="peq-subtitle">Khi bật, DSP ước lượng mức nghe từ AirPlay volume × master preset so với điểm SPL đã hiệu chuẩn. Đường bù bass quanh 110 Hz chỉ tăng, tối đa theo thanh kéo; treble quanh 11 kHz tăng khi nghe nhỏ và dịu xuống khi nghe lớn. Mô hình dựa trên contour ISO 226:2023 cho tone thuần, được giới hạn cho nhạc thực tế; không thay thế đo đáp tuyến loa/phòng. ON/OFF, bass limit và điểm hiệu chuẩn được lưu riêng theo từng preset.</div>
 
       <div class="character-diag-title">Processing time · µs per 352-sample frame</div>
-      <div class="peq-subtitle">Cycle-counter elapsed time; may include scheduler preemption, so compare relative stage cost.</div>
+      <div class="peq-subtitle">Cycle-counter elapsed time; may include scheduler preemption. The total is the sum of measured Character stages and HF work, excluding small shared loop/control overhead.</div>
       <div class="exciter-note">
         Character Stage 1: <strong id="charStage1Stats">0 / 0 µs</strong><br>
         Character Stage 2: <strong id="charStage2Stats">0 / 0 µs</strong><br>
         HF A/B + Air H2: <strong id="charHfStats">0 / 0 µs</strong><br>
+        Character measured total: <strong id="charTotalStats">0 µs avg</strong><br>
         <span id="charDiagBlocks">0 measured frames</span>
       </div>
 
@@ -1436,6 +1441,24 @@ characterControls.concat(characterModifierControls).forEach(([inputId, key, valu
   });
 });
 
+/* Explicit hard-OFF for HF H2; update only this field so other Character values remain untouched. */
+document.getElementById("characterAirOff").addEventListener("click", async () => {
+  clearTimeout(characterTimer);
+  const slider = document.getElementById("characterAir");
+  slider.value = "0";
+  document.getElementById("characterAirVal").textContent = "0%";
+  try {
+    state = await api("/api/dsp/character", {mode: 0, hf_air_pct: 0});
+    renderCharacter();
+    const applied = Number(state?.character?.hf_air_pct ?? state?.character?.air_pct ?? 0);
+    setStatus(applied < 0.5 ? "HF Air H2 OFF" : "Không thể tắt HF Air H2");
+  } catch (err) {
+    console.error(err);
+    setStatus("Không thể tắt HF Air H2");
+    await refresh();
+  }
+});
+
 ["characterInteractionEnabled", "characterDynamicEnabled"].forEach(id => {
   document.getElementById(id).addEventListener("change", updateCharacter);
 });
@@ -1573,8 +1596,12 @@ function renderCharacterDiagnostics(d){
     `${Number(avg[1] || 0)} / ${Number(max[1] || 0)} µs avg / max`;
   document.getElementById("charHfStats").textContent =
     `${Number(avg[2] || 0)} / ${Number(max[2] || 0)} µs avg / max`;
+  const characterTotalAvg =
+    Number(avg[0] || 0) + Number(avg[1] || 0) + Number(avg[2] || 0);
+  document.getElementById("charTotalStats").textContent =
+    `${characterTotalAvg} µs avg / block`;
   document.getElementById("charDiagBlocks").textContent =
-    `${Number(d.blocks || 0)} measured audio frames · ${Number(d.cpu_mhz || 0)} MHz`;
+    `${Number(d.blocks || 0)} measured audio blocks · ${Number(d.cpu_mhz || 0)} MHz`;
 
 }
 
