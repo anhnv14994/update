@@ -45,7 +45,8 @@ static const char *TAG = "stereo_spatial";
  * This allocation is NOT performed inside the normal
  * processing path once the required size is known.
  */
-#define SS_INITIAL_BLOCK_FRAMES    512
+/* 512-frame RAOP maximum plus 8-frame fractional-resampler headroom. */
+#define SS_INITIAL_BLOCK_FRAMES    520U
 
 /* ============================================================
  * INTERNAL TYPES
@@ -759,10 +760,11 @@ static void IRAM_ATTR stereo_spatial_process_internal(
 
 
     /*
-     * The audio engine normally gives blocks <= 512 frames.
+     * The RAOP DSP path is bounded to 512 input frames; the V7.0
+     * fractional resampler can expand that to at most 520 output frames.
      *
-     * If an unexpectedly large block arrives, this function
-     * currently avoids reallocating in the audio path.
+     * If an unexpectedly larger block arrives, avoid reallocating in
+     * the real-time audio path.
      */
     if (frames > ctx->work_capacity) {
 
