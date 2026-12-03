@@ -30,7 +30,7 @@ static const char *TAG = "audio_buffer";
 #define FLOAT_FRAME_BYTES         8U
 #define SAMPLE_RATE_HZ            44100U
 
-/* Guard the in-place PCM16 -> float32 expansion and resampler headroom. */
+/* Guard the in-place PCM16 -> float32 expansion and sample-slip headroom. */
 _Static_assert(DSP_FRAME_MAX_SIZE >=
                (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) * FLOAT_FRAME_BYTES,
                "DSP ring slot must hold expanded float32 audio");
@@ -389,8 +389,10 @@ static size_t sample_slip_crossfade_f32(
 {
     if (modified)
         *modified = false;
-    if (!input || !output || input_frames < 40U)
+    if (!input || !output || input_frames == 0U)
         return 0U;
+    if (input_frames < 40U)
+        return input_frames;
 
     drift_sample_accumulator +=
         (float)input_frames * correction_ppm * 0.000001f;
