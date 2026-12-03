@@ -718,10 +718,11 @@ void stereo_spatial_request_stream_reset(stereo_spatial_ctx_t *ctx)
     }
 }
 
-void IRAM_ATTR stereo_spatial_process_i16(
+static void IRAM_ATTR stereo_spatial_process_internal(
     stereo_spatial_ctx_t *ctx,
-    int16_t *buffer,
-    size_t frames)
+    void *buffer,
+    size_t frames,
+    bool float_buffer)
 {
     if (!ctx || !buffer || frames == 0)
         return;
@@ -787,6 +788,8 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
     float *mid  = ctx->work_l;
     float *side = ctx->work_r;
+    float *samples_f32 = (float *)buffer;
+    int16_t *samples_i16 = (int16_t *)buffer;
 
 
     /* ========================================================
@@ -797,11 +800,13 @@ void IRAM_ATTR stereo_spatial_process_i16(
 
     for (size_t i = 0; i < frames; ++i) {
 
-        const float l =
-            (float)buffer[i * 2 + 0] * inv32768;
+        const float l = float_buffer
+            ? samples_f32[i * 2 + 0]
+            : (float)samples_i16[i * 2 + 0] * inv32768;
 
-        const float r =
-            (float)buffer[i * 2 + 1] * inv32768;
+        const float r = float_buffer
+            ? samples_f32[i * 2 + 1]
+            : (float)samples_i16[i * 2 + 1] * inv32768;
 
         mid[i]  = 0.5f * (l + r);
         side[i] = 0.5f * (l - r);
@@ -925,10 +930,28 @@ void IRAM_ATTR stereo_spatial_process_i16(
             r *= linked_gain;
         }
 
-        buffer[i * 2 + 0] =
-            float_to_i16(l * 32768.0f);
-
-        buffer[i * 2 + 1] =
-            float_to_i16(r * 32768.0f);
+        if (float_buffer) {
+            samples_f32[i * 2 + 0] = l;
+            samples_f32[i * 2 + 1] = r;
+        } else {
+            samples_i16[i * 2 + 0] = float_to_i16(l * 32768.0f);
+            samples_i16[i * 2 + 1] = float_to_i16(r * 32768.0f);
+        }
     }
+}
+
+void IRAM_ATTR stereo_spatial_process_i16(
+    stereo_spatial_ctx_t *ctx,
+    int16_t *buffer,
+    size_t frames)
+{
+    stereo_spatial_process_internal(ctx, buffer, frames, false);
+}
+
+void IRAM_ATTR stereo_spatial_process_f32(
+    stereo_spatial_ctx_t *ctx,
+    float *buffer,
+    size_t frames)
+{
+    stereo_spatial_process_internal(ctx, buffer, frames, true);
 }
