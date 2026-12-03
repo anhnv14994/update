@@ -55,7 +55,7 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
 #define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
 /* A/B experiment: bypass only the DSP float32 polyphase resampler. */
-#define FLOAT_POLYPHASE_RESAMPLER_ENABLED 0
+#define FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED 1
 
 #define DSP_PIPE_FRAMES           16
 #define DSP_TASK_STACK_SIZE       8192
@@ -181,383 +181,10 @@ static uint32_t drift_drops = 0;
 static float drift_integral_ppm = 0.0f;
 static float drift_correction_ppm = 0.0f;
 
-#define RESAMPLER_TAPS             64U
-#define RESAMPLER_PHASES           64U
-#define RESAMPLER_PAST_TAPS        31
-#define RESAMPLER_FUTURE_TAPS      32
-
-typedef struct {
-    float history[63U * 2U]; /* 63 previous stereo frames, oldest first. */
-    float phase;
-    bool valid;
-} stereo_resampler_state_t;
-
-static stereo_resampler_state_t s_resampler = {0};
-/* 65 rows include the phase-1 endpoint for interpolation. */
-static float s_resampler_coeffs[RESAMPLER_PHASES + 1U][RESAMPLER_TAPS];
-static bool s_resampler_coeffs_ready = false;
-
-/* ========================================================================
- * Static work buffers
- * ======================================================================== */
-
-static uint8_t s_output_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
-static uint8_t s_resampled_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
-static uint8_t s_silence[SILENCE_CHUNK_FRAMES * FLOAT_FRAME_BYTES] __attribute__((aligned(4)));
-
-/* ========================================================================
- * Ring helpers
- * ======================================================================== */
-
-static inline uint32_t ring_next(uint32_t idx)
-{
-    return (idx + 1U) % BUFFER_FRAMES;
-}
-
-static inline uint32_t dsp_ring_next(uint32_t idx)
-{
-    return (idx + 1U) % DSP_PIPE_FRAMES;
-}
-
-static inline bool raw_ring_empty(uint32_t r, uint32_t w)
-{
-    return r == w;
-}
-
-static inline bool raw_ring_full(uint32_t r, uint32_t w)
-{
-    return ring_next(w) == r;
-}
-
-static inline bool dsp_ring_empty(uint32_t r, uint32_t w)
-{
-    return r == w;
-}
-
-static inline bool dsp_ring_full(uint32_t r, uint32_t w)
-{
-    return dsp_ring_next(w) == r;
-}
-
-static inline uint32_t raw_ring_count(uint32_t r, uint32_t w)
-{
-    if (w >= r)
-        return w - r;
-
-    return BUFFER_FRAMES - r + w;
-}
-
-static inline uint32_t dsp_ring_count(uint32_t r, uint32_t w)
-{
-    if (w >= r)
-        return w - r;
-
-    return DSP_PIPE_FRAMES - r + w;
-}
-
-/* ========================================================================
- * Time helpers
- * ======================================================================== */
-
-static inline size_t output_frame_bytes(void)
-{
-    return audio_buf.tap_cb ? FLOAT_FRAME_BYTES : PCM16_FRAME_BYTES;
-}
-
-static inline int64_t frame_us(size_t bytes)
-{
-    const size_t frame_bytes = output_frame_bytes();
-    return frame_bytes
-        ? ((int64_t)(bytes / frame_bytes) * 1000000LL) / SAMPLE_RATE_HZ
-        : 0;
-}
-
-static inline uint32_t gettime_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000ULL);
-}
-
-/* ========================================================================
- * Stats helpers
- * ======================================================================== */
-
-static void stats_reset(void)
-{
-    atomic_store_explicit(&out_stats.underruns, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.pads, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.drops, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.overruns, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.tap_calls, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.dsp_waits, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.dsp_drops, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.dsp_total_us, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.dsp_max_us, 0, memory_order_relaxed);
-    atomic_store_explicit(&out_stats.dsp_total_samples, 0, memory_order_relaxed);
-    out_stats.last_log_ms = gettime_ms();
-}
-
-/* ========================================================================
- * Skip helper
- * ======================================================================== */
-
-static bool consume_skip_one(void)
-{
-    uint32_t cur = atomic_load_explicit(
-        &timing_correction.skip_frames,
-        memory_order_relaxed);
-
-    while (cur > 0) {
-        if (atomic_compare_exchange_weak_explicit(
-                &timing_correction.skip_frames,
-                &cur,
-                cur - 1U,
-                memory_order_acq_rel,
-                memory_order_relaxed)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/* ========================================================================
- * Drift
- * ======================================================================== */
-
-static int drift_step(int64_t level_us, uint32_t now_ms)
-{
-    if (!drift_ema_init) {
-        drift_ema_us = level_us;
-        drift_ema_init = true;
-    } else {
-        drift_ema_us +=
-            (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
-    }
-
-    if ((uint32_t)(now_ms - drift_last_adjust_ms) <
-        DRIFT_MIN_INTERVAL_MS) {
-        return 0;
-    }
-
-    if (drift_ema_us < I2S_LEAD_US - DRIFT_DEADBAND_US) {
-        drift_last_adjust_ms = now_ms;
-        drift_inserts++;
-        return +1;
-    }
-
-    if (drift_ema_us > I2S_LEAD_US + DRIFT_DEADBAND_US) {
-        drift_last_adjust_ms = now_ms;
-        drift_drops++;
-        return -1;
-    }
-
-    return 0;
-}
-
-/* PI clock-drift controller, bounded to +/-250 ppm. */
-static float drift_update_ppm(int64_t level_us, uint32_t now_ms)
-{
-    if (!drift_ema_init) {
-        drift_ema_us = level_us;
-        drift_ema_init = true;
-        drift_last_update_ms = now_ms;
-        drift_correction_ppm = 0.0f;
-        return 0.0f;
-    }
-
-    drift_ema_us += (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
-
-    uint32_t elapsed_ms = now_ms - drift_last_update_ms;
-    if (elapsed_ms == 0U)
-        return drift_correction_ppm;
-    if (elapsed_ms > 100U)
-        elapsed_ms = 100U;
-    drift_last_update_ms = now_ms;
-
-    float error_ms = (float)(I2S_LEAD_US - drift_ema_us) * 0.001f;
-    if (fabsf(error_ms) < (float)DRIFT_PI_DEADBAND_US * 0.001f)
-        error_ms = 0.0f;
-
-    drift_integral_ppm += error_ms * DRIFT_PI_KI_PPM_PER_MS_S *
-                          ((float)elapsed_ms * 0.001f);
-    drift_integral_ppm = fminf(
-        fmaxf(drift_integral_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
-
-    drift_correction_ppm =
-        error_ms * DRIFT_PI_KP_PPM_PER_MS + drift_integral_ppm;
-    drift_correction_ppm = fminf(
-        fmaxf(drift_correction_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
-    return drift_correction_ppm;
-}
-
-/*
- * Build a 64-tap Blackman-windowed sinc polyphase table once during
- * audio_buffer_init(), not on the real-time output task.
- */
-static void init_resampler_coefficients(void)
-{
-    if (s_resampler_coeffs_ready)
-        return;
-
-    const float pi = 3.14159265358979323846f;
-    for (unsigned phase = 0; phase <= RESAMPLER_PHASES; ++phase) {
-        const float fraction = (float)phase / (float)RESAMPLER_PHASES;
-        float sum = 0.0f;
-
-        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap) {
-            const int offset = (int)tap - RESAMPLER_PAST_TAPS;
-            const float x = (float)offset - fraction;
-            const float sinc = (fabsf(x) < 1.0e-7f)
-                ? 1.0f
-                : sinf(pi * x) / (pi * x);
-
-            const float window = (fabsf(x) >= 32.0f)
-                ? 0.0f
-                : (0.42f +
-                   0.50f * cosf(pi * x / 32.0f) +
-                   0.08f * cosf(2.0f * pi * x / 32.0f));
-
-            const float coefficient = sinc * window;
-            s_resampler_coeffs[phase][tap] = coefficient;
-            sum += coefficient;
-        }
-
-        const float inverse_sum = 1.0f / fmaxf(sum, 1.0e-12f);
-        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap)
-            s_resampler_coeffs[phase][tap] *= inverse_sum;
-    }
-
-    s_resampler_coeffs_ready = true;
-}
-
-/*
- * Streaming 64-tap stereo polyphase resampler. The fractional phase is
- * continuous across blocks; 63 history frames cover the left wing when
- * samples near a block boundary are deferred for the 32-sample right wing.
- * This avoids the high-frequency droop of linear interpolation.
- */
-static size_t resample_stereo_f32(
-    const float *input,
-    size_t input_frames,
-    float *output,
-    size_t output_capacity_frames,
-    float correction_ppm)
-{
-    if (!input || !output || input_frames == 0U ||
-        !s_resampler_coeffs_ready)
-        return 0U;
-
-    if (!s_resampler.valid) {
-        for (size_t frame = 0; frame < 63U; ++frame) {
-            s_resampler.history[frame * 2U] = input[0];
-            s_resampler.history[frame * 2U + 1U] = input[1];
-        }
-        s_resampler.phase = 1.0f;
-        s_resampler.valid = true;
-    }
-
-    float ratio = 1.0f + correction_ppm * 0.000001f;
-    ratio = fminf(fmaxf(ratio, 0.99975f), 1.00025f);
-    const float input_step = 1.0f / ratio;
-
-    size_t produced = 0U;
-    while (produced < output_capacity_frames) {
-        const float position = s_resampler.phase - 1.0f;
-        const int32_t center = (int32_t)floorf(position);
-        const float fraction = position - (float)center;
-
-        /* Exact integer phase needs one sample only and must not be deferred. */
-        if (fraction < 1.0e-6f) {
-            float left;
-            float right;
-            if (center < 0) {
-                const int32_t history_index = 63 + center;
-                if (history_index < 0)
-                    break;
-                left = s_resampler.history[(size_t)history_index * 2U];
-                right = s_resampler.history[(size_t)history_index * 2U + 1U];
-            } else {
-                if ((size_t)center >= input_frames)
-                    break;
-                left = input[(size_t)center * 2U];
-                right = input[(size_t)center * 2U + 1U];
-            }
-
-            output[produced * 2U] = left;
-            output[produced * 2U + 1U] = right;
-            produced++;
-            s_resampler.phase += input_step;
-            continue;
-        }
-
-        /* Defer positions whose right-hand FIR wing belongs to the next block. */
-        if (center + RESAMPLER_FUTURE_TAPS >= (int32_t)input_frames)
-            break;
-        if (center - RESAMPLER_PAST_TAPS < -63)
-            break;
-
-        const float phase_position = fraction * (float)RESAMPLER_PHASES;
-        unsigned phase_index = (unsigned)phase_position;
-        if (phase_index >= RESAMPLER_PHASES)
-            phase_index = RESAMPLER_PHASES - 1U;
-        const float phase_lerp = phase_position - (float)phase_index;
-
-        const float *coeff0 = s_resampler_coeffs[phase_index];
-        const float *coeff1 = s_resampler_coeffs[phase_index + 1U];
-        float left = 0.0f;
-        float right = 0.0f;
-
-        for (unsigned tap = 0; tap < RESAMPLER_TAPS; ++tap) {
-            const int32_t sample_index =
-                center + (int32_t)tap - RESAMPLER_PAST_TAPS;
-            const float coefficient = coeff0[tap] +
-                phase_lerp * (coeff1[tap] - coeff0[tap]);
-
-            float sample_left;
-            float sample_right;
-            if (sample_index < 0) {
-                const size_t history_index =
-                    (size_t)(63 + sample_index);
-                sample_left = s_resampler.history[history_index * 2U];
-                sample_right = s_resampler.history[history_index * 2U + 1U];
-            } else {
-                const size_t index = (size_t)sample_index;
-                sample_left = input[index * 2U];
-                sample_right = input[index * 2U + 1U];
-            }
-
-            left += sample_left * coefficient;
-            right += sample_right * coefficient;
-        }
-
-        output[produced * 2U] = left;
-        output[produced * 2U + 1U] = right;
-        produced++;
-        s_resampler.phase += input_step;
-    }
-
-    s_resampler.phase -= (float)input_frames;
-
-    /* Retain the previous 63 stereo samples for the next block's FIR left wing. */
-    if (input_frames >= 63U) {
-        memcpy(
-            s_resampler.history,
-            &input[(input_frames - 63U) * 2U],
-            sizeof(s_resampler.history));
-    } else {
-        const size_t keep_frames = 63U - input_frames;
-        memmove(
-            s_resampler.history,
-            &s_resampler.history[input_frames * 2U],
-            keep_frames * 2U * sizeof(float));
-        memcpy(
-            &s_resampler.history[keep_frames * 2U],
-            input,
-            input_frames * 2U * sizeof(float));
-    }
-
-    return produced;
-}
+/* Sample-slip phase accumulator. Positive ppm lengthens the output stream. */
+static float drift_sample_accumulator = 0.0f;
+static uint32_t drift_sample_inserts = 0;
+static uint32_t drift_sample_drops = 0;
 
 static void reset_drift_and_resampler(void)
 {
@@ -567,7 +194,110 @@ static void reset_drift_and_resampler(void)
     drift_last_update_ms = 0;
     drift_integral_ppm = 0.0f;
     drift_correction_ppm = 0.0f;
-    memset(&s_resampler, 0, sizeof(s_resampler));
+    drift_sample_accumulator = 0.0f;
+}
+
+/*
+ * Apply at most one sample slip per block. A 32-frame transition gradually
+ * changes the source-time offset by one sample, using linear interpolation
+ * only inside that short crossfade window. The rest of the block is copied
+ * sample-for-sample. This avoids a hard discontinuity without a FIR resampler.
+ *
+ * Positive correction inserts one output frame; negative correction removes
+ * one. Stereo channels always share the same fractional source position.
+ */
+static size_t sample_slip_crossfade_f32(
+    const float *input,
+    size_t input_frames,
+    float *output,
+    size_t output_capacity_frames,
+    float correction_ppm,
+    bool *modified)
+{
+    if (modified)
+        *modified = false;
+    if (!input || !output || input_frames < 40U)
+        return 0U;
+
+    drift_sample_accumulator +=
+        (float)input_frames * correction_ppm * 0.000001f;
+
+    int slip = 0;
+    if (drift_sample_accumulator >= 1.0f) {
+        slip = 1;
+        drift_sample_accumulator -= 1.0f;
+        drift_sample_inserts++;
+    } else if (drift_sample_accumulator <= -1.0f) {
+        slip = -1;
+        drift_sample_accumulator += 1.0f;
+        drift_sample_drops++;
+    }
+
+    if (slip == 0)
+        return input_frames;
+
+    const size_t output_frames =
+        (slip > 0) ? input_frames + 1U : input_frames - 1U;
+    if (output_frames > output_capacity_frames) {
+        drift_sample_accumulator += (float)slip;
+        if (slip > 0)
+            drift_sample_inserts--;
+        else
+            drift_sample_drops--;
+        return input_frames;
+    }
+
+    const size_t center = input_frames / 2U;
+    const size_t fade_start = center - 16U;
+    const size_t fade_end = center + 16U;
+    const float fade_span = (float)(fade_end - fade_start);
+
+    for (size_t out_frame = 0; out_frame < output_frames; ++out_frame) {
+        float source_pos = (float)out_frame;
+
+        if (slip > 0) {
+            if (out_frame >= fade_end) {
+                source_pos -= 1.0f;
+            } else if (out_frame > fade_start) {
+                const float blend =
+                    (float)(out_frame - fade_start) / fade_span;
+                source_pos -= blend;
+            }
+        } else {
+            if (out_frame >= fade_end) {
+                source_pos += 1.0f;
+            } else if (out_frame > fade_start) {
+                const float blend =
+                    (float)(out_frame - fade_start) / fade_span;
+                source_pos += blend;
+            }
+        }
+
+        if (source_pos < 0.0f)
+            source_pos = 0.0f;
+        if (source_pos > (float)(input_frames - 1U))
+            source_pos = (float)(input_frames - 1U);
+
+        const size_t index0 = (size_t)source_pos;
+        const size_t index1 =
+            (index0 + 1U < input_frames) ? index0 + 1U : index0;
+        const float fraction = source_pos - (float)index0;
+
+        const size_t out_offset = out_frame * 2U;
+        const size_t in0_offset = index0 * 2U;
+        const size_t in1_offset = index1 * 2U;
+
+        output[out_offset] =
+            input[in0_offset] +
+            (input[in1_offset] - input[in0_offset]) * fraction;
+        output[out_offset + 1U] =
+            input[in0_offset + 1U] +
+            (input[in1_offset + 1U] - input[in0_offset + 1U]) * fraction;
+    }
+
+    if (modified)
+        *modified = true;
+    return output_frames;
 }
 
 /* ========================================================================
@@ -597,8 +327,7 @@ static void write_silence_us(int64_t us)
                 audio_buf.user_ctx);
         }
 
-        us -= frame_us(bytes);
-    }
+        us -= frame_us(bytes);    }
 }
 
 /* ========================================================================
@@ -666,6 +395,8 @@ static void handle_flush_request(void)
     reset_drift_and_resampler();
     drift_inserts = 0;
     drift_drops = 0;
+    drift_sample_inserts = 0;
+    drift_sample_drops = 0;
     audio_buf.start_time = 0;
 
     ESP_LOGD(TAG, "Lock-free buffer flushed");
@@ -797,8 +528,7 @@ static void audio_dsp_task(void *arg)
                     memory_order_relaxed);
 
                 continue;
-            }
-        }
+            }        }
 
         /* -------------------------------------------------------------
          * Reserve current DSP output slot.
@@ -998,7 +728,6 @@ static void audio_output_task(void *arg)
          * Flush is coordinated here because this task owns the DSP read
          * side.  This keeps both rings true SPSC on the hot path.
          * ------------------------------------------------------------- */
-
         handle_flush_request();
 
         if (audio_buf.start_time == 0) {
@@ -1197,7 +926,6 @@ static void audio_output_task(void *arg)
             if (dac_end_us > now_us) {
                 int64_t dac_rel_us =
                     dac_end_us - now_us;
-
                 if (dac_rel_us > schedule_us)
                     schedule_us = dac_rel_us;
             }
@@ -1397,7 +1125,6 @@ static void audio_output_task(void *arg)
 
                 if (wait_ms > 10)
                     wait_ms = 10;
-
                 vTaskDelay(pdMS_TO_TICKS(wait_ms));
                 continue;
             }
@@ -1540,14 +1267,14 @@ static void audio_output_task(void *arg)
             }
         }
 
-#if DRIFT_COMPENSATION_ENABLED
-#if FLOAT_POLYPHASE_RESAMPLER_ENABLED
-        /* Advance fractional phase on every float block, including after PAD. */
+#if DRIFT_COMPENSATION_ENABLED && FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED
+        /*
+         * Keep the PI controller, but correct only when accumulated drift
+         * reaches one PCM frame. No per-sample FIR/polyphase work is done.
+         */
         if (audio_buf.tap_cb) {
-            /* Use a fresh timestamp after any alignment silence was written. */
             const int64_t drift_now_us = esp_timer_get_time();
             const uint32_t drift_now_ms = (uint32_t)(drift_now_us / 1000);
-            /* PAD advances the timeline; otherwise retain the actual DAC end. */
             const int64_t drift_timeline_us = pad ? start_us : dac_end_us;
             const float ppm = (drift_timeline_us != 0)
                 ? drift_update_ppm(
@@ -1556,27 +1283,22 @@ static void audio_output_task(void *arg)
             const size_t input_frames = out_len / FLOAT_FRAME_BYTES;
             const size_t output_capacity_frames =
                 OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES;
-            const size_t output_frames = resample_stereo_f32(
+            bool slipped = false;
+            const size_t output_frames = sample_slip_crossfade_f32(
                 (const float *)(const void *)s_output_copy,
                 input_frames,
                 (float *)(void *)s_resampled_copy,
                 output_capacity_frames,
-                ppm);
+                ppm,
+                &slipped);
             if (output_frames > 0U) {
                 out_len = output_frames * FLOAT_FRAME_BYTES;
-                output_data = s_resampled_copy;
+                if (slipped)
+                    output_data = s_resampled_copy;
             } else {
                 have_frame = false;
             }
         }
-#else
-        /* Bypass only the float32 polyphase resampler for A/B testing.
-         * The original DSP block is forwarded with its original frame count.
-         */
-        if (audio_buf.tap_cb) {
-            output_data = s_output_copy;
-        }
-#endif
 #endif
 
         if (!have_frame || out_len == 0U) {
@@ -1597,8 +1319,7 @@ static void audio_output_task(void *arg)
             continue;
         }
 
-        if (audio_buf.output_cb) {
-            audio_buf.output_cb(
+        if (audio_buf.output_cb) {            audio_buf.output_cb(
                 output_data,
                 out_len,
                 audio_buf.user_ctx);
@@ -1698,6 +1419,8 @@ static void audio_output_task(void *arg)
                 "dma_lead=%d ms "
                 "drift+=%u "
                 "drift-=%u "
+                "sample_slip+=%u "
+                "sample_slip-=%u "
                 "drift_ppm=%d "
                 "ema=%d ms",
                 underruns,
@@ -1714,12 +1437,16 @@ static void audio_output_task(void *arg)
                 dma_lead,
                 drift_inserts,
                 drift_drops,
+                drift_sample_inserts,
+                drift_sample_drops,
                 (int)(drift_correction_ppm + 0.5f),
                 (int)(drift_ema_us / 1000));
 
             stats_reset();
             drift_inserts = 0;
             drift_drops = 0;
+            drift_sample_inserts = 0;
+            drift_sample_drops = 0;
         }
     }
 
@@ -1742,8 +1469,6 @@ void audio_buffer_init(
     void *user_ctx,
     audio_pcm_tap_cb_t tap_cb)
 {
-    init_resampler_coefficients();
-
     if (audio_buf.frames) {
         audio_buf.output_cb = output_cb;
         audio_buf.user_ctx = user_ctx;
@@ -1798,7 +1523,6 @@ void audio_buffer_init(
     dsp_frames = heap_caps_malloc(
         DSP_PIPE_FRAMES * sizeof(dsp_frame_t),
         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-
     if (!dsp_frames) {
         ESP_LOGE(TAG, "Failed to allocate DSP pipeline in PSRAM");
         vSemaphoreDelete(audio_buf.dsp_done);
@@ -1998,7 +1722,6 @@ void audio_buffer_stop(void)
             if (xSemaphoreTake(
                     audio_buf.dsp_done,
                     pdMS_TO_TICKS(AUDIO_STOP_WAIT_MS)) != pdTRUE) {
-
                 ESP_LOGW(TAG, "DSP task stop timeout; deleting task");
 
                 if (audio_buf.dsp_task)
@@ -2197,8 +1920,7 @@ void audio_buffer_get_timing(
                 ? BUFFER_FRAMES - 1
                 : raw_w - 1;
 
-        raw_head_playtime =
-            audio_buf.frames[idx].playtime;
+        raw_head_playtime =            audio_buf.frames[idx].playtime;
     }
 
     /* -------------------------------------------------------------
