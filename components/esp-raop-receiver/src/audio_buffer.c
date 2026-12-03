@@ -54,6 +54,8 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
 #define DRIFT_PI_KI_PPM_PER_MS_S  0.8f
 #define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
+/* A/B experiment: bypass only the DSP float32 polyphase resampler. */
+#define FLOAT_POLYPHASE_RESAMPLER_ENABLED 0
 
 #define DSP_PIPE_FRAMES           16
 #define DSP_TASK_STACK_SIZE       8192
@@ -1539,6 +1541,7 @@ static void audio_output_task(void *arg)
         }
 
 #if DRIFT_COMPENSATION_ENABLED
+#if FLOAT_POLYPHASE_RESAMPLER_ENABLED
         /* Advance fractional phase on every float block, including after PAD. */
         if (audio_buf.tap_cb) {
             /* Use a fresh timestamp after any alignment silence was written. */
@@ -1565,6 +1568,14 @@ static void audio_output_task(void *arg)
             } else {
                 have_frame = false;
             }
+        }
+#endif
+#else
+        /* Bypass experiment: forward the DSP float32 block unchanged.
+         * Keep legacy PCM16 drift compensation enabled above.
+         */
+        if (audio_buf.tap_cb) {
+            output_data = s_output_copy;
         }
 #endif
 
