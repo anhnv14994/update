@@ -1579,7 +1579,7 @@ function renderCharacterDiagnostics(d){
   document.getElementById("charTotalStats").textContent =
     `${characterTotalAvg} µs avg / block`;
   document.getElementById("charDiagBlocks").textContent =
-    `${Number(d.blocks || 0)} measured audio frames · ${Number(d.cpu_mhz || 0)} MHz`;
+    `${Number(d.blocks || 0)} measured audio blocks · ${Number(d.cpu_mhz || 0)} MHz`;
 
 }
 
