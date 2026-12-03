@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 // Audio output callback - normalized interleaved stereo float32.
-typedef void (*audio_output_callback_t)(const float *samples, size_t frames, void *user_ctx);
+typedef void (*audio_output_callback_t)(float *samples, size_t frames, void *user_ctx);
 
 // Float DSP tap - mutable normalized interleaved stereo float32.
 typedef void (*audio_pcm_tap_cb_t)(float *samples, size_t frames, void *user_ctx);
