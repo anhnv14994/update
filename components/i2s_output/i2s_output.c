@@ -39,8 +39,8 @@ static inline float dither_uniform(void)
 static inline void apply_stereo_soft_limiter(float *left, float *right)
 {
     const float peak = fmaxf(fabsf(*left), fabsf(*right));
-    const float knee = 0.970f;
-    const float range = 0.029f; /* asymptotic ceiling: 0.999 */
+    const float knee = 0.940f;
+    const float range = 0.045f; /* asymptotic ceiling: 0.985, V6.9 curve */
     if (peak > knee) {
         const float over = peak - knee;
         const float limited_peak = knee + over / (1.0f + over / range);
