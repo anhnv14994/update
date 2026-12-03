@@ -151,7 +151,7 @@ typedef struct {
     // Optional callbacks
     raop_event_cb_t event_cb;                ///< Event notifications (optional)
     raop_volume_cb_t volume_cb;              ///< Volume control (required if HARDWARE mode)
-    raop_pcm_tap_cb_t pcm_tap_cb;            ///< PCM tap for visualisation (optional, must not block)
+    raop_pcm_tap_cb_t pcm_tap_cb;            ///< Mutable float32 DSP tap (optional, must not block)
 
     // User context
     void *user_ctx;  ///< Passed to all callbacks
