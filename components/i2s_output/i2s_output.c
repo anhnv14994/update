@@ -327,6 +327,7 @@ void i2s_output_write(const uint8_t *data, size_t len)
 
 void i2s_output_deinit(void)
 {
+    i2s_output_soft_mute();
     if (tx_handle) {
         i2s_channel_disable(tx_handle);
         i2s_del_channel(tx_handle);
