@@ -53,8 +53,6 @@ static const char *TAG = "audio_buffer";
 
 #define AUDIO_STOP_WAIT_MS        500
 
-#define SAMPLE_BYTES              4
-
 /* ========================================================================
  * SPSC frame types
  *
@@ -152,6 +150,7 @@ static struct {
 
 static int64_t dac_end_us = 0;
 static int64_t underrun_grace_until_us = 0;
+static uint32_t s_frame_time_remainder = 0U;
 static audio_stats_t out_stats = {0};
 
 /* ========================================================================
@@ -228,7 +227,11 @@ static inline uint32_t dsp_ring_count(uint32_t r, uint32_t w)
 
 static inline int64_t frames_to_us(size_t frames)
 {
-    return ((int64_t)frames * 1000000LL) / SAMPLE_RATE_HZ;
+    const uint64_t numerator =
+        (uint64_t)frames * 1000000ULL + s_frame_time_remainder;
+    const int64_t elapsed_us = (int64_t)(numerator / SAMPLE_RATE_HZ);
+    s_frame_time_remainder = (uint32_t)(numerator % SAMPLE_RATE_HZ);
+    return elapsed_us;
 }
 
 static inline uint32_t gettime_ms(void)
@@ -490,6 +493,7 @@ static void handle_flush_request(void)
 
     dac_end_us = 0;
     underrun_grace_until_us = 0;
+    s_frame_time_remainder = 0U;
     audio_buf.start_time = 0;
     resampler_reset();
 
@@ -1609,6 +1613,7 @@ void audio_buffer_start(void)
 
     dac_end_us = 0;
     underrun_grace_until_us = 0;
+    s_frame_time_remainder = 0U;
     stats_reset();
 
     resampler_reset();
