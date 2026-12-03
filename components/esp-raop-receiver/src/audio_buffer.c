@@ -30,7 +30,7 @@ static const char *TAG = "audio_buffer";
 #define FLOAT_FRAME_BYTES         8U
 #define SAMPLE_RATE_HZ            44100U
 
-/* Guard the in-place PCM16 -> float32 expansion and sample-slip headroom. */
+/* Guard the in-place PCM16 -> float32 expansion and resampler headroom. */
 _Static_assert(DSP_FRAME_MAX_SIZE >=
                (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) * FLOAT_FRAME_BYTES,
                "DSP ring slot must hold expanded float32 audio");
@@ -38,7 +38,7 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE % FLOAT_FRAME_BYTES) == 0U,
                "Output work buffer must contain whole float32 frames");
 _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
                (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) + 2U,
-               "Output work buffer needs one-sample slip margin");
+               "Output work buffer needs drift-resampling margin");
 
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
@@ -186,26 +186,199 @@ static float drift_sample_accumulator = 0.0f;
 static uint32_t drift_sample_inserts = 0;
 static uint32_t drift_sample_drops = 0;
 
-static void reset_drift_controller(void)
+/* ========================================================================
+ * Static work buffers
+ * ======================================================================== */
+
+static uint8_t s_output_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
+static uint8_t s_resampled_copy[OUTPUT_FRAME_MAX_SIZE] __attribute__((aligned(4)));
+static uint8_t s_silence[SILENCE_CHUNK_FRAMES * FLOAT_FRAME_BYTES] __attribute__((aligned(4)));
+
+/* ========================================================================
+ * Ring helpers
+ * ======================================================================== */
+
+static inline uint32_t ring_next(uint32_t idx)
 {
-    drift_ema_us = 0;
-    drift_ema_init = false;
-    drift_last_adjust_ms = 0;
-    drift_last_update_ms = 0;
-    drift_integral_ppm = 0.0f;
-    drift_correction_ppm = 0.0f;
-    drift_sample_accumulator = 0.0f;
+    return (idx + 1U) % BUFFER_FRAMES;
 }
 
-/*
- * Apply at most one sample slip per block. A 32-frame transition gradually
- * changes the source-time offset by one sample, using linear interpolation
- * only inside that short crossfade window. The rest of the block is copied
- * sample-for-sample. This avoids a hard discontinuity without a FIR resampler.
- *
- * Positive correction inserts one output frame; negative correction removes
- * one. Stereo channels always share the same fractional source position.
- */
+static inline uint32_t dsp_ring_next(uint32_t idx)
+{
+    return (idx + 1U) % DSP_PIPE_FRAMES;
+}
+
+static inline bool raw_ring_empty(uint32_t r, uint32_t w)
+{
+    return r == w;
+}
+
+static inline bool raw_ring_full(uint32_t r, uint32_t w)
+{
+    return ring_next(w) == r;
+}
+
+static inline bool dsp_ring_empty(uint32_t r, uint32_t w)
+{
+    return r == w;
+}
+
+static inline bool dsp_ring_full(uint32_t r, uint32_t w)
+{
+    return dsp_ring_next(w) == r;
+}
+
+static inline uint32_t raw_ring_count(uint32_t r, uint32_t w)
+{
+    if (w >= r)
+        return w - r;
+
+    return BUFFER_FRAMES - r + w;
+}
+
+static inline uint32_t dsp_ring_count(uint32_t r, uint32_t w)
+{
+    if (w >= r)
+        return w - r;
+
+    return DSP_PIPE_FRAMES - r + w;
+}
+
+/* ========================================================================
+ * Time helpers
+ * ======================================================================== */
+
+static inline size_t output_frame_bytes(void)
+{
+    return audio_buf.tap_cb ? FLOAT_FRAME_BYTES : PCM16_FRAME_BYTES;
+}
+
+static inline int64_t frame_us(size_t bytes)
+{
+    const size_t frame_bytes = output_frame_bytes();
+    return frame_bytes
+        ? ((int64_t)(bytes / frame_bytes) * 1000000LL) / SAMPLE_RATE_HZ
+        : 0;
+}
+
+static inline uint32_t gettime_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000ULL);
+}
+
+/* ========================================================================
+ * Stats helpers
+ * ======================================================================== */
+
+static void stats_reset(void)
+{
+    atomic_store_explicit(&out_stats.underruns, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.pads, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.drops, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.overruns, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.tap_calls, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.dsp_waits, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.dsp_drops, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.dsp_total_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.dsp_max_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.dsp_total_samples, 0, memory_order_relaxed);
+    out_stats.last_log_ms = gettime_ms();
+}
+
+/* ========================================================================
+ * Skip helper
+ * ======================================================================== */
+
+static bool consume_skip_one(void)
+{
+    uint32_t cur = atomic_load_explicit(
+        &timing_correction.skip_frames,
+        memory_order_relaxed);
+
+    while (cur > 0) {
+        if (atomic_compare_exchange_weak_explicit(
+                &timing_correction.skip_frames,
+                &cur,
+                cur - 1U,
+                memory_order_acq_rel,
+                memory_order_relaxed)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/* ========================================================================
+ * Drift
+ * ======================================================================== */
+
+static int drift_step(int64_t level_us, uint32_t now_ms)
+{
+    if (!drift_ema_init) {
+        drift_ema_us = level_us;
+        drift_ema_init = true;
+    } else {
+        drift_ema_us +=
+            (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
+    }
+
+    if ((uint32_t)(now_ms - drift_last_adjust_ms) <
+        DRIFT_MIN_INTERVAL_MS) {
+        return 0;
+    }
+
+    if (drift_ema_us < I2S_LEAD_US - DRIFT_DEADBAND_US) {
+        drift_last_adjust_ms = now_ms;
+        drift_inserts++;
+        return +1;
+    }
+
+    if (drift_ema_us > I2S_LEAD_US + DRIFT_DEADBAND_US) {
+        drift_last_adjust_ms = now_ms;
+        drift_drops++;
+        return -1;
+    }
+
+    return 0;
+}
+
+/* PI clock-drift controller, bounded to +/-250 ppm. */
+static float drift_update_ppm(int64_t level_us, uint32_t now_ms)
+{
+    if (!drift_ema_init) {
+        drift_ema_us = level_us;
+        drift_ema_init = true;
+        drift_last_update_ms = now_ms;
+        drift_correction_ppm = 0.0f;
+        return 0.0f;
+    }
+
+    drift_ema_us += (level_us - drift_ema_us) >> DRIFT_EMA_SHIFT;
+
+    uint32_t elapsed_ms = now_ms - drift_last_update_ms;
+    if (elapsed_ms == 0U)
+        return drift_correction_ppm;
+    if (elapsed_ms > 100U)
+        elapsed_ms = 100U;
+    drift_last_update_ms = now_ms;
+
+    float error_ms = (float)(I2S_LEAD_US - drift_ema_us) * 0.001f;
+    if (fabsf(error_ms) < (float)DRIFT_PI_DEADBAND_US * 0.001f)
+        error_ms = 0.0f;
+
+    drift_integral_ppm += error_ms * DRIFT_PI_KI_PPM_PER_MS_S *
+                          ((float)elapsed_ms * 0.001f);
+    drift_integral_ppm = fminf(
+        fmaxf(drift_integral_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
+
+    drift_correction_ppm =
+        error_ms * DRIFT_PI_KP_PPM_PER_MS + drift_integral_ppm;
+    drift_correction_ppm = fminf(
+        fmaxf(drift_correction_ppm, -DRIFT_MAX_PPM), DRIFT_MAX_PPM);
+    return drift_correction_ppm;
+}
+
 static size_t sample_slip_crossfade_f32(
     const float *input,
     size_t input_frames,
@@ -298,6 +471,17 @@ static size_t sample_slip_crossfade_f32(
     if (modified)
         *modified = true;
     return output_frames;
+}
+
+static void reset_drift_controller(void)
+{
+    drift_ema_us = 0;
+    drift_ema_init = false;
+    drift_last_adjust_ms = 0;
+    drift_last_update_ms = 0;
+    drift_integral_ppm = 0.0f;
+    drift_correction_ppm = 0.0f;
+    drift_sample_accumulator = 0.0f;
 }
 
 /* ========================================================================
@@ -393,7 +577,7 @@ static void handle_flush_request(void)
 
     dac_end_us = 0;
     underrun_grace_until_us = 0;
-    reset_drift_and_resampler();
+    reset_drift_controller();
     drift_inserts = 0;
     drift_drops = 0;
     drift_sample_inserts = 0;
@@ -1599,7 +1783,7 @@ void audio_buffer_start(void)
     underrun_grace_until_us = 0;
     stats_reset();
 
-    reset_drift_and_resampler();
+    reset_drift_controller();
     drift_inserts = 0;
     drift_drops = 0;
 
