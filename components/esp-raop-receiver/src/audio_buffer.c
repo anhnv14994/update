@@ -30,6 +30,16 @@ static const char *TAG = "audio_buffer";
 #define FLOAT_FRAME_BYTES         8U
 #define SAMPLE_RATE_HZ            44100U
 
+/* Guard the in-place PCM16 -> float32 expansion and resampler headroom. */
+_Static_assert(DSP_FRAME_MAX_SIZE >=
+               (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) * FLOAT_FRAME_BYTES,
+               "DSP ring slot must hold expanded float32 audio");
+_Static_assert((OUTPUT_FRAME_MAX_SIZE % FLOAT_FRAME_BYTES) == 0U,
+               "Output work buffer must contain whole float32 frames");
+_Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
+               (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) + 2U,
+               "Output work buffer needs drift-resampling margin");
+
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
 #define UNDERRUN_STARTUP_GRACE_MS 750
