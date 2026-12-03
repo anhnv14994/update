@@ -97,6 +97,7 @@ typedef struct {
 
     biquad_state_t apf[SS_APF_STAGES];
 
+    float limiter_gain;
 } stereo_spatial_runtime_t;
 
 
@@ -502,7 +503,7 @@ stereo_spatial_init(uint32_t sample_rate)
         0,
         sizeof(ctx->runtime)
     );
-
+    ctx->runtime.limiter_gain = 1.0f;
 
     ctx->work_capacity = SS_INITIAL_BLOCK_FRAMES;
 
@@ -730,6 +731,7 @@ static void IRAM_ATTR stereo_spatial_process_internal(
     if (atomic_exchange_explicit(
             &ctx->stream_reset_requested, false, memory_order_acq_rel)) {
         memset(&ctx->runtime, 0, sizeof(ctx->runtime));
+        ctx->runtime.limiter_gain = 1.0f;
     }
 
     /*
@@ -920,15 +922,30 @@ static void IRAM_ATTR stereo_spatial_process_internal(
         float r = m - s;
 
         /*
-        * Linked safety ceiling. Keep L/R ratio intact if the
-        * Side EQ or decorrelator creates an over-range peak.
-        */
+         * Stereo-linked output limiter after Side EQ/decorrelation.
+         * Attack is immediate; release is smoothed to avoid gain chatter.
+         * One shared gain preserves L/R balance.
+         */
         const float peak = fmaxf(fabsf(l), fabsf(r));
-        if (peak > 0.999969f) {
-            const float linked_gain = 0.999969f / peak;
-            l *= linked_gain;
-            r *= linked_gain;
+        const float knee = 0.965f;
+        const float ceiling = 0.985f;
+        float target_gain = 1.0f;
+        if (peak > knee) {
+            const float over = peak - knee;
+            const float limited_peak =
+                knee + over / (1.0f + over / (ceiling - knee));
+            target_gain = limited_peak / peak;
         }
+
+        if (target_gain < ctx->runtime.limiter_gain) {
+            ctx->runtime.limiter_gain = target_gain;
+        } else {
+            ctx->runtime.limiter_gain +=
+                0.0015f * (target_gain - ctx->runtime.limiter_gain);
+        }
+
+        l *= ctx->runtime.limiter_gain;
+        r *= ctx->runtime.limiter_gain;
 
         if (float_buffer) {
             samples_f32[i * 2 + 0] = l;
