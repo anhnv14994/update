@@ -78,8 +78,7 @@ typedef struct {
  *
  * Called when a decoded frame is ready for hardware output.
  * Without pcm_tap_cb, data is interleaved PCM16 stereo.
- * With pcm_tap_cb, format/length are those published by that callback;
- * the V7.0 DSP path publishes interleaved float32 stereo.
+ * With pcm_tap_cb, data is normalized interleaved float32 stereo.
  *
  * @param data Audio frame data
  * @param len Length in bytes
@@ -116,8 +115,9 @@ typedef void (*raop_event_cb_t)(
 );
 
 /**
- * @brief PCM processing callback for every decoded PCM16 stereo frame.
- *        It may expand/transform the frame in-place, bounded by capacity.
+ * @brief Convert each decoded PCM16 stereo frame to normalized float32 stereo.
+ *        Write interleaved float32 samples in-place and set output_len to a
+ *        non-zero multiple of 8 bytes, no greater than output_capacity.
  *        Must not block or allocate.
  *
  * @param data             Writable frame storage
