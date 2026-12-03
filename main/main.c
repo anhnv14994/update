@@ -63,14 +63,17 @@ static void dsp_pcm_callback(
     if ((input_len & 0x03U) != 0U || required > output_capacity)
         return;
 
-    int16_t *pcm = (int16_t *)(void *)data;
-    float *samples = (float *)(void *)data;
     for (size_t frame = frames; frame > 0U; --frame) {
         const size_t index = frame - 1U;
-        const int16_t left = pcm[index * 2U];
-        const int16_t right = pcm[index * 2U + 1U];
-        samples[index * 2U] = (float)left * (1.0f / 32768.0f);
-        samples[index * 2U + 1U] = (float)right * (1.0f / 32768.0f);
+        int16_t left_q15;
+        int16_t right_q15;
+        memcpy(&left_q15, data + index * 4U, sizeof(left_q15));
+        memcpy(&right_q15, data + index * 4U + sizeof(left_q15), sizeof(right_q15));
+
+        const float left = (float)left_q15 * (1.0f / 32768.0f);
+        const float right = (float)right_q15 * (1.0f / 32768.0f);
+        memcpy(data + index * 8U, &left, sizeof(left));
+        memcpy(data + index * 8U + sizeof(left), &right, sizeof(right));
     }
     *output_len = required;
 }
