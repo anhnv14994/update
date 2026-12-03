@@ -3628,17 +3628,36 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         hf->slow_env_b[ch] += alpha *
                             (abs_b - hf->slow_env_b[ch]);
 
-                        const float transient_b = clampf_local(
-                            (hf->fast_env_b[ch] -
-                             1.30f * hf->slow_env_b[ch] - 0.0009f) /
-                            (hf->fast_env_b[ch] + 0.0015f), 0.0f, 1.0f);
+                        const float transient_b_numerator =
+                            hf->fast_env_b[ch] -
+                            1.30f * hf->slow_env_b[ch] - 0.0009f;
+                        float transient_b = 0.0f;
+                        /* The clamped result is exactly zero below threshold. */
+                        if (transient_b_numerator > 0.0f) {
+                            transient_b = clampf_local(
+                                transient_b_numerator /
+                                    (hf->fast_env_b[ch] + 0.0015f),
+                                0.0f, 1.0f);
+                        }
 
-                        /* Partial guard only: cymbals can share this spectrum. */
-                        const float hf_sib_ratio = hf->slow_env_b[ch] /
-                            (hf->slow_env_a[ch] + 0.0005f);
-                        const float hf_sib_guard = 1.0f - 0.35f *
-                            clampf_local(
-                                (hf_sib_ratio - 0.75f) / 1.25f, 0.0f, 1.0f);
+                        /* Partial guard only: cymbals can share this spectrum.
+                         * Avoid division when the final clamp is already known. */
+                        const float hf_sib_reference =
+                            hf->slow_env_a[ch] + 0.0005f;
+                        const float hf_sib_power = hf->slow_env_b[ch];
+                        float hf_sib_guard;
+                        if (hf_sib_power <= 0.75f * hf_sib_reference) {
+                            hf_sib_guard = 1.0f;
+                        } else if (hf_sib_power >= 2.0f * hf_sib_reference) {
+                            hf_sib_guard = 0.65f;
+                        } else {
+                            const float hf_sib_ratio =
+                                hf_sib_power / hf_sib_reference;
+                            hf_sib_guard = 1.0f - 0.35f *
+                                clampf_local(
+                                    (hf_sib_ratio - 0.75f) / 1.25f,
+                                    0.0f, 1.0f);
+                        }
 
                         y += band_b * transient_b * hf->mix_b *
                             0.05925f * hf_sib_guard;
