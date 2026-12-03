@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #include "driver/i2s_std.h"
 #include "driver/gpio.h"
