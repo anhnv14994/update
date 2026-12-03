@@ -291,6 +291,8 @@ typedef struct {
     float slow_env_b[2];
     float mix_a;
     float mix_b;
+    bool b_state_active;
+    bool air_state_active;
     bool history_active;
 } character_hf_state_t;
 static character_hf_state_t s_character_hf_state;
@@ -3540,6 +3542,25 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
             if (hf_active) {
                 hf->history_active = true;
+
+                /*
+                 * Reset bypassed sub-path state only when its active state changes.
+                 * The old per-sample memset calls did the same work hundreds of
+                 * times per block while B or Air H2 was OFF. No active-path
+                 * coefficients or signal equations are changed.
+                 */
+                if (b_active != hf->b_state_active) {
+                    memset(hf->band_b, 0, sizeof(hf->band_b));
+                    memset(hf->fast_env_b, 0, sizeof(hf->fast_env_b));
+                    memset(hf->slow_env_b, 0, sizeof(hf->slow_env_b));
+                    hf->b_state_active = b_active;
+                }
+                if (air_active != hf->air_state_active) {
+                    memset(hf->air_band, 0, sizeof(hf->air_band));
+                    memset(hf->air_mean_square, 0, sizeof(hf->air_mean_square));
+                    hf->air_state_active = air_active;
+                }
+
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     const float x = (ch == 0) ? yl : yr;
 
@@ -3589,9 +3610,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             0.0f, 1.0f);
                         /* A tiny H2 residual from 2–5 kHz is band-limited to the 4–6 kHz region. */
                         y += h2_residual * current_air_harmonic * 0.18f * air_gate;
-                    } else {
-                        memset(&hf->air_band[ch], 0, sizeof(hf->air_band[ch]));
-                        hf->air_mean_square[ch] = 0.0f;
                     }
 
                     if (b_active) {
@@ -3624,11 +3642,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
                         y += band_b * transient_b * hf->mix_b *
                             0.05925f * hf_sib_guard;
-                    } else {
-                        /* Prevent stale B history from reappearing when enabled later. */
-                        memset(&hf->band_b[ch], 0, sizeof(hf->band_b[ch]));
-                        hf->fast_env_b[ch] = 0.0f;
-                        hf->slow_env_b[ch] = 0.0f;
                     }
 
                     if (ch == 0) yl = y;
