@@ -2917,25 +2917,25 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             left *= s_output_state.master_gain;
             right *= s_output_state.master_gain;
 
-            /* Stereo-linked soft-knee limiter: one gain preserves L/R balance. */
-            const float knee = 0.94f;
-            const float range = 0.045f;
-            const float peak = fmaxf(fabsf(left), fabsf(right));
-            if (peak > knee) {
-                const float over = peak - knee;
-                const float limited_peak =
-                    knee + over / (1.0f + over / range);
-                const float linked_gain = limited_peak / peak;
-                left *= linked_gain;
-                right *= linked_gain;
-            }
-
-            left = clampf_local(left, -0.985f, 0.985f);
-            right = clampf_local(right, -0.985f, 0.985f);
             if (float_out) {
+                /* Float path is limited once, after Spatial and AirPlay gain. */
                 float_out[frame * 2U] = left;
                 float_out[frame * 2U + 1U] = right;
             } else {
+                /* Preserve the legacy PCM16 limiter and output range. */
+                const float knee = 0.94f;
+                const float range = 0.045f;
+                const float peak = fmaxf(fabsf(left), fabsf(right));
+                if (peak > knee) {
+                    const float over = peak - knee;
+                    const float limited_peak =
+                        knee + over / (1.0f + over / range);
+                    const float linked_gain = limited_peak / peak;
+                    left *= linked_gain;
+                    right *= linked_gain;
+                }
+                left = clampf_local(left, -0.985f, 0.985f);
+                right = clampf_local(right, -0.985f, 0.985f);
                 bypass_out[frame * 2U] = float_to_pcm16_rounded(left);
                 bypass_out[frame * 2U + 1U] = float_to_pcm16_rounded(right);
             }
@@ -3684,31 +3684,25 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         yr *= s_output_state.master_gain;
 
 
-        /*
-         * Soft-knee peak control. Linear below 0.94, asymptotically
-         * approaches 0.985 above it; avoids the old hard-clipping edge.
-         */
-        /* Stereo-linked soft-knee limiter: one gain preserves L/R balance. */
-        const float limiter_knee = 0.94f;
-        const float limiter_range = 0.045f;
-        const float stereo_peak = fmaxf(fabsf(yl), fabsf(yr));
-        if (stereo_peak > limiter_knee) {
-            const float over = stereo_peak - limiter_knee;
-            const float limited_peak =
-                limiter_knee + over / (1.0f + over / limiter_range);
-            const float linked_gain = limited_peak / stereo_peak;
-            yl *= linked_gain;
-            yr *= linked_gain;
-        }
-
-        yl = clampf_local(yl, -0.985f, 0.985f);
-        yr = clampf_local(yr, -0.985f, 0.985f);
-
-
         if (float_out) {
+            /* Defer peak control until after Spatial and AirPlay gain. */
             float_out[i * 2U] = yl;
             float_out[i * 2U + 1U] = yr;
         } else {
+            /* Preserve the legacy PCM16 limiter and output range. */
+            const float limiter_knee = 0.94f;
+            const float limiter_range = 0.045f;
+            const float stereo_peak = fmaxf(fabsf(yl), fabsf(yr));
+            if (stereo_peak > limiter_knee) {
+                const float over = stereo_peak - limiter_knee;
+                const float limited_peak =
+                    limiter_knee + over / (1.0f + over / limiter_range);
+                const float linked_gain = limited_peak / stereo_peak;
+                yl *= linked_gain;
+                yr *= linked_gain;
+            }
+            yl = clampf_local(yl, -0.985f, 0.985f);
+            yr = clampf_local(yr, -0.985f, 0.985f);
             out[i * 2U] = float_to_pcm16_rounded(yl);
             out[i * 2U + 1U] = float_to_pcm16_rounded(yr);
         }
