@@ -84,7 +84,7 @@ typedef struct {
  * @param user_ctx User context pointer from config
  */
 typedef void (*raop_audio_output_cb_t)(
-    const float *samples,
+    float *samples,
     size_t frames,
     void *user_ctx
 );
