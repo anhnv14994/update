@@ -125,6 +125,7 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
             break;
         case RAOP_EVENT_DISCONNECTED:
             ESP_LOGI(TAG, "AirPlay: client disconnected");
+            i2s_output_soft_mute();
             break;
         case RAOP_EVENT_BUFFERING:
             ESP_LOGI(TAG, "AirPlay: buffering");
@@ -135,12 +136,15 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
             if (g_stereo_ctx)
                 stereo_spatial_request_stream_reset(g_stereo_ctx);
             i2s_output_request_fade_in();
+            i2s_output_soft_unmute();
             break;
         case RAOP_EVENT_PAUSED:
             ESP_LOGI(TAG, "AirPlay: paused");
+            i2s_output_soft_mute();
             break;
         case RAOP_EVENT_STOPPED:
             ESP_LOGI(TAG, "AirPlay: stopped");
+            i2s_output_soft_mute();
             break;
         case RAOP_EVENT_VOLUME: {
             float volume = *(float *)event_data;
