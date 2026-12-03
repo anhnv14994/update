@@ -38,7 +38,7 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE % FLOAT_FRAME_BYTES) == 0U,
                "Output work buffer must contain whole float32 frames");
 _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
                (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) + 2U,
-               "Output work buffer needs drift-resampling margin");
+               "Output work buffer needs one-sample slip margin");
 
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
@@ -54,7 +54,7 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
 #define DRIFT_PI_KI_PPM_PER_MS_S  0.8f
 #define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
-/* A/B experiment: bypass only the DSP float32 polyphase resampler. */
+/* Use low-cost sample-slip crossfade for float32 clock-drift correction. */
 #define FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED 1
 
 #define DSP_PIPE_FRAMES           16
@@ -186,7 +186,7 @@ static float drift_sample_accumulator = 0.0f;
 static uint32_t drift_sample_inserts = 0;
 static uint32_t drift_sample_drops = 0;
 
-static void reset_drift_and_resampler(void)
+static void reset_drift_controller(void)
 {
     drift_ema_us = 0;
     drift_ema_init = false;
