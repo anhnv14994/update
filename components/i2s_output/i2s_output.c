@@ -36,6 +36,20 @@ static inline float dither_uniform(void)
  * Quantize normalized float to a 24-bit signed word, left-aligned in a
  * 32-bit I2S slot. TPDF is applied once at the final output boundary.
  */
+static inline void apply_stereo_soft_limiter(float *left, float *right)
+{
+    const float peak = fmaxf(fabsf(*left), fabsf(*right));
+    const float knee = 0.970f;
+    const float range = 0.029f; /* asymptotic ceiling: 0.999 */
+    if (peak > knee) {
+        const float over = peak - knee;
+        const float limited_peak = knee + over / (1.0f + over / range);
+        const float linked_gain = limited_peak / peak;
+        *left *= linked_gain;
+        *right *= linked_gain;
+    }
+}
+
 static inline int32_t float_to_pcm24_slot(float sample)
 {
     if (!isfinite(sample))
@@ -209,10 +223,14 @@ void i2s_output_write_f32(const float *samples, size_t frame_count)
 
             const float output_gain = current_volume * current_transition_gain;
             const size_t sample = (frame_offset + frame) * 2U;
-            volume_buffer[frame * 2U] =
-                float_to_pcm24_slot(samples[sample] * output_gain);
-            volume_buffer[frame * 2U + 1U] =
-                float_to_pcm24_slot(samples[sample + 1U] * output_gain);
+            float left = samples[sample] * output_gain;
+            float right = samples[sample + 1U] * output_gain;
+
+            /* One stereo-linked soft-knee stage after all float processing. */
+            apply_stereo_soft_limiter(&left, &right);
+
+            volume_buffer[frame * 2U] = float_to_pcm24_slot(left);
+            volume_buffer[frame * 2U + 1U] = float_to_pcm24_slot(right);
         }
 
         if (fabsf(target_volume - current_volume) < 1.0e-7f)
