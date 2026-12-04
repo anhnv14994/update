@@ -46,6 +46,8 @@ typedef enum {
     RAOP_EVENT_ARTWORK,       ///< Album artwork received
     RAOP_EVENT_PROGRESS,      ///< Playback progress update
     RAOP_EVENT_STALLED,       ///< Stream stalled (network issues)
+    RAOP_EVENT_STOPPING,      ///< Stop requested; emitted before audio pipeline shutdown
+    RAOP_EVENT_PAUSING,       ///< Pause requested; emitted before audio pipeline flush
 } raop_event_t;
 
 /**
