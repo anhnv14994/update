@@ -21,6 +21,7 @@ static float current_volume = 0.05f;             /* Owned by the I2S output task
 static _Atomic uint32_t target_transition_q = 1000000U;
 static _Atomic bool transition_restart_requested = false;
 static float current_transition_gain = 1.0f;      /* Owned by the I2S output task. */
+static _Atomic bool fade_out_complete = true;
 static int32_t volume_buffer[I2S_VOLUME_BUFFER_SAMPLES];
 static uint32_t dither_rng = 0x6D2B79F5U;
 
@@ -96,20 +97,51 @@ void i2s_output_transition_begin(void)
     if (!tx_handle)
         return;
 
+    atomic_store_explicit(&fade_out_complete, false, memory_order_release);
     atomic_store_explicit(&target_transition_q, 0U, memory_order_release);
     vTaskDelay(pdMS_TO_TICKS(20));
 }
 
 void i2s_output_transition_end(void)
 {
+    atomic_store_explicit(&fade_out_complete, false, memory_order_release);
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_release);
 }
 
 /* Request a 10 ms fade-in on the first PCM block of a new AirPlay stream. */
 void i2s_output_request_fade_in(void)
 {
+    atomic_store_explicit(&fade_out_complete, false, memory_order_release);
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_release);
     atomic_store_explicit(&transition_restart_requested, true, memory_order_release);
+}
+
+/* Request a 10 ms fade-out. The output task applies the ramp to live PCM. */
+void i2s_output_request_fade_out(void)
+{
+    atomic_store_explicit(&transition_restart_requested, false, memory_order_release);
+    atomic_store_explicit(&target_transition_q, 0U, memory_order_release);
+}
+
+/* Wait until the I2S writer has ramped its transition gain to zero. */
+bool i2s_output_wait_for_fade_out(uint32_t timeout_ms)
+{
+    if (!tx_handle ||
+        atomic_load_explicit(&fade_out_complete, memory_order_acquire)) {
+        return true;
+    }
+
+    const TickType_t started = xTaskGetTickCount();
+    const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+
+    while (!atomic_load_explicit(&fade_out_complete, memory_order_acquire)) {
+        if ((xTaskGetTickCount() - started) >= timeout) {
+            return false;
+        }
+        vTaskDelay(1);
+    }
+
+    return true;
 }
 
 void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
@@ -121,12 +153,15 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
     atomic_store_explicit(&target_volume_q, 50000U, memory_order_relaxed);
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_relaxed);
     atomic_store_explicit(&transition_restart_requested, false, memory_order_relaxed);
+    atomic_store_explicit(&fade_out_complete, true, memory_order_relaxed);
 
     ESP_LOGI(TAG, "Initializing I2S with pins - BCK: %d, WS: %d, DOUT: %d",
              bck_pin, ws_pin, dout_pin);
 
     i2s_chan_config_t chan_cfg =
         I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    /* Keep LRCK running and emit exact zero PCM while the source is idle;
+     * PCM5102A Zero Data Detect then enters full analog mute automatically. */
     chan_cfg.auto_clear = true;
 
     ret = i2s_new_channel(&chan_cfg, &tx_handle, NULL);
@@ -219,6 +254,11 @@ void i2s_output_write_f32(const float *samples, size_t frame_count)
                 current_transition_gain -= 1.0f / (float)I2S_TRANSITION_RAMP_SAMPLES;
                 if (current_transition_gain < target_transition)
                     current_transition_gain = target_transition;
+            }
+
+            if (target_transition <= 0.0f && current_transition_gain <= 0.0f) {
+                current_transition_gain = 0.0f;
+                atomic_store_explicit(&fade_out_complete, true, memory_order_release);
             }
 
             const float output_gain = current_volume * current_transition_gain;

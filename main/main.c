@@ -142,6 +142,20 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
         case RAOP_EVENT_STOPPED:
             ESP_LOGI(TAG, "AirPlay: stopped");
             break;
+        case RAOP_EVENT_PAUSING:
+            ESP_LOGI(TAG, "AirPlay: fading out before pause");
+            i2s_output_request_fade_out();
+            if (!i2s_output_wait_for_fade_out(40U)) {
+                ESP_LOGW(TAG, "I2S fade-out timed out; DAC zero-data mute will follow");
+            }
+            break;
+        case RAOP_EVENT_STOPPING:
+            ESP_LOGI(TAG, "AirPlay: fading out before stop");
+            i2s_output_request_fade_out();
+            if (!i2s_output_wait_for_fade_out(40U)) {
+                ESP_LOGW(TAG, "I2S fade-out timed out; DAC zero-data mute will follow");
+            }
+            break;
         case RAOP_EVENT_VOLUME: {
             float volume = *(float *)event_data;
             ESP_LOGI(TAG, "AirPlay: volume %.2f", volume);

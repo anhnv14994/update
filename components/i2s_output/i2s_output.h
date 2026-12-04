@@ -2,6 +2,7 @@
 #define I2S_OUTPUT_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <stddef.h>
 
 /**
@@ -30,5 +31,7 @@ void i2s_output_set_volume(float volume);
 void i2s_output_transition_begin(void);
 void i2s_output_transition_end(void);
 void i2s_output_request_fade_in(void);
+void i2s_output_request_fade_out(void);
+bool i2s_output_wait_for_fade_out(uint32_t timeout_ms);
 
 #endif // I2S_OUTPUT_H

@@ -73,6 +73,9 @@ static bool internal_cmd_cb(raop_internal_event_t event, ...) {
         }
 
         case RAOP_INT_STOP:
+            if (handle->config.event_cb) {
+                handle->config.event_cb(RAOP_EVENT_STOPPING, NULL, handle->config.user_ctx);
+            }
             audio_buffer_stop();
             if (handle->config.event_cb) {
                 handle->config.event_cb(RAOP_EVENT_STOPPED, NULL, handle->config.user_ctx);
@@ -80,6 +83,9 @@ static bool internal_cmd_cb(raop_internal_event_t event, ...) {
             break;
 
         case RAOP_INT_FLUSH:
+            if (handle->config.event_cb) {
+                handle->config.event_cb(RAOP_EVENT_PAUSING, NULL, handle->config.user_ctx);
+            }
             audio_buffer_flush();
             if (handle->config.event_cb) {
                 handle->config.event_cb(RAOP_EVENT_PAUSED, NULL, handle->config.user_ctx);
@@ -87,6 +93,9 @@ static bool internal_cmd_cb(raop_internal_event_t event, ...) {
             break;
 
         case RAOP_INT_TEARDOWN:
+            if (handle->config.event_cb) {
+                handle->config.event_cb(RAOP_EVENT_STOPPING, NULL, handle->config.user_ctx);
+            }
             audio_buffer_deinit();
             if (handle->config.event_cb) {
                 handle->config.event_cb(RAOP_EVENT_DISCONNECTED, NULL, handle->config.user_ctx);
