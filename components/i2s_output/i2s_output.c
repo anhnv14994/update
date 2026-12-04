@@ -160,6 +160,8 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
 
     i2s_chan_config_t chan_cfg =
         I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    /* Keep LRCK running and emit exact zero PCM while the source is idle;
+     * PCM5102A Zero Data Detect then enters full analog mute automatically. */
     chan_cfg.auto_clear = true;
 
     ret = i2s_new_channel(&chan_cfg, &tx_handle, NULL);
