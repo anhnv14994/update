@@ -97,12 +97,14 @@ void i2s_output_transition_begin(void)
     if (!tx_handle)
         return;
 
+    atomic_store_explicit(&fade_out_complete, false, memory_order_release);
     atomic_store_explicit(&target_transition_q, 0U, memory_order_release);
     vTaskDelay(pdMS_TO_TICKS(20));
 }
 
 void i2s_output_transition_end(void)
 {
+    atomic_store_explicit(&fade_out_complete, false, memory_order_release);
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_release);
 }
 
