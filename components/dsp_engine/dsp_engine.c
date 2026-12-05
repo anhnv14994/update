@@ -3390,6 +3390,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     for (size_t i = 0;
          i < frames;
          i++) {
+        /* Track harmonic-only contribution separately for future P3 control. */
+        float v8_p3_harmonic_l = 0.0f;
+        float v8_p3_harmonic_r = 0.0f;
+
         current_h2_gain[0] += h2_gain_step[0];
         current_h2_gain[1] += h2_gain_step[1];
         current_h3_gain[1] += h3_gain_step[1];
@@ -3625,15 +3629,11 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 }
 #endif
 
-                /* P3 measures the combined two-stage harmonic residual, not either stage alone. */
-                if (v8_p3_meter_enabled) {
-                    v8_p3_harmonic_energy +=
-                        residual_sum[0] * residual_sum[0] +
-                        residual_sum[1] * residual_sum[1];
-                }
-
-                yl = dry[0] + residual_sum[0] * cs->sag_gain;
-                yr = dry[1] + residual_sum[1] * cs->sag_gain;
+                /* Keep generated harmonic contribution separate from dry/transient paths. */
+                v8_p3_harmonic_l = residual_sum[0] * cs->sag_gain;
+                v8_p3_harmonic_r = residual_sum[1] * cs->sag_gain;
+                yl = dry[0] + v8_p3_harmonic_l;
+                yr = dry[1] + v8_p3_harmonic_r;
 
                 cs->running = (active_stage_mask != 0);
                 if (!cs->running) {
@@ -3905,7 +3905,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         const float air_gate = clampf_local(
                             (hf->slow_env_a[ch] - 0.0015f) * 125.0f,
                             0.0f, 1.0f);
-                        y += h2_residual * current_air_harmonic * 0.18f * air_gate;
+                        const float air_harmonic =
+                            h2_residual * current_air_harmonic * 0.18f * air_gate;
+                        y += air_harmonic;
+                        if (ch == 0)
+                            v8_p3_harmonic_l += air_harmonic;
+                        else
+                            v8_p3_harmonic_r += air_harmonic;
                     }
 
                     if (b_active) {
@@ -3926,6 +3932,14 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     (uint32_t)(esp_cpu_get_cycle_count() - hf_stage_start_cycles);
             }
 #endif
+        }
+
+        /* P3 measures the combined core + HF Air harmonic residual only.
+         * HF A/B transient emphasis is intentionally excluded. */
+        if (v8_p3_meter_enabled) {
+            v8_p3_harmonic_energy +=
+                v8_p3_harmonic_l * v8_p3_harmonic_l +
+                v8_p3_harmonic_r * v8_p3_harmonic_r;
         }
 
         /*
