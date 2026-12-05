@@ -251,6 +251,7 @@ typedef struct {
     float mean_square[2];
     float fast_level[2];
     float slow_level[2];
+    bool p1_level_valid[2];
     float prev_x[2];
     float prev_band_power[2];
     float prev_even_gain[2];
