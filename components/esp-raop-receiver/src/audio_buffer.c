@@ -1554,12 +1554,11 @@ static void audio_output_task(void *arg)
         }
 
 #if DRIFT_COMPENSATION_ENABLED
-        if (audio_buf.tap_cb && FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED) {
         /*
          * Keep the PI controller, but correct only when accumulated drift
          * reaches one PCM frame. No per-sample FIR/polyphase work is done.
          */
-        if (audio_buf.tap_cb) {
+        if (audio_buf.tap_cb && FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED) {
             const int64_t drift_now_us = esp_timer_get_time();
             const uint32_t drift_now_ms = (uint32_t)(drift_now_us / 1000);
             const int64_t drift_timeline_us = pad ? start_us : dac_end_us;
@@ -1585,7 +1584,6 @@ static void audio_output_task(void *arg)
             } else {
                 have_frame = false;
             }
-        }
         }
 #endif
 
