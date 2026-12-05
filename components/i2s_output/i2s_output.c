@@ -49,7 +49,8 @@ void i2s_output_soft_mute(bool mute)
         atomic_store_explicit(&xsmt_unmute_after_write, false, memory_order_release);
         (void)gpio_set_level(PCM5102A_XSMT_GPIO, 0);
     } else {
-        (void)gpio_set_level(PCM5102A_XSMT_GPIO, 1);
+        /* Defer release until the first complete I2S write succeeds. */
+        atomic_store_explicit(&xsmt_unmute_after_write, true, memory_order_release);
     }
 }
 
