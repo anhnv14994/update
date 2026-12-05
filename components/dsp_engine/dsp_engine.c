@@ -359,7 +359,7 @@ static _Atomic uint32_t s_character_diag_blocks = 0;
 static _Atomic uint32_t s_character_diag_stage_total_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
 static _Atomic uint32_t s_character_diag_stage_max_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
 
-/* V8 P3 measurement only: runtime-only, default OFF, never affects PCM output. */
+/* V8 P3 meter is observational only; the separate controller is also default OFF. */
 static _Atomic bool s_character_v8_p3_meter_enabled = false;
 static _Atomic uint32_t s_character_v8_p3_meter_blocks = 0;
 static _Atomic uint32_t s_character_v8_p3_dry_rms_q = 0;
@@ -3369,6 +3369,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         v8_p1_start > 0.0001f || v8_p1_end > 0.0001f;
     const bool v8_p2_active =
         v8_p2_start > 0.0001f || v8_p2_end > 0.0001f;
+    if (!v8_p1_active) {
+        for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
+            cs->stage[stage].p1_level_valid[0] = false;
+            cs->stage[stage].p1_level_valid[1] = false;
+        }
+    }
 
     /* P3 uses the previous block's linked RMS envelope, then ramps gain over this block. */
     const float p3_gain_start = cs->v8_p3_gain;
@@ -3538,8 +3544,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         /* Keep Character-generated residual separate from dry and HF transient paths. */
         float v8_p3_harmonic_l = 0.0f;
         float v8_p3_harmonic_r = 0.0f;
-        current_v8_p1_amount += v8_p1_amount_step;
-        current_v8_p2_amount += v8_p2_amount_step;
+        if (v8_p1_active)
+            current_v8_p1_amount += v8_p1_amount_step;
+        if (v8_p2_active)
+            current_v8_p2_amount += v8_p2_amount_step;
         if (v8_p3_gain_active)
             current_v8_p3_gain += v8_p3_gain_step;
 
@@ -3687,8 +3695,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 ss->fast_level[ch] - 1.25f * ss->slow_level[ch] - 0.0015f;
                             transient_control = clampf_local(
                                 transient_excess * 4.0f, 0.0f, 1.0f);
-                        } else {
-                            ss->p1_level_valid[ch] = false;
                         }
                         /* The power follower is a convex average of nonnegative
                          * samples, so it cannot become negative in normal operation. */
