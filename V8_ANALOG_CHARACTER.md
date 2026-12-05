@@ -138,7 +138,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - Uses previous-block linked RMS envelopes and a configurable harmonic RMS / dry RMS budget.
 - Reduces the combined low-mid/vocal-core residual plus HF Air H2; leaves dry programme and HF A/B transient emphasis untouched.
 - Attack/release are block-smoothed. Maximum reduction is capped by `p3_max_reduction_pct`.
-- P3 meter remains independently switchable and reports the **pre-budget** generated-residual RMS ratio.
+- P3 meter remains independently switchable and reports the **pre-budget, block-smoothed** generated-residual RMS ratio using the same dry/harmonic envelopes as the controller. Allow several blocks to settle after enabling it.
 - The metric is a time-domain generated-residual RMS ratio, not standards-based THD/THD+N.
 - Budget default 25% and reduction cap 30% are merely safe test starting points. Capture the meter data before deciding final values.
 
