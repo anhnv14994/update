@@ -1481,6 +1481,57 @@ static esp_err_t send_character_diag_state(httpd_req_t *req)
     return err;
 }
 
+static esp_err_t send_character_v8_p3_state(httpd_req_t *req)
+{
+    dsp_character_v8_p3_metrics_t metrics;
+    if (dsp_engine_get_character_v8_p3_metrics(&metrics) != ESP_OK)
+        return httpd_resp_send_500(req);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root)
+        return httpd_resp_send_500(req);
+
+    cJSON_AddBoolToObject(root, "enabled", metrics.enabled);
+    cJSON_AddNumberToObject(root, "blocks", metrics.blocks);
+    cJSON_AddNumberToObject(root, "dry_rms", metrics.dry_rms);
+    cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
+    cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
+                            metrics.harmonic_to_dry_pct);
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json)
+        return httpd_resp_send_500(req);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+    free(json);
+    return err;
+}
+
+static esp_err_t api_character_v8_p3_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET)
+        return send_character_v8_p3_state(req);
+
+    char buf[128];
+    cJSON *body = parse_request_json(req, buf, sizeof(buf));
+    if (!body)
+        return send_error_json(req, 400, "invalid or empty json");
+
+    cJSON *enabled = cJSON_GetObjectItem(body, "enabled");
+    if (!cJSON_IsBool(enabled)) {
+        cJSON_Delete(body);
+        return send_error_json(req, 400, "boolean enabled required");
+    }
+
+    const bool value = cJSON_IsTrue(enabled);
+    cJSON_Delete(body);
+    esp_err_t err = dsp_engine_set_character_v8_p3_meter(value);
+    if (err != ESP_OK)
+        return send_error_json(req, 500, "cannot update V8 P3 meter");
+    return send_character_v8_p3_state(req);
+}
+
 static esp_err_t api_character_diag_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET)
@@ -2418,6 +2469,18 @@ esp_err_t dsp_api_register(
             .uri = "/api/dsp/character_diag",
             .method = HTTP_GET,
             .handler = api_character_diag_handler
+        },
+
+        {
+            .uri = "/api/dsp/character_v8_p3",
+            .method = HTTP_GET,
+            .handler = api_character_v8_p3_handler
+        },
+
+        {
+            .uri = "/api/dsp/character_v8_p3",
+            .method = HTTP_POST,
+            .handler = api_character_v8_p3_handler
         },
 
         {
