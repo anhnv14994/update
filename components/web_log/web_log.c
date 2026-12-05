@@ -164,7 +164,7 @@ static char s_task_usage_json[TASK_USAGE_JSON_SIZE];
 
 typedef struct {
     char name[configMAX_TASK_NAME_LEN + 1U];
-    int core;
+    int affinity;
     UBaseType_t priority;
     uint64_t runtime_us;
     double cpu_pct;
@@ -199,6 +199,13 @@ static void task_usage_safe_name(char *out, size_t capacity, const char *name)
 
 static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
 {
+    const UBaseType_t task_count_before = uxTaskGetNumberOfTasks();
+    if (task_count_before > TASK_USAGE_MAX_TASKS) {
+        httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE,
+                            "Task count exceeds sampler capacity");
+        return ESP_FAIL;
+    }
+
     configRUN_TIME_COUNTER_TYPE total_runtime = 0;
     const UBaseType_t sampled = uxTaskGetSystemState(
         s_task_usage_now,
@@ -214,7 +221,15 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
     const UBaseType_t total_tasks = uxTaskGetNumberOfTasks();
     const bool truncated = total_tasks > TASK_USAGE_MAX_TASKS;
 
-    if (!s_task_usage_has_baseline) {
+    char query[32] = {0};
+    char baseline_arg[8] = {0};
+    const bool force_baseline =
+        httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "baseline", baseline_arg,
+                              sizeof(baseline_arg)) == ESP_OK &&
+        strcmp(baseline_arg, "1") == 0;
+
+    if (!s_task_usage_has_baseline || force_baseline) {
         memcpy(s_task_usage_previous, s_task_usage_now,
                sampled * sizeof(TaskStatus_t));
         s_task_usage_previous_count = sampled;
@@ -250,24 +265,26 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
             (uint64_t)previous->ulRunTimeCounter;
         const double cpu_pct = (double)runtime_us * 100.0 / (double)window_us;
 
-        int core = -1;
+        int affinity = -1;
 #if CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID
         if (current->xCoreID >= 0 && current->xCoreID <= 1)
-            core = (int)current->xCoreID;
+            affinity = (int)current->xCoreID;
 #endif
 
+        /* The pinned IDLE0/IDLE1 tasks represent each physical core. */
         if (current->pcTaskName &&
-            strncmp(current->pcTaskName, "IDLE", 4U) == 0 &&
-            core >= 0 && core < 2) {
-            idle_pct[core] = cpu_pct;
-        }
+            strncmp(current->pcTaskName, "IDLE0", 5U) == 0)
+            idle_pct[0] = cpu_pct;
+        else if (current->pcTaskName &&
+                 strncmp(current->pcTaskName, "IDLE1", 5U) == 0)
+            idle_pct[1] = cpu_pct;
 
         if (row_count >= TASK_USAGE_MAX_TASKS)
             break;
 
         task_usage_row_t *row = &s_task_usage_rows[row_count++];
         task_usage_safe_name(row->name, sizeof(row->name), current->pcTaskName);
-        row->core = core;
+        row->affinity = affinity;
         row->priority = current->uxCurrentPriority;
         row->runtime_us = runtime_us;
         row->cpu_pct = cpu_pct;
@@ -330,9 +347,9 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
         const task_usage_row_t *row = &s_task_usage_rows[i];
         written = snprintf(
             s_task_usage_json + used, sizeof(s_task_usage_json) - used,
-            "%s{\"name\":\"%s\",\"core\":%d,\"priority\":%u,"
+            "%s{\"name\":\"%s\",\"affinity\":%d,\"priority\":%u,"
             "\"runtime_us\":%" PRIu64 ",\"cpu_pct\":%.2f}",
-            i == 0U ? "" : ",", row->name, row->core,
+            i == 0U ? "" : ",", row->name, row->affinity,
             (unsigned)row->priority, row->runtime_us, row->cpu_pct);
         if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
             return ESP_FAIL;
@@ -463,10 +480,10 @@ static const char LOG_PAGE_HTML[] =
 "  if(button) button.disabled=true;"
 "  try{"
 "    box.textContent='Đang lấy baseline CPU task...';"
-"    const first=await fetch('/api/task_usage',{cache:'no-store'});"
+"    const first=await fetch('/api/task_usage?baseline=1',{cache:'no-store'});"
 "    const baseline=await first.json();"
 "    if(!first.ok) throw new Error(baseline.message||('HTTP '+first.status));"
-"    if(baseline.ready){renderTaskUsage(baseline,box);return;}"
+"    if(baseline.ready){throw new Error('Task sampler did not reset its baseline');}"
 "    box.textContent='Đã lấy baseline. Đang đo trong 5 giây; không bật auto-refresh /log trong lúc đo.';"
 "    await new Promise(resolve=>setTimeout(resolve,5000));"
 "    const second=await fetch('/api/task_usage',{cache:'no-store'});"
@@ -484,15 +501,15 @@ static const char LOG_PAGE_HTML[] =
 "    lines.push('Core '+c.id+': '+(c.busy_pct==null?'n/a':c.busy_pct.toFixed(1)+'% busy')+' · '+(c.idle_pct==null?'n/a':c.idle_pct.toFixed(1)+'% idle'));"
 "  });"
 "  lines.push('');"
-"  lines.push('TASK                 CORE  PRI   CPU%/CORE   RUNTIME');"
+"  lines.push('TASK                 AFFINITY  PRI   CPU%/CORE   RUNTIME');"
 "  (data.tasks||[]).forEach(t=>{"
 "    const name=(t.name||'').padEnd(20).slice(0,20);"
-"    const core=String(t.core).padStart(4);"
+"    const core=String(t.affinity<0?'Any':t.affinity).padStart(8);"
 "    const pri=String(t.priority).padStart(4);"
 "    const cpu=Number(t.cpu_pct).toFixed(1).padStart(10);"
 "    lines.push(name+' '+core+' '+pri+' '+cpu+'   '+(t.runtime_us/1000).toFixed(1)+' ms');"
 "  });"
-"  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo; core=-1 là task không pin cố định.');"
+"  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo; affinity Any = task có thể chạy trên cả hai core.');"
 "  box.textContent=lines.join('\\n');"
 "}"
 "fetchLog();"
