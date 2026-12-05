@@ -342,9 +342,9 @@ rtp_resp_t rtp_init(struct in_addr host, int latency, char *aeskey, char *aesiv,
     if (!ctx->xTaskBuffer) {
         rc = false;
     } else {
-        BaseType_t core_id =
-            (CONFIG_PTHREAD_TASK_CORE_DEFAULT == -1) ?
-            tskNO_AFFINITY : CONFIG_PTHREAD_TASK_CORE_DEFAULT;
+        /* A/B test: keep RTP receive/decode on Core 0, away from audio tasks on Core 1. */
+        const BaseType_t core_id = 0;
+        LOG_INFO("RTP_thread pinned to Core %d", (int)core_id);
 
         ctx->running = true;
         ctx->thread = xTaskCreateStaticPinnedToCore(
