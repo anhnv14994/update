@@ -126,7 +126,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - P1/P2 strengths default to 50%; P3 budget defaults to 25% and maximum residual reduction to 30%. These are **provisional experiment defaults**, not tuned voicing values.
 - All V8 settings are process-local atomics. They are not added to the Character NVS blob, preset schema, or NVS version.
 - Existing V7.6 Character presets, filter coefficients, ADAA functions, two source bands, overlap, PEQ and output pipeline are unchanged.
-- P1/P2 control amounts ramp using existing block smoothing. P3 gain uses a single stereo-linked gain ramp applied only to generated harmonic residual.
+- P1/P2 control amounts ramp using existing block smoothing. When both the P3 controller and meter are OFF, the audio task clears stored RMS envelopes so a later P3 session cannot act on stale measurements. P3 gain uses a single stereo-linked gain ramp applied only to generated harmonic residual.
 
 ### P3 — Global Harmonic Budget (implemented, requires device tuning)
 
