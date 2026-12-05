@@ -227,3 +227,16 @@ The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter
 - Added unified GET/POST endpoint `/api/dsp/character_v8` for runtime A/B and P3 measurement.
 - No preset coefficients, Character parameter persistence, NVS structures/versions, or factory presets were changed.
 - Hardware build, cycle benchmark, and listening A/B remain outstanding.
+
+## 11. Five-level UI and Character profile binding
+
+The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, matching the existing Analog Character level controls. Percentages remain internal to the runtime API and DSP coefficients; they are not presented as user-facing adjustment controls.
+
+- P1/P2 level mapping: OFF, 20, 40, 60, 80, 100 internal strength.
+- P3 level mapping: OFF; then harmonic budget / maximum residual reduction = 40/10, 32/15, 26/20, 22/25, 18/30.
+- Tube Warm profile automatically loads P1=2, P2=2, P3=1.
+- British Natural profile automatically loads P1=3, P2=3, P3=2.
+- Selecting Tube/British applies the matching V8 configuration. On page load, the saved Character profile also initializes the runtime-only V8 configuration after reboot.
+- Manually changing any P1/P2/P3 level changes the Character profile label to Custom. The P3 Meter remains independent and does not change the selected profile.
+- The percentage fields in `/api/dsp/character_v8` are retained for compatibility with the DSP engine; the UI translates the five-level controls into those internal values.
+
