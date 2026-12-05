@@ -1636,6 +1636,61 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     }
     const dsp_character_t previous = current;
 
+    bool apply_voicing_profile = false;
+    bool voicing_hf_a_enabled = false;
+    bool voicing_hf_b_enabled = false;
+    uint8_t voicing_hf_a_strength = 0U;
+    uint8_t voicing_hf_b_strength = 0U;
+    uint8_t voicing_bass_max_db = 3U;
+    dsp_character_hf_v2_t voicing_hf_v2 = {
+        .soft_decision_enabled = true,
+        .stereo_link_enabled = false,
+        .spectral_flux_enabled = false
+    };
+
+    cJSON *profile = cJSON_GetObjectItem(body, "profile");
+    if (profile) {
+        if (!cJSON_IsNumber(profile) ||
+            (profile->valueint != DSP_CHARACTER_TUBE &&
+             profile->valueint != DSP_CHARACTER_BRITISH)) {
+            cJSON_Delete(body);
+            return send_error_json(req, 400, "profile must be 1 (Tube) or 2 (British)");
+        }
+
+        apply_voicing_profile = true;
+        memset(&current, 0, sizeof(current));
+        current.enabled = true;
+        current.mode = (dsp_character_mode_t)profile->valueint;
+        current.harmonic_interaction_enabled = true;
+        current.dynamic_saturation_enabled = true;
+        voicing_hf_a_enabled = true;
+        voicing_hf_b_enabled = true;
+
+        if (current.mode == DSP_CHARACTER_TUBE) {
+            /* Warm vocal body, restrained H3, modest transient lift. */
+            current.warmth_pct = 62.0f;
+            current.detail_pct = 10.0f;
+            current.drive_pct = 32.0f;
+            current.harmonic_interaction_pct = 25.0f;
+            current.dynamic_saturation_pct = 22.0f;
+            current.air_pct = 10.0f;
+            voicing_hf_a_strength = 30U;
+            voicing_hf_b_strength = 10U;
+            voicing_bass_max_db = 3U;
+        } else {
+            /* More open and restrained than Tube; preserve vocal clarity. */
+            current.warmth_pct = 34.0f;
+            current.detail_pct = 20.0f;
+            current.drive_pct = 18.0f;
+            current.harmonic_interaction_pct = 15.0f;
+            current.dynamic_saturation_pct = 12.0f;
+            current.air_pct = 10.0f;
+            voicing_hf_a_strength = 15U;
+            voicing_hf_b_strength = 10U;
+            voicing_bass_max_db = 2U;
+        }
+    }
+
     cJSON *mode = cJSON_GetObjectItem(body, "mode");
     if (mode && cJSON_IsNumber(mode)) {
         int m = mode->valueint;
@@ -1690,10 +1745,12 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     cJSON *hf_b_item = cJSON_GetObjectItem(body, "hf_b_enabled");
     cJSON *hf_a_strength_item = cJSON_GetObjectItem(body, "hf_a_strength_pct");
     cJSON *hf_b_strength_item = cJSON_GetObjectItem(body, "hf_b_strength_pct");
-    const bool update_hf_a = cJSON_IsBool(hf_a_item);
-    const bool update_hf_b = cJSON_IsBool(hf_b_item);
-    const bool update_hf_a_strength = cJSON_IsNumber(hf_a_strength_item);
-    const bool update_hf_b_strength = cJSON_IsNumber(hf_b_strength_item);
+    const bool update_hf_a = apply_voicing_profile || cJSON_IsBool(hf_a_item);
+    const bool update_hf_b = apply_voicing_profile || cJSON_IsBool(hf_b_item);
+    const bool update_hf_a_strength =
+        apply_voicing_profile || cJSON_IsNumber(hf_a_strength_item);
+    const bool update_hf_b_strength =
+        apply_voicing_profile || cJSON_IsNumber(hf_b_strength_item);
 
     if ((hf_a_strength_item && (!cJSON_IsNumber(hf_a_strength_item) ||
             hf_a_strength_item->valuedouble < 0.0 || hf_a_strength_item->valuedouble > 100.0)) ||
@@ -1703,12 +1760,18 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         return send_error_json(req, 400, "HF strength must be between 0 and 100 percent");
     }
 
-    const bool hf_a_value = update_hf_a && cJSON_IsTrue(hf_a_item);
-    const bool hf_b_value = update_hf_b && cJSON_IsTrue(hf_b_item);
-    const uint8_t hf_a_strength_value = update_hf_a_strength
-        ? (uint8_t)(hf_a_strength_item->valuedouble + 0.5) : 0U;
-    const uint8_t hf_b_strength_value = update_hf_b_strength
-        ? (uint8_t)(hf_b_strength_item->valuedouble + 0.5) : 0U;
+    const bool hf_a_value = apply_voicing_profile
+        ? voicing_hf_a_enabled : (update_hf_a && cJSON_IsTrue(hf_a_item));
+    const bool hf_b_value = apply_voicing_profile
+        ? voicing_hf_b_enabled : (update_hf_b && cJSON_IsTrue(hf_b_item));
+    const uint8_t hf_a_strength_value = apply_voicing_profile
+        ? voicing_hf_a_strength
+        : (update_hf_a_strength
+            ? (uint8_t)(hf_a_strength_item->valuedouble + 0.5) : 0U);
+    const uint8_t hf_b_strength_value = apply_voicing_profile
+        ? voicing_hf_b_strength
+        : (update_hf_b_strength
+            ? (uint8_t)(hf_b_strength_item->valuedouble + 0.5) : 0U);
 
     cJSON *hf_v2_soft_item = cJSON_GetObjectItem(body, "hf_v2_soft_decision_enabled");
     cJSON *hf_v2_link_item = cJSON_GetObjectItem(body, "hf_v2_stereo_link_enabled");
@@ -1719,18 +1782,22 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         cJSON_Delete(body);
         return send_error_json(req, 400, "HF V2 controls must be boolean");
     }
-    const bool update_hf_v2_soft = hf_v2_soft_item != NULL;
-    const bool update_hf_v2_link = hf_v2_link_item != NULL;
-    const bool update_hf_v2_flux = hf_v2_flux_item != NULL;
+    const bool update_hf_v2_soft = apply_voicing_profile || hf_v2_soft_item != NULL;
+    const bool update_hf_v2_link = apply_voicing_profile || hf_v2_link_item != NULL;
+    const bool update_hf_v2_flux = apply_voicing_profile || hf_v2_flux_item != NULL;
     dsp_character_hf_v2_t hf_v2_current = DSP_HF_V2_DEFAULTS;
     (void)dsp_engine_get_character_hf_v2(&hf_v2_current);
     const dsp_character_hf_v2_t hf_v2_previous = hf_v2_current;
-    if (update_hf_v2_soft)
-        hf_v2_current.soft_decision_enabled = cJSON_IsTrue(hf_v2_soft_item);
-    if (update_hf_v2_link)
-        hf_v2_current.stereo_link_enabled = cJSON_IsTrue(hf_v2_link_item);
-    if (update_hf_v2_flux)
-        hf_v2_current.spectral_flux_enabled = cJSON_IsTrue(hf_v2_flux_item);
+    if (apply_voicing_profile) {
+        hf_v2_current = voicing_hf_v2;
+    } else {
+        if (update_hf_v2_soft)
+            hf_v2_current.soft_decision_enabled = cJSON_IsTrue(hf_v2_soft_item);
+        if (update_hf_v2_link)
+            hf_v2_current.stereo_link_enabled = cJSON_IsTrue(hf_v2_link_item);
+        if (update_hf_v2_flux)
+            hf_v2_current.spectral_flux_enabled = cJSON_IsTrue(hf_v2_flux_item);
+    }
 
     cJSON_Delete(body);
 
@@ -1747,6 +1814,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         hf_v2_current.stereo_link_enabled != hf_v2_previous.stereo_link_enabled ||
         hf_v2_current.spectral_flux_enabled != hf_v2_previous.spectral_flux_enabled;
     const bool needs_transition =
+        apply_voicing_profile ||
         current.enabled != previous.enabled ||
         current.mode != previous.mode ||
         hf_switch_changed || hf_v2_changed;
@@ -1765,6 +1833,13 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     }
     if (err == ESP_OK && (update_hf_v2_soft || update_hf_v2_link || update_hf_v2_flux))
         err = dsp_engine_set_character_hf_v2(&hf_v2_current);
+    if (err == ESP_OK && apply_voicing_profile)
+        err = dsp_engine_set_dynamic_loudness(true);
+    if (err == ESP_OK && apply_voicing_profile)
+        err = dsp_engine_set_dynamic_bass_max_db(voicing_bass_max_db);
+    if (err == ESP_OK && apply_voicing_profile)
+        err = dsp_engine_set_character_diagnostics(
+            DSP_CHARACTER_STAGE_MASK_ALL, DSP_CHARACTER_FEATURE_MASK_ALL);
 
     if (needs_transition)
         end_audio_config_transition();
