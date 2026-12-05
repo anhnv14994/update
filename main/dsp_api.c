@@ -1532,6 +1532,129 @@ static esp_err_t api_character_v8_p3_handler(httpd_req_t *req)
     return send_character_v8_p3_state(req);
 }
 
+static esp_err_t send_character_v8_state(httpd_req_t *req)
+{
+    dsp_character_v8_config_t config;
+    dsp_character_v8_p3_metrics_t metrics;
+    if (dsp_engine_get_character_v8_config(&config) != ESP_OK ||
+        dsp_engine_get_character_v8_p3_metrics(&metrics) != ESP_OK)
+        return httpd_resp_send_500(req);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root)
+        return httpd_resp_send_500(req);
+
+    cJSON_AddBoolToObject(root, "p1_enabled", config.p1_enabled);
+    cJSON_AddNumberToObject(root, "p1_strength_pct", config.p1_strength_pct);
+    cJSON_AddBoolToObject(root, "p2_enabled", config.p2_enabled);
+    cJSON_AddNumberToObject(root, "p2_strength_pct", config.p2_strength_pct);
+    cJSON_AddBoolToObject(root, "p3_enabled", config.p3_enabled);
+    cJSON_AddNumberToObject(root, "p3_budget_pct", config.p3_budget_pct);
+    cJSON_AddNumberToObject(root, "p3_max_reduction_pct",
+                            config.p3_max_reduction_pct);
+    cJSON_AddBoolToObject(root, "p3_meter_enabled", metrics.enabled);
+    cJSON_AddNumberToObject(root, "p3_meter_blocks", metrics.blocks);
+    cJSON_AddNumberToObject(root, "dry_rms", metrics.dry_rms);
+    cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
+    cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
+                            metrics.harmonic_to_dry_pct);
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json)
+        return httpd_resp_send_500(req);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t err = httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+    free(json);
+    return err;
+}
+
+static bool v8_read_optional_bool(cJSON *body, const char *name,
+                                  bool *value, bool *changed)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(body, name);
+    if (!item)
+        return true;
+    if (!cJSON_IsBool(item))
+        return false;
+    *value = cJSON_IsTrue(item);
+    *changed = true;
+    return true;
+}
+
+static bool v8_read_optional_pct(cJSON *body, const char *name,
+                                 uint8_t *value, uint8_t minimum,
+                                 uint8_t maximum, bool *changed)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(body, name);
+    if (!item)
+        return true;
+    if (!cJSON_IsNumber(item) || item->valuedouble < (double)minimum ||
+        item->valuedouble > (double)maximum ||
+        item->valuedouble != (double)item->valueint)
+        return false;
+    *value = (uint8_t)item->valueint;
+    *changed = true;
+    return true;
+}
+
+static esp_err_t api_character_v8_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET)
+        return send_character_v8_state(req);
+
+    char buf[256];
+    cJSON *body = parse_request_json(req, buf, sizeof(buf));
+    if (!body)
+        return send_error_json(req, 400, "invalid or empty json");
+
+    dsp_character_v8_config_t config;
+    if (dsp_engine_get_character_v8_config(&config) != ESP_OK) {
+        cJSON_Delete(body);
+        return httpd_resp_send_500(req);
+    }
+    bool changed = false;
+    bool meter_changed = false;
+    dsp_character_v8_p3_metrics_t metrics;
+    if (dsp_engine_get_character_v8_p3_metrics(&metrics) != ESP_OK) {
+        cJSON_Delete(body);
+        return httpd_resp_send_500(req);
+    }
+    bool meter_enabled = metrics.enabled;
+
+    const bool valid =
+        v8_read_optional_bool(body, "p1_enabled", &config.p1_enabled, &changed) &&
+        v8_read_optional_pct(body, "p1_strength_pct", &config.p1_strength_pct,
+                             0U, 100U, &changed) &&
+        v8_read_optional_bool(body, "p2_enabled", &config.p2_enabled, &changed) &&
+        v8_read_optional_pct(body, "p2_strength_pct", &config.p2_strength_pct,
+                             0U, 100U, &changed) &&
+        v8_read_optional_bool(body, "p3_enabled", &config.p3_enabled, &changed) &&
+        v8_read_optional_pct(body, "p3_budget_pct", &config.p3_budget_pct,
+                             5U, 80U, &changed) &&
+        v8_read_optional_pct(body, "p3_max_reduction_pct",
+                             &config.p3_max_reduction_pct, 0U, 50U, &changed) &&
+        v8_read_optional_bool(body, "p3_meter_enabled", &meter_enabled,
+                              &meter_changed);
+    cJSON_Delete(body);
+    if (!valid)
+        return send_error_json(req, 400, "invalid V8 fields or percentage range");
+    if (!changed && !meter_changed)
+        return send_error_json(req, 400, "at least one V8 setting is required");
+
+    if (changed) {
+        esp_err_t err = dsp_engine_set_character_v8_config(&config);
+        if (err != ESP_OK)
+            return send_error_json(req, 400, "invalid V8 configuration");
+    }
+    if (meter_changed) {
+        esp_err_t err = dsp_engine_set_character_v8_p3_meter(meter_enabled);
+        if (err != ESP_OK)
+            return send_error_json(req, 500, "cannot update V8 P3 meter");
+    }
+    return send_character_v8_state(req);
+}
+
 static esp_err_t api_character_diag_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET)
@@ -2469,6 +2592,18 @@ esp_err_t dsp_api_register(
             .uri = "/api/dsp/character_diag",
             .method = HTTP_GET,
             .handler = api_character_diag_handler
+        },
+
+        {
+            .uri = "/api/dsp/character_v8",
+            .method = HTTP_GET,
+            .handler = api_character_v8_handler
+        },
+
+        {
+            .uri = "/api/dsp/character_v8",
+            .method = HTTP_POST,
+            .handler = api_character_v8_handler
         },
 
         {
