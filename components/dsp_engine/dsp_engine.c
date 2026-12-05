@@ -218,6 +218,10 @@ typedef struct {
     biquad_coef_t input_hpf;
     biquad_coef_t input_lpf;
     float ms_alpha;
+    float fast_level_attack_alpha;
+    float fast_level_release_alpha;
+    float slow_level_attack_alpha;
+    float slow_level_release_alpha;
 } character_stage_filter_t;
 
 typedef struct {
@@ -245,6 +249,8 @@ typedef struct {
     biquad_state_t input_hpf[2];
     biquad_state_t input_lpf[2];
     float mean_square[2];
+    float fast_level[2];
+    float slow_level[2];
     float prev_x[2];
     float prev_band_power[2];
     float prev_even_gain[2];
@@ -263,6 +269,11 @@ typedef struct {
     float air_harmonic;
     float sag_envelope;
     float sag_gain;
+    float v8_p3_dry_env;
+    float v8_p3_harmonic_env;
+    float v8_p3_gain;
+    float v8_p1_amount;
+    float v8_p2_amount;
     bool running;
 } character_state_t;
 
@@ -276,7 +287,10 @@ typedef struct {
 
 
 static character_filter_coef_t s_character_filters;
-static character_state_t s_character_state = { .sag_gain = 1.0f };
+static character_state_t s_character_state = {
+    .sag_gain = 1.0f,
+    .v8_p3_gain = 1.0f,
+};
 static biquad_state_t s_character_residual_hpf[2];
 
 /* Audio-task-owned state; no allocation, locks, or NVS writes in the PCM path. */
@@ -351,6 +365,15 @@ static _Atomic uint32_t s_character_v8_p3_dry_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_harmonic_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_ratio_q = 0;
 #define CHARACTER_V8_METRIC_SCALE 1000000.0f
+
+/* V8 P1-P3 controls: process-local only; deliberately excluded from NVS blobs. */
+static _Atomic bool s_character_v8_p1_enabled = false;
+static _Atomic uint32_t s_character_v8_p1_strength_pct = 50U;
+static _Atomic bool s_character_v8_p2_enabled = false;
+static _Atomic uint32_t s_character_v8_p2_strength_pct = 50U;
+static _Atomic bool s_character_v8_p3_enabled = false;
+static _Atomic uint32_t s_character_v8_p3_budget_pct = 25U;
+static _Atomic uint32_t s_character_v8_p3_max_reduction_pct = 30U;
 
 /* Audio-task-owned state used to clear stale histories after a test bypass. */
 static uint8_t s_character_active_stage_mask = 0;
@@ -1072,6 +1095,10 @@ static void rebuild_character_filters(void)
                                0.70710678118f, &next.stage[stage].input_lpf);
         next.stage[stage].ms_alpha = 1.0f - expf(
             -1.0f / (mean_square_ms[stage] * 0.001f * DSP_SAMPLE_RATE_HZ));
+        next.stage[stage].fast_level_attack_alpha = envelope_alpha(1.5f);
+        next.stage[stage].fast_level_release_alpha = envelope_alpha(35.0f);
+        next.stage[stage].slow_level_attack_alpha = envelope_alpha(12.0f);
+        next.stage[stage].slow_level_release_alpha = envelope_alpha(90.0f);
     }
 
     calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 15.0f,
@@ -1111,6 +1138,7 @@ static void reset_character_states(void)
 {
     memset(&s_character_state, 0, sizeof(s_character_state));
     s_character_state.sag_gain = 1.0f;
+    s_character_state.v8_p3_gain = 1.0f;
     memset(s_character_residual_hpf, 0, sizeof(s_character_residual_hpf));
     memset(&s_character_hf_state, 0, sizeof(s_character_hf_state));
     s_character_active_stage_mask = 0;
