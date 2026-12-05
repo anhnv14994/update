@@ -154,6 +154,21 @@ esp_err_t web_log_init(void)
 #define TASK_USAGE_MAX_TASKS 64U
 #define TASK_USAGE_JSON_SIZE 8192U
 
+static esp_err_t task_usage_send_error(httpd_req_t *req,
+                                              const char *status,
+                                              const char *message)
+{
+    char body[160];
+    const int n = snprintf(body, sizeof(body),
+        "{\"ready\":false,\"message\":\"%s\"}",
+        message ? message : "Task CPU sampler failed");
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body,
+        (n > 0 && (size_t)n < sizeof(body)) ? n : HTTPD_RESP_USE_STRLEN);
+}
+
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 static TaskStatus_t s_task_usage_now[TASK_USAGE_MAX_TASKS];
 static TaskStatus_t s_task_usage_previous[TASK_USAGE_MAX_TASKS];
@@ -195,21 +210,6 @@ static void task_usage_safe_name(char *out, size_t capacity, const char *name)
         }
     }
     out[i] = '\0';
-}
-
-static esp_err_t task_usage_send_error(httpd_req_t *req,
-                                              const char *status,
-                                              const char *message)
-{
-    char body[160];
-    const int n = snprintf(body, sizeof(body),
-        "{\"ready\":false,\"message\":\"%s\"}",
-        message ? message : "Task CPU sampler failed");
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, body,
-        (n > 0 && (size_t)n < sizeof(body)) ? n : HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
