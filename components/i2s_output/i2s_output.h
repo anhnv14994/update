@@ -14,6 +14,10 @@
  */
 void i2s_output_init(int bck_pin, int ws_pin, int dout_pin);
 
+/* PCM5102A XSMT hardware soft-mute (GPIO12, active-low). */
+void i2s_output_soft_mute_init(void);
+void i2s_output_soft_mute(bool mute);
+
 // Write interleaved normalized float32 audio; final volume/fade and 24-bit quantization happen here.
 void i2s_output_write_f32(const float *samples, size_t frames);
 
