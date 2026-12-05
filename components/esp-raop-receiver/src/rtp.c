@@ -87,6 +87,7 @@ extern log_level 	raop_loglevel;
 #define RTP_HOLE_SCAN_MAX   96
 #define RTP_RESEND_MAX_RANGE 8
 #define RTP_LATE_TOLERANCE_MS  20
+#define RTP_STATS_INTERVAL_MS   5000
 
 #define RTP_PREBUFFER_FRAMES   ((RTP_PREBUFFER_MS * RAOP_SAMPLE_RATE) / 1000)
 
@@ -168,6 +169,23 @@ typedef struct rtp_s {
     /* PREBUFFER stall tracking (see buffer_push_packet) */
     bool  prebuf_waiting;
     u32_t prebuf_start_ms;
+
+    /* Five-second receive-path diagnostics; updated by RTP thread only. */
+    u32_t stats_last_ms;
+    u32_t stats_udp_data;
+    u32_t stats_audio_packets;
+    u32_t stats_audio_bytes;
+    u32_t stats_seq_gap_events;
+    u32_t stats_seq_gap_frames;
+    u32_t stats_resend_requests;
+    u32_t stats_resend_frames;
+    u32_t stats_recovered_packets;
+    u32_t stats_stale_packets;
+    u32_t stats_late_packets;
+    u32_t stats_alac_errors;
+    u32_t stats_silence_frames;
+    u32_t stats_invalid_packets;
+    u32_t stats_unknown_packets;
 } rtp_t;
 
 
@@ -521,6 +539,10 @@ static void buffer_put_packet(rtp_t *ctx, seq_t seqno, unsigned rtptime,
     u16_t out_len = 0;
     bool decode_ok = false;
 
+    ctx->stats_audio_packets++;
+    if (len > 0)
+        ctx->stats_audio_bytes += (u32_t)len;
+
     pthread_mutex_lock(&ctx->ab_mutex);
 
     if (ctx->first_seqno != -1 && seq_order(seqno, ctx->first_seqno)) {
@@ -562,11 +584,19 @@ static void buffer_put_packet(rtp_t *ctx, seq_t seqno, unsigned rtptime,
     }
 
     abuf = ctx->audio_buffer + BUFIDX(seqno);
+    const bool was_gap_slot =
+        abuf->seqno == seqno &&
+        abuf->generation == ctx->generation &&
+        !abuf->ready && !abuf->decoding && !abuf->missed;
 
     if (seqno == (u16_t)(ctx->ab_write + 1)) {
         ctx->ab_write = seqno;
     } else if (seq_order(ctx->ab_write, seqno)) {
         u16_t gap = (u16_t)(seqno - ctx->ab_write - 1);
+        if (gap > 0U) {
+            ctx->stats_seq_gap_events++;
+            ctx->stats_seq_gap_frames += gap;
+        }
 
         if (gap >= buffer_frames ||
             (ctx->latency > 0 && gap > (u16_t)(ctx->latency / ctx->frame_size))) {
@@ -589,7 +619,10 @@ static void buffer_put_packet(rtp_t *ctx, seq_t seqno, unsigned rtptime,
         ctx->ab_write = seqno;
     } else if (seq_order(ctx->ab_read, seqno + 1)) {
         ctx->resent_rec++;
+        if (was_gap_slot)
+            ctx->stats_recovered_packets++;
     } else {
+        ctx->stats_stale_packets++;
         if (abuf->missed)
             LOG_DEBUG("[%p]: packet too late seqno:%hu rtptime:%u (W:%hu R:%hu)",
                       ctx, seqno, rtptime, ctx->ab_write, ctx->ab_read);
@@ -629,6 +662,7 @@ static void buffer_put_packet(rtp_t *ctx, seq_t seqno, unsigned rtptime,
         } else {
             abuf->ready = 0;
             abuf->missed = 1;
+            ctx->stats_alac_errors++;
             LOG_WARN("[%p]: ALAC anomaly seq:%hu in:%d out:%hu expected:%u",
                      ctx, seqno, len, out_len, ctx->frame_size * 4);
         }
@@ -836,6 +870,7 @@ static void buffer_push_packet(rtp_t *ctx)
             late = (u16_t)((now > playtime) ? (now - playtime) : 0);
 
             if (late > RTP_LATE_TOLERANCE_MS) {
+                ctx->stats_late_packets++;
                 f->ready = 0;
                 ctx->discarded++;
                 ctx->ab_read++;
@@ -869,6 +904,7 @@ static void buffer_push_packet(rtp_t *ctx)
             memset(ctx->playback_pcm, 0, len);
             f->missed = 1;
             ctx->silent_frames++;
+            ctx->stats_silence_frames++;
             ctx->discarded++;
             ctx->ab_read++;
             silence = true;
@@ -888,6 +924,56 @@ static void buffer_push_packet(rtp_t *ctx)
     request_missing(ctx);
 }
 
+
+/*---------------------------------------------------------------------------*/
+static void rtp_log_stats(rtp_t *ctx)
+{
+    const u32_t now = gettime_ms();
+    if ((u32_t)(now - ctx->stats_last_ms) < RTP_STATS_INTERVAL_MS)
+        return;
+
+    u16_t span;
+    pthread_mutex_lock(&ctx->ab_mutex);
+    span = (u16_t)(ctx->ab_write - ctx->ab_read);
+    pthread_mutex_unlock(&ctx->ab_mutex);
+
+    LOG_INFO("[%p]: RTP 5s: udp=%u pcm=%u bytes=%u "
+             "gap_evt=%u gap_pkt=%u resend=%u/%u recovered=%u "
+             "stale=%u late=%u alac_err=%u silence=%u "
+             "bad=%u unknown=%u span=%u",
+             ctx,
+             (unsigned)ctx->stats_udp_data,
+             (unsigned)ctx->stats_audio_packets,
+             (unsigned)ctx->stats_audio_bytes,
+             (unsigned)ctx->stats_seq_gap_events,
+             (unsigned)ctx->stats_seq_gap_frames,
+             (unsigned)ctx->stats_resend_requests,
+             (unsigned)ctx->stats_resend_frames,
+             (unsigned)ctx->stats_recovered_packets,
+             (unsigned)ctx->stats_stale_packets,
+             (unsigned)ctx->stats_late_packets,
+             (unsigned)ctx->stats_alac_errors,
+             (unsigned)ctx->stats_silence_frames,
+             (unsigned)ctx->stats_invalid_packets,
+             (unsigned)ctx->stats_unknown_packets,
+             (unsigned)span);
+
+    ctx->stats_last_ms = now;
+    ctx->stats_udp_data = 0;
+    ctx->stats_audio_packets = 0;
+    ctx->stats_audio_bytes = 0;
+    ctx->stats_seq_gap_events = 0;
+    ctx->stats_seq_gap_frames = 0;
+    ctx->stats_resend_requests = 0;
+    ctx->stats_resend_frames = 0;
+    ctx->stats_recovered_packets = 0;
+    ctx->stats_stale_packets = 0;
+    ctx->stats_late_packets = 0;
+    ctx->stats_alac_errors = 0;
+    ctx->stats_silence_frames = 0;
+    ctx->stats_invalid_packets = 0;
+    ctx->stats_unknown_packets = 0;
+}
 
 /*---------------------------------------------------------------------------*/
 #ifdef WIN32
@@ -913,7 +999,11 @@ static void rtp_thread_func(void *arg) {
         if (rtp_request_timing(ctx))
             ntp_sent = true;
 
+    ctx->stats_last_ms = gettime_ms();
+
     while (ctx->running) {
+        rtp_log_stats(ctx);
+
         struct timeval timeout = {0, 20 * 1000};
         bool any_ready = false;
 
@@ -950,8 +1040,17 @@ static void rtp_thread_func(void *arg) {
                 if (plen <= 0)
                     break;
 
+                if (idx == DATA)
+                    ctx->stats_udp_data++;
+
                 if (!ntp_sent)
                     ntp_sent = rtp_request_timing(ctx);
+
+                if (plen < 2) {
+                    if (idx == DATA)
+                        ctx->stats_invalid_packets++;
+                    continue;
+                }
 
                 switch (packet[1] & ~0x80) {
                     case 0x56: {
@@ -959,25 +1058,39 @@ static void rtp_thread_func(void *arg) {
                         unsigned rtptime;
                         pktp += 4;
                         plen -= 4;
-                        if (plen < 12) break;
+                        if (plen < 12) {
+                            if (idx == DATA)
+                                ctx->stats_invalid_packets++;
+                            break;
+                        }
                         seqno = ntohs(*(u16_t *)(pktp + 2));
                         rtptime = ntohl(*(u32_t *)(pktp + 4));
                         pktp += 12;
                         plen -= 12;
                         if (plen >= 16)
                             buffer_put_packet(ctx, seqno, rtptime, false, pktp, (int)plen, false);
+                        else if (idx == DATA)
+                            ctx->stats_invalid_packets++;
                         break;
                     }
 
                     case 0x60: {
                         seq_t seqno;
                         unsigned rtptime;
-                        if (plen < 12) break;
+                        if (plen < 12) {
+                            if (idx == DATA)
+                                ctx->stats_invalid_packets++;
+                            break;
+                        }
                         seqno = ntohs(*(u16_t *)(pktp + 2));
                         rtptime = ntohl(*(u32_t *)(pktp + 4));
                         pktp += 12;
                         plen -= 12;
-                        if (plen < 16) break;
+                        if (plen < 16) {
+                            if (idx == DATA)
+                                ctx->stats_invalid_packets++;
+                            break;
+                        }
                         buffer_put_packet(ctx, seqno, rtptime,
                                           (packet[1] & 0x80) != 0,
                                           pktp, (int)plen, false);
@@ -1037,6 +1150,8 @@ static void rtp_thread_func(void *arg) {
                     }
 
                     default:
+                        if (idx == DATA)
+                            ctx->stats_unknown_packets++;
                         break;
                 }
             }
@@ -1122,6 +1237,8 @@ static bool rtp_request_resend(rtp_t *ctx, seq_t first, seq_t last)
     }
 
     ctx->resent_req += count;
+    ctx->stats_resend_requests++;
+    ctx->stats_resend_frames += count;
     ctx->last_resend_request = now;
     return true;
 }
