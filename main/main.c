@@ -136,6 +136,8 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
             if (g_stereo_ctx)
                 stereo_spatial_request_stream_reset(g_stereo_ctx);
             i2s_output_request_fade_in();
+            /* Release PCM5102A hardware mute only after valid I2S data is written. */
+            i2s_output_soft_mute(false);
             break;
         case RAOP_EVENT_PAUSED:
             i2s_output_soft_mute(true);
