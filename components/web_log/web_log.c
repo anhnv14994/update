@@ -524,6 +524,7 @@ static const char LOG_PAGE_HTML[] =
 "    lines.push(name+' '+core+' '+pri+' '+cpu+'   '+(t.runtime_us/1000).toFixed(1)+' ms');"
 "  });"
 "  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo, tính trên một core. Affinity 0/1 = ghim core; Any = không ghim (không phải core đang chạy).');"
+"  lines.push('100% = một core chạy task trong toàn bộ cửa sổ. Tổng phần trăm task trên hai core có thể vượt 100%.');"
 "  lines.push('IDLE task share không phải CPU idle vật lý: thời gian ISR có thể được tính vào task đang bị ngắt. Runtime stats hữu ích để so sánh task, không thay thế ISR/cycle tracing.');"
 "  box.textContent=lines.join('\\n');"
 "}"
