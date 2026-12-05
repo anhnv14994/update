@@ -187,10 +187,12 @@ typedef struct {
 
 static task_usage_row_t s_task_usage_rows[TASK_USAGE_MAX_TASKS];
 
-static const TaskStatus_t *task_usage_find_previous(TaskHandle_t handle)
+static const TaskStatus_t *task_usage_find_previous(
+    TaskHandle_t handle, UBaseType_t task_number)
 {
     for (UBaseType_t i = 0; i < s_task_usage_previous_count; ++i) {
-        if (s_task_usage_previous[i].xHandle == handle)
+        if (s_task_usage_previous[i].xHandle == handle &&
+            s_task_usage_previous[i].xTaskNumber == task_number)
             return &s_task_usage_previous[i];
     }
     return NULL;
@@ -271,7 +273,8 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
 
     for (UBaseType_t i = 0; i < sampled; ++i) {
         const TaskStatus_t *current = &s_task_usage_now[i];
-        const TaskStatus_t *previous = task_usage_find_previous(current->xHandle);
+        const TaskStatus_t *previous = task_usage_find_previous(
+            current->xHandle, current->xTaskNumber);
         if (!previous)
             continue; /* New task: establish its first delta on the next sample. */
 
