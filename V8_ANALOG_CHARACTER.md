@@ -126,7 +126,12 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - P1/P2 strengths default to 50%; P3 budget defaults to 25% and maximum residual reduction to 30%. These are **provisional experiment defaults**, not tuned voicing values.
 - All V8 settings are process-local atomics. They are not added to the Character NVS blob, preset schema, or NVS version.
 - Existing V7.6 Character presets, filter coefficients, ADAA functions, two source bands, overlap, PEQ and output pipeline are unchanged.
-- P1/P2 control amounts ramp using existing block smoothing. When both the P3 controller and meter are OFF, the audio task clears stored RMS envelopes so a later P3 session cannot act on stale measurements. P3 gain uses a single stereo-linked gain ramp applied only to generated harmonic residual.
+- P1/P2 control amounts ramp using existing block smoothing. Their H2/H3 cuts are combined additively and capped together at 20% (H2) / 30% (H3), rather than multiplying two attenuation factors.
+- P2 snapshots both stage mean-square envelopes before either stage is updated for the current sample, avoiding a control result that depends on the order of the stage loop.
+- The existing V7.6 IM Guard, Dynamic Saturation and Harmonic Interaction remain one shared, bounded harmonic-scale control (0.65–1.25 when the optional dynamic/interaction controls are active).
+- P3 measures the actual summed core + HF Air harmonic residual after P1/P2. It therefore responds to their combined result and only adds global attenuation when that measured ratio exceeds the configured budget; it is not a fixed extra cut.
+- HF A/B are transient emphasis paths, not generated harmonics, so they are intentionally outside the P3 harmonic-only budget. Dynamic Loudness remains downstream of P3 and must be held constant during level-matched Character A/B tests.
+- When both the P3 controller and meter are OFF, the audio task clears stored RMS envelopes so a later P3 session cannot act on stale measurements. P3 gain uses a single stereo-linked gain ramp applied only to generated harmonic residual.
 
 ### P3 — Global Harmonic Budget (implemented, requires device tuning)
 
@@ -142,14 +147,14 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - Reuses the existing two stage source filters and slow mean-square detectors.
 - Adds fast/slow absolute-level followers per existing stage to identify fast attacks.
 - During transient-heavy portions, proportionally reduces generated H2 slightly and H3 more strongly; it does not add a new nonlinear stage or filter.
-- P1 strength is runtime configurable from 0–100%.
+- P1 strength is runtime configurable from 0–100%. Its reduction is coordinated with P2 by the shared H2/H3 attenuation ceiling described above.
 
 ### P2 — Frequency-dependent Saturation (implemented, default OFF)
 
 - Reuses the existing Stage 1 (80–450 Hz) and Stage 2 (250 Hz–1.4 kHz) mean-square envelopes.
 - Applies bounded cross-band harmonic allocation: Stage 1 H2 yields slightly when vocal-core energy is high; Stage 2 H3 yields more when low-mid energy is high.
 - Preserves the 250–450 Hz overlap and adds no filters or processing stage.
-- P2 strength is runtime configurable from 0–100%.
+- P2 strength is runtime configurable from 0–100%. Both source-band envelopes are snapshotted before either stage updates, so Stage 1 and Stage 2 do not observe different sample-time states.
 
 ### HTTP API
 
@@ -208,6 +213,12 @@ The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter
 - Added the non-persistent C API in `components/dsp_engine/dsp_engine.h` and GET/POST endpoint `/api/dsp/character_v8_p3` in `main/dsp_api.c`.
 - No preset, NVS, PEQ, ADAA, harmonic coefficient, or PCM output behavior was intentionally changed.
 - P3 budget threshold/controller is still pending captured baseline measurements.
+
+### Combined-layer interaction audit
+- Source review found P1 and P2 were multiplying independent H2/H3 attenuation factors on the same coefficients. Their cuts are now combined additively with aggregate limits of 20% H2 and 30% H3.
+- P2 now reads a pre-stage snapshot of both RMS envelopes, removing stage-loop-order asymmetry.
+- P3 remains the final stereo-linked generated-harmonic controller and uses the resulting combined residual measurement. HF A/B transient emphasis and downstream Dynamic Loudness are explicitly documented as outside that harmonic-only budget.
+- Hardware listening/performance validation is still required; the ceilings are engineering guardrails, not claims of optimal voicing.
 
 ### P1–P3 runtime algorithm pass
 - Added runtime-only P1 transient shaping and P2 cross-band harmonic allocation; both default OFF and use the existing two stages.
