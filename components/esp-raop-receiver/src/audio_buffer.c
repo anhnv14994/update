@@ -29,6 +29,7 @@ static const char *TAG = "audio_buffer";
 #define PCM16_FRAME_BYTES         4U
 #define FLOAT_FRAME_BYTES         8U
 #define SAMPLE_RATE_HZ            44100U
+#define SAMPLE_SLIP_FADE_FRAMES   32U
 
 /* Guard the in-place PCM16 -> float32 expansion and sample-slip headroom. */
 _Static_assert(DSP_FRAME_MAX_SIZE >=
@@ -104,6 +105,12 @@ typedef struct {
     _Atomic uint32_t dsp_total_us;
     _Atomic uint32_t dsp_max_us;
     _Atomic uint32_t dsp_total_samples;
+    _Atomic uint32_t slip_calls;
+    _Atomic uint32_t slip_total_us;
+    _Atomic uint32_t slip_max_us;
+    _Atomic uint32_t output_cb_calls;
+    _Atomic uint32_t output_cb_total_us;
+    _Atomic uint32_t output_cb_max_us;
     uint32_t last_log_ms;
 } audio_stats_t;
 
@@ -282,7 +289,26 @@ static void stats_reset(void)
     atomic_store_explicit(&out_stats.dsp_total_us, 0, memory_order_relaxed);
     atomic_store_explicit(&out_stats.dsp_max_us, 0, memory_order_relaxed);
     atomic_store_explicit(&out_stats.dsp_total_samples, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.slip_calls, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.slip_total_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.slip_max_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.output_cb_calls, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.output_cb_total_us, 0, memory_order_relaxed);
+    atomic_store_explicit(&out_stats.output_cb_max_us, 0, memory_order_relaxed);
     out_stats.last_log_ms = gettime_ms();
+}
+
+static inline void stats_update_max(_Atomic uint32_t *target, uint32_t value)
+{
+    uint32_t previous = atomic_load_explicit(target, memory_order_relaxed);
+    while (value > previous &&
+           !atomic_compare_exchange_weak_explicit(
+               target,
+               &previous,
+               value,
+               memory_order_relaxed,
+               memory_order_relaxed)) {
+    }
 }
 
 /* ========================================================================
@@ -391,7 +417,12 @@ static size_t sample_slip_crossfade_f32(
         *modified = false;
     if (!input || !output || input_frames == 0U)
         return 0U;
-    if (input_frames < 40U)
+
+    /*
+     * A 32-frame overlap needs one source frame on either side. Preserve
+     * short packets unchanged; their phase debt remains for a later block.
+     */
+    if (input_frames < SAMPLE_SLIP_FADE_FRAMES + 2U)
         return input_frames;
 
     drift_sample_accumulator +=
@@ -401,11 +432,9 @@ static size_t sample_slip_crossfade_f32(
     if (drift_sample_accumulator >= 1.0f) {
         slip = 1;
         drift_sample_accumulator -= 1.0f;
-        drift_sample_inserts++;
     } else if (drift_sample_accumulator <= -1.0f) {
         slip = -1;
         drift_sample_accumulator += 1.0f;
-        drift_sample_drops++;
     }
 
     if (slip == 0)
@@ -415,60 +444,125 @@ static size_t sample_slip_crossfade_f32(
         (slip > 0) ? input_frames + 1U : input_frames - 1U;
     if (output_frames > output_capacity_frames) {
         drift_sample_accumulator += (float)slip;
-        if (slip > 0)
-            drift_sample_inserts--;
-        else
-            drift_sample_drops--;
         return input_frames;
     }
 
+    const int64_t slip_start_us = esp_timer_get_time();
+    const size_t fade_frames = SAMPLE_SLIP_FADE_FRAMES;
     const size_t center = input_frames / 2U;
-    const size_t fade_start = center - 16U;
-    const size_t fade_end = center + 16U;
-    const float fade_span = (float)(fade_end - fade_start);
+    const size_t search_radius = input_frames / 8U;
+    const size_t max_safe_start = input_frames - fade_frames - 1U;
 
-    for (size_t out_frame = 0; out_frame < output_frames; ++out_frame) {
-        float source_pos = (float)out_frame;
+    size_t min_start = (center > search_radius)
+        ? center - search_radius : 1U;
+    size_t max_start = center + search_radius;
 
-        if (slip > 0) {
-            if (out_frame >= fade_end) {
-                source_pos -= 1.0f;
-            } else if (out_frame > fade_start) {
-                const float blend =
-                    (float)(out_frame - fade_start) / fade_span;
-                source_pos -= blend;
-            }
-        } else {
-            if (out_frame >= fade_end) {
-                source_pos += 1.0f;
-            } else if (out_frame > fade_start) {
-                const float blend =
-                    (float)(out_frame - fade_start) / fade_span;
-                source_pos += blend;
-            }
-        }
+    if (min_start < 1U)
+        min_start = 1U;
+    if (max_start > max_safe_start)
+        max_start = max_safe_start;
 
-        if (source_pos < 0.0f)
-            source_pos = 0.0f;
-        if (source_pos > (float)(input_frames - 1U))
-            source_pos = (float)(input_frames - 1U);
-
-        const size_t index0 = (size_t)source_pos;
-        const size_t index1 =
-            (index0 + 1U < input_frames) ? index0 + 1U : index0;
-        const float fraction = source_pos - (float)index0;
-
-        const size_t out_offset = out_frame * 2U;
-        const size_t in0_offset = index0 * 2U;
-        const size_t in1_offset = index1 * 2U;
-
-        output[out_offset] =
-            input[in0_offset] +
-            (input[in1_offset] - input[in0_offset]) * fraction;
-        output[out_offset + 1U] =
-            input[in0_offset + 1U] +
-            (input[in1_offset + 1U] - input[in0_offset + 1U]) * fraction;
+    /* Fallback for unusually short blocks: keep the splice centered. */
+    if (min_start > max_start) {
+        min_start = (input_frames - fade_frames) / 2U;
+        if (min_start < 1U)
+            min_start = 1U;
+        if (min_start > max_safe_start)
+            min_start = max_safe_start;
+        max_start = min_start;
     }
+
+    /*
+     * Select the quietest 32-frame stereo window near the block center.
+     * This reduces the level of the splice transient without scanning the
+     * whole packet or moving the edit close to a packet boundary.
+     */
+    float window_energy = 0.0f;
+    for (size_t i = 0; i < fade_frames; ++i) {
+        const size_t sample = (min_start + i) * 2U;
+        const float left = input[sample];
+        const float right = input[sample + 1U];
+        window_energy += left * left + right * right;
+    }
+
+    float best_energy = window_energy;
+    size_t fade_start = min_start;
+
+    for (size_t start = min_start + 1U; start <= max_start; ++start) {
+        const size_t old_sample = (start - 1U) * 2U;
+        const size_t new_sample = (start + fade_frames - 1U) * 2U;
+
+        const float old_left = input[old_sample];
+        const float old_right = input[old_sample + 1U];
+        const float new_left = input[new_sample];
+        const float new_right = input[new_sample + 1U];
+
+        window_energy -= old_left * old_left + old_right * old_right;
+        window_energy += new_left * new_left + new_right * new_right;
+
+        if (window_energy < best_energy) {
+            best_energy = window_energy;
+            fade_start = start;
+        }
+    }
+
+    const size_t fade_end = fade_start + fade_frames;
+    const size_t prefix_samples = fade_start * 2U;
+
+    if (prefix_samples > 0U) {
+        memcpy(output, input, prefix_samples * sizeof(float));
+    }
+
+    /*
+     * Crossfade two time-aligned paths across a single-frame offset.
+     *
+     * Insert: input[i] -> input[i - 1], yielding N + 1 output frames.
+     * Drop:   input[i] -> input[i + 1], yielding N - 1 output frames.
+     *
+     * Smoothstep has zero slope at both ends and complementary gains sum
+     * to one, avoiding a gain bump at the midpoint.
+     */
+    for (size_t i = 0; i < fade_frames; ++i) {
+        const size_t output_frame = fade_start + i;
+        const size_t primary_sample = output_frame * 2U;
+        const size_t secondary_frame =
+            (slip > 0) ? output_frame - 1U : output_frame + 1U;
+        const size_t secondary_sample = secondary_frame * 2U;
+
+        const float t = (float)i / (float)(fade_frames - 1U);
+        const float weight = t * t * (3.0f - 2.0f * t);
+        const float inverse_weight = 1.0f - weight;
+
+        output[primary_sample] =
+            input[primary_sample] * inverse_weight +
+            input[secondary_sample] * weight;
+        output[primary_sample + 1U] =
+            input[primary_sample + 1U] * inverse_weight +
+            input[secondary_sample + 1U] * weight;
+    }
+
+    const size_t suffix_frames = output_frames - fade_end;
+    if (suffix_frames > 0U) {
+        const size_t source_start =
+            (slip > 0) ? (fade_end - 1U) : (fade_end + 1U);
+        memcpy(
+            output + fade_end * 2U,
+            input + source_start * 2U,
+            suffix_frames * 2U * sizeof(float));
+    }
+
+    if (slip > 0)
+        drift_sample_inserts++;
+    else
+        drift_sample_drops++;
+
+    const uint32_t elapsed_us =
+        (uint32_t)(esp_timer_get_time() - slip_start_us);
+    atomic_fetch_add_explicit(
+        &out_stats.slip_calls, 1U, memory_order_relaxed);
+    atomic_fetch_add_explicit(
+        &out_stats.slip_total_us, elapsed_us, memory_order_relaxed);
+    stats_update_max(&out_stats.slip_max_us, elapsed_us);
 
     if (modified)
         *modified = true;
@@ -1511,10 +1605,21 @@ static void audio_output_task(void *arg)
         }
 
         if (audio_buf.output_cb) {
+            const int64_t output_cb_start_us = esp_timer_get_time();
             audio_buf.output_cb(
                 output_data,
                 out_len,
                 audio_buf.user_ctx);
+            const uint32_t output_cb_elapsed_us =
+                (uint32_t)(esp_timer_get_time() - output_cb_start_us);
+            atomic_fetch_add_explicit(
+                &out_stats.output_cb_calls, 1U, memory_order_relaxed);
+            atomic_fetch_add_explicit(
+                &out_stats.output_cb_total_us,
+                output_cb_elapsed_us,
+                memory_order_relaxed);
+            stats_update_max(
+                &out_stats.output_cb_max_us, output_cb_elapsed_us);
         }
 
         dac_end_us =
@@ -1588,6 +1693,36 @@ static void audio_output_task(void *arg)
                     &out_stats.dsp_drops,
                     memory_order_relaxed);
 
+            uint32_t slip_calls =
+                atomic_load_explicit(
+                    &out_stats.slip_calls,
+                    memory_order_relaxed);
+            uint32_t slip_total_us =
+                atomic_load_explicit(
+                    &out_stats.slip_total_us,
+                    memory_order_relaxed);
+            uint32_t slip_max_us =
+                atomic_load_explicit(
+                    &out_stats.slip_max_us,
+                    memory_order_relaxed);
+            uint32_t slip_avg_us =
+                slip_calls ? slip_total_us / slip_calls : 0U;
+
+            uint32_t output_cb_calls =
+                atomic_load_explicit(
+                    &out_stats.output_cb_calls,
+                    memory_order_relaxed);
+            uint32_t output_cb_total_us =
+                atomic_load_explicit(
+                    &out_stats.output_cb_total_us,
+                    memory_order_relaxed);
+            uint32_t output_cb_max_us =
+                atomic_load_explicit(
+                    &out_stats.output_cb_max_us,
+                    memory_order_relaxed);
+            uint32_t output_cb_avg_us =
+                output_cb_calls ? output_cb_total_us / output_cb_calls : 0U;
+
             int dma_lead =
                 (int)(
                     (dac_end_us -
@@ -1613,6 +1748,11 @@ static void audio_output_task(void *arg)
                 "drift-=%u "
                 "sample_slip+=%u "
                 "sample_slip-=%u "
+                "slip_n=%u "
+                "slip_avg=%u us "
+                "slip_max=%u us "
+                "out_cb_avg=%u us "
+                "out_cb_max=%u us "
                 "drift_ppm=%d "
                 "ema=%d ms",
                 underruns,
@@ -1631,6 +1771,11 @@ static void audio_output_task(void *arg)
                 drift_drops,
                 drift_sample_inserts,
                 drift_sample_drops,
+                slip_calls,
+                slip_avg_us,
+                slip_max_us,
+                output_cb_avg_us,
+                output_cb_max_us,
                 (int)(drift_correction_ppm + 0.5f),
                 (int)(drift_ema_us / 1000));
 
