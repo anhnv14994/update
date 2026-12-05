@@ -1614,6 +1614,7 @@ let characterHfTimer = null;
 
 function characterHfPayload(){
   return {
+    mode: 0, // manual HF edits turn the complete voicing label into CUSTOM
     hf_a_enabled: document.getElementById("characterHfAEnabled").checked,
     hf_b_enabled: document.getElementById("characterHfBEnabled").checked,
     hf_a_strength_pct: characterLevelPercent("characterHfAStrength"),
