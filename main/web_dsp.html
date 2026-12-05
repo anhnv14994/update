@@ -1361,6 +1361,126 @@ const characterModifierControls = [
   ["characterDynamic", "dynamic_saturation_pct", "characterDynamicVal"]
 ];
 
+/* Five audible steps plus a separate OFF state. The native/API representation
+   remains the legacy 0..100 scale, so existing NVS snapshots stay compatible. */
+const characterLevelSpecs = {
+  characterWarmth: {
+    values:[0,12,24,36,50,65],
+    valueId:"characterWarmthVal", hintId:"characterWarmthHint",
+    hints:["OFF · Không thêm H2.",
+      "1/5 · H2 rất nhẹ, thêm chút thân vocal.",
+      "2/5 · Vocal ấm hơn, vẫn gọn.",
+      "3/5 · Body rõ và cân bằng.",
+      "4/5 · Vocal dày, hợp nghe nhỏ; giảm nếu 250–450 Hz đầy.",
+      "5/5 · Body đậm; chỉ dùng khi tiếng còn mỏng, hạ nếu đục."]
+  },
+  characterDetail: {
+    values:[0,5,10,15,20,25],
+    valueId:"characterDetailVal", hintId:"characterDetailHint",
+    hints:["OFF · Giữ texture gốc.",
+      "1/5 · Thêm rất ít texture H3.",
+      "2/5 · Lời hát/nhạc cụ rõ hơn mà vẫn mềm.",
+      "3/5 · Độ nét vừa, nổi rõ phụ âm.",
+      "4/5 · Texture nổi mạnh; hạ nếu giọng khô hoặc cứng.",
+      "5/5 · Mức cao nhất; chỉ tăng khi bản thu tối, hạ nếu sạn/mệt."]
+  },
+  characterDrive: {
+    values:[0,6,12,18,26,34],
+    valueId:"characterDriveVal", hintId:"characterDriveHint",
+    hints:["OFF · Không thêm harmonic density.",
+      "1/5 · Màu harmonic rất nhẹ.",
+      "2/5 · Tăng độ dày vừa nhẹ.",
+      "3/5 · Màu âm rõ, còn giữ tách lớp.",
+      "4/5 · Harmonic đậm; hạ nếu nền nhạc bắt đầu dính.",
+      "5/5 · Mật độ cao nhất; giảm nếu tiếng nén hoặc mất chi tiết."]
+  },
+  characterInteraction: {
+    values:[0,5,10,20,30,40],
+    valueId:"characterInteractionVal", hintId:"characterInteractionHint",
+    hints:["OFF · Hai Stage hoạt động độc lập.",
+      "1/5 · Liên kết body/vocal rất nhẹ.",
+      "2/5 · Stage 1 và 2 hòa quyện nhẹ.",
+      "3/5 · Chuyển tiếp harmonic liền mạch hơn.",
+      "4/5 · Body/vocal gắn kết rõ; hạ nếu low-mid dồn.",
+      "5/5 · Tương tác mạnh nhất; hạ nếu vocal kém thoáng."]
+  },
+  characterDynamic: {
+    values:[0,5,10,16,22,28],
+    valueId:"characterDynamicVal", hintId:"characterDynamicHint",
+    hints:["OFF · Không thêm dynamic harmonic.",
+      "1/5 · Biến thiên harmonic rất nhẹ theo năng lượng.",
+      "2/5 · Tăng chút độ sống cho tín hiệu.",
+      "3/5 · Độ chuyển động vừa, giữ transient tự nhiên.",
+      "4/5 · Dynamic rõ; hạ nếu tiếng dày/gắt.",
+      "5/5 · Mức mạnh nhất; chỉ dùng khi vẫn mềm và không sạn."]
+  },
+  characterHfAStrength: {
+    values:[0,5,10,20,30,40],
+    valueId:"characterHfAStrengthVal", hintId:"characterHfAStrengthHint",
+    hints:["OFF · Không thêm articulation lift.",
+      "1/5 · Tăng rất nhẹ nét phụ âm.",
+      "2/5 · Vocal/guitar/piano rõ cạnh hơn chút.",
+      "3/5 · Articulation vừa, rõ nhưng không nâng treble liên tục.",
+      "4/5 · Presence nổi; hạ nếu vocal cứng/gắt.",
+      "5/5 · Lift cao nhất trong thang an toàn; chỉ tăng nếu bản thu thiếu nét."]
+  },
+  characterHfBStrength: {
+    values:[0,5,10,15,20,25],
+    valueId:"characterHfBStrengthVal", hintId:"characterHfBStrengthHint",
+    hints:["OFF · Không thêm micro-transient lift.",
+      "1/5 · Giữ attack rất nhẹ.",
+      "2/5 · Cymbal/tiếng gõ rõ hơn chút.",
+      "3/5 · Micro-transient vừa, vẫn tự nhiên.",
+      "4/5 · Attack nổi; hạ nếu cymbal splashy.",
+      "5/5 · Mức mạnh nhất; giảm nếu treble sắc hoặc xì."]
+  },
+  characterAir: {
+    values:[0,3,6,10,15,20],
+    valueId:"characterAirVal", hintId:"characterAirHint",
+    hints:["OFF · Không thêm nhánh H2 Air.",
+      "1/5 · Air harmonic rất tinh tế.",
+      "2/5 · Thêm chút độ thoáng phía trên vocal.",
+      "3/5 · Air vừa, bắt đầu nghe rõ độ mở.",
+      "4/5 · Air nổi hơn; hạ nếu cymbal/vocal sạn.",
+      "5/5 · H2 Air cao nhất; chỉ giữ nếu âm vẫn sạch và tự nhiên."]
+  }
+};
+
+function levelIndexFromPercent(spec, percent){
+  const target = Math.max(0, Math.min(100, Number(percent) || 0));
+  let best = 0;
+  let distance = Infinity;
+  spec.values.forEach((value, index) => {
+    const delta = Math.abs(value - target);
+    if(delta < distance){ distance = delta; best = index; }
+  });
+  return best;
+}
+
+function renderCharacterLevel(spec, percent){
+  const level = levelIndexFromPercent(spec, percent);
+  const slider = document.getElementById(
+    Object.keys(characterLevelSpecs).find(id => characterLevelSpecs[id] === spec));
+  if(slider) slider.value = level;
+  document.getElementById(spec.valueId).textContent =
+    level === 0 ? "OFF" : ("Mức " + level + "/5");
+  document.getElementById(spec.hintId).textContent = spec.hints[level];
+}
+
+function renderCharacterLevelFromInput(spec, level){
+  const index = Math.max(0, Math.min(5, Math.round(Number(level) || 0)));
+  document.getElementById(spec.valueId).textContent =
+    index === 0 ? "OFF" : ("Mức " + index + "/5");
+  document.getElementById(spec.hintId).textContent = spec.hints[index];
+}
+
+function characterLevelPercent(inputId){
+  const spec = characterLevelSpecs[inputId];
+  const level = Math.max(0, Math.min(5,
+    Math.round(Number(document.getElementById(inputId).value) || 0)));
+  return spec.values[level];
+}
+
 let characterTimer = null;
 
 function renderCharacter(){
@@ -1369,10 +1489,8 @@ function renderCharacter(){
 
   document.getElementById("characterEnabled").checked = !!c.enabled;
 
-  characterControls.concat(characterModifierControls).forEach(([inputId, key, valueId]) => {
-    const value = Math.max(0, Math.min(100, Number(c[key] ?? 0)));
-    document.getElementById(inputId).value = value;
-    document.getElementById(valueId).textContent = `${Math.round(value)}%`;
+  characterControls.concat(characterModifierControls).forEach(([inputId, key]) => {
+    renderCharacterLevel(characterLevelSpecs[inputId], c[key]);
   });
 
   document.getElementById("characterInteractionEnabled").checked =
@@ -1397,12 +1515,8 @@ function renderCharacter(){
   document.getElementById("dynamicReferenceSplDb").value = isCalibrated ? referenceSpl : 60;
   document.getElementById("dynamicCalibrationStatus").textContent =
     isCalibrated ? (String(referenceSpl) + " dB SPL · calibrated") : "Ước lượng 60 phon";
-  const hfAStrength = Math.max(0, Math.min(100, Number(c.hf_a_strength_pct ?? 0)));
-  const hfBStrength = Math.max(0, Math.min(100, Number(c.hf_b_strength_pct ?? 0)));
-  document.getElementById("characterHfAStrength").value = hfAStrength;
-  document.getElementById("characterHfBStrength").value = hfBStrength;
-  document.getElementById("characterHfAStrengthVal").textContent = String(Math.round(hfAStrength)) + "%";
-  document.getElementById("characterHfBStrengthVal").textContent = String(Math.round(hfBStrength)) + "%";
+  renderCharacterLevel(characterLevelSpecs.characterHfAStrength, c.hf_a_strength_pct);
+  renderCharacterLevel(characterLevelSpecs.characterHfBStrength, c.hf_b_strength_pct);
 
   const mode = Number(c.mode ?? 0);
   document.getElementById("characterTube").classList.toggle("active", mode === 1);
@@ -1411,7 +1525,7 @@ function renderCharacter(){
 
 async function selectCharacterProfile(mode){
   try{
-    state = await api("/api/dsp/character", {mode});
+    state = await api("/api/dsp/character", {profile:mode});
     renderCharacter();
     setStatus(mode === 1 ? "Analog Character: A — Tube Warm" : "Analog Character: B — British Natural");
   }catch(err){
@@ -1438,7 +1552,7 @@ document.getElementById("characterEnabled").addEventListener("change", async e =
 function characterPayload(){
   const payload = {mode:0}; // any manual edit switches the profile label to CUSTOM
   characterControls.concat(characterModifierControls).forEach(([inputId, key]) => {
-    payload[key] = Number(document.getElementById(inputId).value);
+    payload[key] = characterLevelPercent(inputId);
   });
   payload.harmonic_interaction_enabled =
     document.getElementById("characterInteractionEnabled").checked;
@@ -1465,7 +1579,7 @@ async function updateCharacter(){
 characterControls.concat(characterModifierControls).forEach(([inputId, key, valueId]) => {
   const slider = document.getElementById(inputId);
   slider.addEventListener("input", e => {
-    document.getElementById(valueId).textContent = String(Math.round(Number(e.target.value))) + "%";
+    renderCharacterLevelFromInput(characterLevelSpecs[inputId], e.target.value);
     scheduleCharacterUpdate();
   });
   slider.addEventListener("change", () => {
@@ -1479,7 +1593,7 @@ document.getElementById("characterAirOff").addEventListener("click", async () =>
   clearTimeout(characterTimer);
   const slider = document.getElementById("characterAir");
   slider.value = "0";
-  document.getElementById("characterAirVal").textContent = "0%";
+  renderCharacterLevelFromInput(characterLevelSpecs.characterAir, 0);
   try {
     state = await api("/api/dsp/character", {mode: 0, hf_air_pct: 0});
     renderCharacter();
@@ -1502,8 +1616,8 @@ function characterHfPayload(){
   return {
     hf_a_enabled: document.getElementById("characterHfAEnabled").checked,
     hf_b_enabled: document.getElementById("characterHfBEnabled").checked,
-    hf_a_strength_pct: Number(document.getElementById("characterHfAStrength").value),
-    hf_b_strength_pct: Number(document.getElementById("characterHfBStrength").value),
+    hf_a_strength_pct: characterLevelPercent("characterHfAStrength"),
+    hf_b_strength_pct: characterLevelPercent("characterHfBStrength"),
     hf_v2_soft_decision_enabled: document.getElementById("characterHfSoftDecision").checked,
     hf_v2_stereo_link_enabled: document.getElementById("characterHfStereoLink").checked,
     hf_v2_spectral_flux_enabled: document.getElementById("characterHfSpectralFlux").checked
@@ -1545,7 +1659,7 @@ function scheduleCharacterHFUpdate(){
 ].forEach(([id, valueId]) => {
   const slider = document.getElementById(id);
   slider.addEventListener("input", e => {
-    document.getElementById(valueId).textContent = String(Math.round(Number(e.target.value))) + "%";
+    renderCharacterLevelFromInput(characterLevelSpecs[id], e.target.value);
     scheduleCharacterHFUpdate();
   });
   slider.addEventListener("change", () => {
