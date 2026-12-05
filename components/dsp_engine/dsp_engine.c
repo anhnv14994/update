@@ -344,6 +344,14 @@ static _Atomic uint32_t s_character_diag_blocks = 0;
 static _Atomic uint32_t s_character_diag_stage_total_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
 static _Atomic uint32_t s_character_diag_stage_max_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
 
+/* V8 P3 measurement only: runtime-only, default OFF, never affects PCM output. */
+static _Atomic bool s_character_v8_p3_meter_enabled = false;
+static _Atomic uint32_t s_character_v8_p3_meter_blocks = 0;
+static _Atomic uint32_t s_character_v8_p3_dry_rms_q = 0;
+static _Atomic uint32_t s_character_v8_p3_harmonic_rms_q = 0;
+static _Atomic uint32_t s_character_v8_p3_ratio_q = 0;
+#define CHARACTER_V8_METRIC_SCALE 1000000.0f
+
 /* Audio-task-owned state used to clear stale histories after a test bypass. */
 static uint8_t s_character_active_stage_mask = 0;
 static _Atomic bool s_stream_reset_requested = false;
@@ -2719,6 +2727,53 @@ esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
     return ESP_OK;
 }
 
+static uint32_t character_v8_metric_to_q(float value)
+{
+    if (!isfinite(value) || value <= 0.0f)
+        return 0U;
+    /* Metrics are diagnostic only; cap at 4.0 to keep fixed-point storage safe. */
+    if (value > 4.0f)
+        value = 4.0f;
+    return (uint32_t)(value * CHARACTER_V8_METRIC_SCALE + 0.5f);
+}
+
+esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
+{
+    atomic_store_explicit(&s_character_v8_p3_meter_enabled, enabled,
+                          memory_order_release);
+    atomic_store_explicit(&s_character_v8_p3_meter_blocks, 0U,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p3_dry_rms_q, 0U,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p3_harmonic_rms_q, 0U,
+                          memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p3_ratio_q, 0U,
+                          memory_order_relaxed);
+    return ESP_OK;
+}
+
+esp_err_t dsp_engine_get_character_v8_p3_metrics(
+    dsp_character_v8_p3_metrics_t *out)
+{
+    if (!out)
+        return ESP_ERR_INVALID_ARG;
+
+    out->enabled = atomic_load_explicit(
+        &s_character_v8_p3_meter_enabled, memory_order_acquire);
+    out->blocks = atomic_load_explicit(
+        &s_character_v8_p3_meter_blocks, memory_order_relaxed);
+    out->dry_rms = (float)atomic_load_explicit(
+        &s_character_v8_p3_dry_rms_q, memory_order_relaxed) /
+        CHARACTER_V8_METRIC_SCALE;
+    out->harmonic_rms = (float)atomic_load_explicit(
+        &s_character_v8_p3_harmonic_rms_q, memory_order_relaxed) /
+        CHARACTER_V8_METRIC_SCALE;
+    out->harmonic_to_dry_pct = (float)atomic_load_explicit(
+        &s_character_v8_p3_ratio_q, memory_order_relaxed) *
+        (100.0f / CHARACTER_V8_METRIC_SCALE);
+    return ESP_OK;
+}
+
 esp_err_t dsp_engine_get_character_diagnostics(dsp_character_diagnostics_t *out)
 {
     if (!out)
@@ -3192,6 +3247,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
     character_state_t *cs = &s_character_state;
 
+    /* Read once per PCM block; when OFF, the sample loop has no P3 meter work. */
+    const bool v8_p3_meter_enabled = atomic_load_explicit(
+        &s_character_v8_p3_meter_enabled, memory_order_acquire);
+    float v8_p3_dry_energy = 0.0f;
+    float v8_p3_harmonic_energy = 0.0f;
+
     const float target_warmth =
         (character_enabled && diag_warmth)
         ? character.warmth_pct * 0.01f : 0.0f;
@@ -3379,6 +3440,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         }
 #endif
 
+        /* P3 reference: post-PEQ programme energy, before harmonic generation. */
+        if (v8_p3_meter_enabled) {
+            v8_p3_dry_energy += yl * yl + yr * yr;
+        }
 
         /*
          * ----------------------------------------------------
@@ -3559,6 +3624,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     character_stage_cycles[1] += residual_filter_cycles;
                 }
 #endif
+
+                /* P3 measures the combined two-stage harmonic residual, not either stage alone. */
+                if (v8_p3_meter_enabled) {
+                    v8_p3_harmonic_energy +=
+                        residual_sum[0] * residual_sum[0] +
+                        residual_sum[1] * residual_sum[1];
+                }
 
                 yl = dry[0] + residual_sum[0] * cs->sag_gain;
                 yr = dry[1] + residual_sum[1] * cs->sag_gain;
@@ -3930,6 +4002,26 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             out[i * 2U] = float_to_pcm16_rounded(yl);
             out[i * 2U + 1U] = float_to_pcm16_rounded(yr);
         }
+    }
+
+    /* P3 measurement is observational only: it never changes the audio samples. */
+    if (v8_p3_meter_enabled && frames > 0U) {
+        const float inv_sample_count = 1.0f / (2.0f * (float)frames);
+        const float dry_rms = sqrtf(v8_p3_dry_energy * inv_sample_count);
+        const float harmonic_rms = sqrtf(v8_p3_harmonic_energy * inv_sample_count);
+        const float harmonic_ratio = (dry_rms > 1.0e-6f)
+            ? harmonic_rms / dry_rms : 0.0f;
+        atomic_store_explicit(&s_character_v8_p3_dry_rms_q,
+                              character_v8_metric_to_q(dry_rms),
+                              memory_order_relaxed);
+        atomic_store_explicit(&s_character_v8_p3_harmonic_rms_q,
+                              character_v8_metric_to_q(harmonic_rms),
+                              memory_order_relaxed);
+        atomic_store_explicit(&s_character_v8_p3_ratio_q,
+                              character_v8_metric_to_q(harmonic_ratio),
+                              memory_order_relaxed);
+        atomic_fetch_add_explicit(&s_character_v8_p3_meter_blocks, 1U,
+                                  memory_order_relaxed);
     }
 
     /*
