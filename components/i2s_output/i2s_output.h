@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 /**
  * @brief Initialize I2S output with the given pin assignments.
@@ -14,7 +15,7 @@
  */
 void i2s_output_init(int bck_pin, int ws_pin, int dout_pin);
 
-/* PCM5102A XSMT hardware soft-mute (GPIO12, active-low). */
+/* PCM5102A XSMT hardware soft-mute (GPIO3, active-low). */
 void i2s_output_soft_mute_init(void);
 void i2s_output_soft_mute(bool mute);
 
