@@ -109,24 +109,78 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 
 - [x] Create isolated V8 branch from the exact V7.6 commit.
 - [x] Add this design contract before DSP modifications.
-- [x] Add P3 measurement instrumentation behind a runtime-only, default-OFF gate.
-- [x] Expose P3 meter controls/metrics through a non-persistent runtime API and HTTP endpoint.
-- [ ] Use captured baseline measurements to define the P3 control threshold and smoothed residual gain (not implemented yet).
-- [ ] Implement P1 behind its own default-OFF gate.
-- [ ] Implement P2 behind its own default-OFF gate.
-- [ ] Run independent and combined A/B tests.
-- [ ] Update this document with measured costs, exact algorithm behavior, test results, and remaining risks.
+- [x] Add P3 block-rate RMS measurement and runtime-only controls.
+- [x] Implement P3 linked harmonic-only gain controller behind a default-OFF gate.
+- [x] Implement P1 transient-aware H2/H3 control behind a default-OFF gate.
+- [x] Implement P2 two-band cross-allocation behind a default-OFF gate.
+- [ ] Capture baseline metrics on ESP32-S3 and tune the P3 budget from real playback data.
+- [ ] Benchmark P1, P2 and P3 independently and together on ESP32-S3 @ 240 MHz.
+- [ ] Run level-matched listening A/B and verify preset invariance.
+- [ ] Build/flash and confirm no crackle, dropout, reset-state or NVS regressions.
 
 ## 8. Current V8 implementation status
 
-### P3 measurement groundwork (implemented)
-- Runtime-only meter defaults OFF and is not stored in NVS.
-- HTTP endpoint: `GET /api/dsp/character_v8_p3` returns `enabled`, `blocks`, `dry_rms`, `harmonic_rms`, and `harmonic_to_dry_pct`.
-- Enable/disable with `POST /api/dsp/character_v8_p3` and JSON body `{"enabled":true}` or `{"enabled":false}`.
-- `dry_rms` is measured post-PEQ and before Character. `harmonic_rms` is the sample-wise sum of the two-stage core residual after the shared 15 Hz HPF and existing sag gain, plus the separate HF Air H2 contribution. HF A/B transient emphasis is deliberately excluded.
-- `harmonic_to_dry_pct` is a time-domain generated-residual RMS ratio, not a standards-based THD/THD+N measurement.
-- The meter does not modify PCM samples. When OFF, the only V8 work is one atomic flag read per PCM block; the per-sample measurement accumulators are skipped.
-- This is measurement only, **not yet the P3 limiter/budget controller**. Do not describe it as a completed Global Harmonic Budget until the control stage is implemented and validated.
+### Runtime controls and compatibility
+
+- P1, P2, P3 processing switches default OFF.
+- P1/P2 strengths default to 50%; P3 budget defaults to 25% and maximum residual reduction to 30%. These are **provisional experiment defaults**, not tuned voicing values.
+- All V8 settings are process-local atomics. They are not added to the Character NVS blob, preset schema, or NVS version.
+- Existing V7.6 Character presets, filter coefficients, ADAA functions, two source bands, overlap, PEQ and output pipeline are unchanged.
+- P1/P2 control amounts ramp using existing block smoothing. P3 gain uses a single stereo-linked gain ramp applied only to generated harmonic residual.
+
+### P3 — Global Harmonic Budget (implemented, requires device tuning)
+
+- Uses previous-block linked RMS envelopes and a configurable harmonic RMS / dry RMS budget.
+- Reduces the combined low-mid/vocal-core residual plus HF Air H2; leaves dry programme and HF A/B transient emphasis untouched.
+- Attack/release are block-smoothed. Maximum reduction is capped by `p3_max_reduction_pct`.
+- P3 meter remains independently switchable and reports the **pre-budget** generated-residual RMS ratio.
+- The metric is a time-domain generated-residual RMS ratio, not standards-based THD/THD+N.
+- Budget default 25% and reduction cap 30% are merely safe test starting points. Capture the meter data before deciding final values.
+
+### P1 — Dynamic Harmonic Control (implemented, default OFF)
+
+- Reuses the existing two stage source filters and slow mean-square detectors.
+- Adds fast/slow absolute-level followers per existing stage to identify fast attacks.
+- During transient-heavy portions, proportionally reduces generated H2 slightly and H3 more strongly; it does not add a new nonlinear stage or filter.
+- P1 strength is runtime configurable from 0–100%.
+
+### P2 — Frequency-dependent Saturation (implemented, default OFF)
+
+- Reuses the existing Stage 1 (80–450 Hz) and Stage 2 (250 Hz–1.4 kHz) mean-square envelopes.
+- Applies bounded cross-band harmonic allocation: Stage 1 H2 yields slightly when vocal-core energy is high; Stage 2 H3 yields more when low-mid energy is high.
+- Preserves the 250–450 Hz overlap and adds no filters or processing stage.
+- P2 strength is runtime configurable from 0–100%.
+
+### HTTP API
+
+Read the complete runtime configuration and latest P3 metrics:
+
+`GET /api/dsp/character_v8`
+
+Update any subset of the following fields with POST JSON (omitted fields remain unchanged):
+
+```json
+{
+  "p1_enabled": true,
+  "p1_strength_pct": 50,
+  "p2_enabled": false,
+  "p2_strength_pct": 50,
+  "p3_enabled": false,
+  "p3_budget_pct": 25,
+  "p3_max_reduction_pct": 30,
+  "p3_meter_enabled": true
+}
+```
+
+Validation ranges: P1/P2 strength 0–100; P3 budget 5–80; maximum harmonic reduction 0–50. All values are runtime-only and reset to defaults after reboot.
+
+The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter-only GET/POST use.
+
+### Validation status
+
+- Code and route changes have been reviewed at source level.
+- No firmware build, CI run, hardware benchmark, or listening A/B has yet been completed for this V8 head.
+- Do not treat the implementation as release-ready until all validation gates below pass.
 
 ## 9. Explicit non-goals
 
