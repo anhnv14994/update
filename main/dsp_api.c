@@ -1684,9 +1684,9 @@ static esp_err_t api_character_handler(httpd_req_t *req)
             current.drive_pct = 18.0f;
             current.harmonic_interaction_pct = 10.0f;
             current.dynamic_saturation_pct = 10.0f;
-            current.air_pct = 10.0f;
+            current.air_pct = 6.0f;
             voicing_hf_a_strength = 10U;
-            voicing_hf_b_strength = 10U;
+            voicing_hf_b_strength = 5U;
             voicing_bass_max_db = 2U;
         }
     }
