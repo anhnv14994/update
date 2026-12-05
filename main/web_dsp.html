@@ -372,63 +372,36 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <!-- V8 ANALOG CHARACTER CONTROLS -->
     <div class="character-diag" id="characterV8">
       <div class="character-diag-title">V8 · Adaptive Harmonic Control</div>
-      <div class="peq-subtitle">Ba bộ điều khiển thử nghiệm độc lập. Mặc định OFF; thay đổi áp dụng realtime và chỉ tồn tại trong phiên chạy, không lưu vào preset/NVS.</div>
+      <div class="peq-subtitle">P1–P3 dùng 5 nấc OFF–5, đồng bộ tự động theo Tube · British. Chọn profile để nạp cấu hình; chỉnh tay V8 sẽ chuyển Character sang Custom. Các mức V8 chỉ tồn tại trong phiên chạy.</div>
 
-      <div class="feature">
-        <div class="feature-text">
-          <div class="feature-name">P1 · Dynamic Harmonic Control</div>
-          <div class="feature-info">Theo dõi transient và giảm H2/H3 khi năng lượng tăng đột ngột; không thêm tầng nonlinear.</div>
-        </div>
-        <label class="switch"><input type="checkbox" id="v8P1Enabled"><span class="slider-toggle"></span></label>
-      </div>
       <div class="band">
-        <div class="row-label"><span>P1 strength</span><b id="v8P1StrengthVal">50%</b></div>
-        <input class="exciter-range" type="range" id="v8P1Strength" min="0" max="100" step="5" value="50">
-        <div class="peq-subtitle">Mức điều tiết tối đa khi detector phát hiện transient vượt nền.</div>
+        <div class="row-label"><span>P1 · Dynamic Harmonic Control</span><b id="v8P1StrengthVal">OFF</b></div>
+        <input class="exciter-range" type="range" id="v8P1Strength" min="0" max="5" step="1" value="0">
+        <div class="level-hint">Giảm H2/H3 có chọn lọc khi detector phát hiện transient vượt nền.</div>
       </div>
 
-      <div class="feature">
-        <div class="feature-text">
-          <div class="feature-name">P2 · Frequency-dependent Saturation</div>
-          <div class="feature-info">Phân bổ điều tiết theo độ trội tương đối giữa Stage 1 body và Stage 2 vocal; tránh cùng giảm cả hai dải khi tín hiệu full-range.</div>
-        </div>
-        <label class="switch"><input type="checkbox" id="v8P2Enabled"><span class="slider-toggle"></span></label>
-      </div>
       <div class="band">
-        <div class="row-label"><span>P2 strength</span><b id="v8P2StrengthVal">50%</b></div>
-        <input class="exciter-range" type="range" id="v8P2Strength" min="0" max="100" step="5" value="50">
-        <div class="peq-subtitle">Mức điều tiết harmonic theo chênh lệch hoạt động giữa hai vùng.</div>
+        <div class="row-label"><span>P2 · Frequency-dependent Saturation</span><b id="v8P2StrengthVal">OFF</b></div>
+        <input class="exciter-range" type="range" id="v8P2Strength" min="0" max="5" step="1" value="0">
+        <div class="level-hint">Phân bổ harmonic giữa Stage 1 body và Stage 2 vocal; giữ nguyên vùng overlap.</div>
       </div>
 
-      <div class="character-diag-title">P3 · Global Harmonic Budget</div>
-      <div class="feature">
-        <div class="feature-text">
-          <div class="feature-name">Enable global harmonic budget</div>
-          <div class="feature-info">Giới hạn harmonic residual tổng từ Character và HF Air H2; không giảm dry signal hay HF A/B transient lift.</div>
-        </div>
-        <label class="switch"><input type="checkbox" id="v8P3Enabled"><span class="slider-toggle"></span></label>
-      </div>
       <div class="band">
-        <div class="row-label"><span>Harmonic budget</span><b id="v8P3BudgetVal">25%</b></div>
-        <input class="exciter-range" type="range" id="v8P3Budget" min="5" max="80" step="1" value="25">
-        <div class="peq-subtitle">Tỷ lệ harmonic/dry mục tiêu trước khi bộ điều khiển bắt đầu giảm harmonic.</div>
-      </div>
-      <div class="band">
-        <div class="row-label"><span>Maximum reduction</span><b id="v8P3ReductionVal">30%</b></div>
-        <input class="exciter-range" type="range" id="v8P3Reduction" min="0" max="50" step="1" value="30">
-        <div class="peq-subtitle">Giới hạn mức giảm tối đa đối với harmonic được tạo thêm.</div>
+        <div class="row-label"><span>P3 · Global Harmonic Budget</span><b id="v8P3StrengthVal">OFF</b></div>
+        <input class="exciter-range" type="range" id="v8P3Strength" min="0" max="5" step="1" value="0">
+        <div class="level-hint">Giới hạn harmonic residual tổng; chỉ tác động harmonic được tạo thêm, không giảm dry signal hoặc HF A/B.</div>
       </div>
 
       <div class="character-diag-title">P3 Meter · measurement only</div>
       <div class="feature">
         <div class="feature-text">
           <div class="feature-name">Enable harmonic meter</div>
-          <div class="feature-info">Đo RMS dry và harmonic residual để quan sát nền trước khi bật P3 controller.</div>
+          <div class="feature-info">Đo RMS dry và harmonic residual; không kích hoạt bộ điều khiển P3.</div>
         </div>
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
-      <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline; nên để P1/P2/P3 processing OFF lúc đo.</div>
-      <div class="peq-subtitle">H/D là tỷ lệ RMS của harmonic residual so với dry trong miền thời gian, không phải phép đo THD/THD+N chuẩn. Bật Meter riêng không kích hoạt P3 processing.</div>
+      <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
+      <div class="peq-subtitle">H/D là tỷ lệ RMS harmonic residual/dry trong miền thời gian, không phải phép đo THD/THD+N chuẩn.</div>
     </div>
 
   </div>
@@ -1592,11 +1565,20 @@ function renderCharacter(){
 async function selectCharacterProfile(mode){
   try{
     state = await api("/api/dsp/character", {profile:mode});
+    const v8 = mode === 1
+      ? {p1_enabled:true, p1_strength_pct:40, p2_enabled:true, p2_strength_pct:40,
+         p3_enabled:true, p3_budget_pct:40, p3_max_reduction_pct:10}
+      : {p1_enabled:true, p1_strength_pct:60, p2_enabled:true, p2_strength_pct:60,
+         p3_enabled:true, p3_budget_pct:32, p3_max_reduction_pct:15};
+    characterV8State = await api("/api/dsp/character_v8", v8);
     renderCharacter();
-    setStatus(mode === 1 ? "Analog Character: A — Tube Warm" : "Analog Character: B — British Natural");
+    renderCharacterV8();
+    setStatus(mode === 1
+      ? "Tube Warm · V8 Adaptive Harmonic nạp mức Tube"
+      : "British Natural · V8 Adaptive Harmonic nạp mức British");
   }catch(err){
     console.error(err);
-    setStatus("Không thể đổi Analog Character profile");
+    setStatus("Không thể đổi Character / V8 profile");
   }
 }
 
@@ -2244,28 +2226,48 @@ function setStatus(msg){
    V8 ANALOG CHARACTER
    ========================================================= */
 
+const v8P1Levels = [0, 20, 40, 60, 80, 100];
+const v8P2Levels = [0, 20, 40, 60, 80, 100];
+const v8P3Levels = [
+  {budget:80, reduction:0},
+  {budget:40, reduction:10},
+  {budget:32, reduction:15},
+  {budget:26, reduction:20},
+  {budget:22, reduction:25},
+  {budget:18, reduction:30}
+];
+
+function nearestV8Level(value, levels){
+  let best = 0;
+  for(let i=1;i<levels.length;i++){
+    if(Math.abs(Number(value)-levels[i]) < Math.abs(Number(value)-levels[best])) best=i;
+  }
+  return best;
+}
+
+function renderV8Level(id, value){
+  const input = document.getElementById(id);
+  input.value = value;
+  document.getElementById(id+"Val").textContent = value === 0 ? "OFF" : String(value);
+}
+
 function renderCharacterV8(){
   if(!characterV8State) return;
   const v = characterV8State;
-
-  document.getElementById("v8P1Enabled").checked = !!v.p1_enabled;
-  document.getElementById("v8P1Strength").value = Number(v.p1_strength_pct ?? 50);
-  document.getElementById("v8P1StrengthVal").textContent = `${Number(v.p1_strength_pct ?? 50)}%`;
-
-  document.getElementById("v8P2Enabled").checked = !!v.p2_enabled;
-  document.getElementById("v8P2Strength").value = Number(v.p2_strength_pct ?? 50);
-  document.getElementById("v8P2StrengthVal").textContent = `${Number(v.p2_strength_pct ?? 50)}%`;
-
-  document.getElementById("v8P3Enabled").checked = !!v.p3_enabled;
-  document.getElementById("v8P3Budget").value = Number(v.p3_budget_pct ?? 25);
-  document.getElementById("v8P3BudgetVal").textContent = `${Number(v.p3_budget_pct ?? 25)}%`;
-  document.getElementById("v8P3Reduction").value = Number(v.p3_max_reduction_pct ?? 30);
-  document.getElementById("v8P3ReductionVal").textContent = `${Number(v.p3_max_reduction_pct ?? 30)}%`;
+  const p1 = v.p1_enabled ? nearestV8Level(v.p1_strength_pct ?? 0, v8P1Levels) : 0;
+  const p2 = v.p2_enabled ? nearestV8Level(v.p2_strength_pct ?? 0, v8P2Levels) : 0;
+  const p3 = v.p3_enabled
+    ? Math.max(1, v8P3Levels.findIndex(x => x.budget === Number(v.p3_budget_pct) &&
+        x.reduction === Number(v.p3_max_reduction_pct)))
+    : 0;
+  renderV8Level("v8P1Strength", p1);
+  renderV8Level("v8P2Strength", p2);
+  renderV8Level("v8P3Strength", p3);
 
   document.getElementById("v8P3MeterEnabled").checked = !!v.p3_meter_enabled;
   const metrics = document.getElementById("v8P3Metrics");
   if(!v.p3_meter_enabled){
-    metrics.textContent = "Meter OFF · Bật để đo baseline; nên để P1/P2/P3 processing OFF lúc đo.";
+    metrics.textContent = "Meter OFF · Bật để đo harmonic baseline.";
   }else{
     const blocks = Number(v.p3_meter_blocks ?? 0);
     const dry = Number(v.dry_rms ?? 0);
@@ -2297,9 +2299,13 @@ async function refreshCharacterV8(){
   }
 }
 
-async function updateCharacterV8(patch, successMessage){
+async function updateCharacterV8(patch, successMessage, markCustom=false){
   try{
     characterV8State = await api("/api/dsp/character_v8", patch);
+    if(markCustom && state && state.character && Number(state.character.mode ?? 0) !== 0){
+      state = await api("/api/dsp/character", {mode:0});
+      renderCharacter();
+    }
     renderCharacterV8();
     syncCharacterV8MeterPolling();
     if(successMessage) setStatus(successMessage);
@@ -2311,29 +2317,34 @@ async function updateCharacterV8(patch, successMessage){
 }
 
 function initCharacterV8Controls(){
-  const bindSwitch = (id, key, message) => {
-    document.getElementById(id).addEventListener("change", e => {
-      updateCharacterV8({[key]:e.target.checked}, message);
-    });
-  };
-  const bindRange = (id, key, valueId, message) => {
+  const applyLevel = (id, patch, message) => {
     const input = document.getElementById(id);
     input.addEventListener("input", () => {
-      document.getElementById(valueId).textContent = `${input.value}%`;
+      const level = Number(input.value);
+      document.getElementById(id+"Val").textContent = level === 0 ? "OFF" : String(level);
     });
-    input.addEventListener("change", () => {
-      updateCharacterV8({[key]:Number(input.value)}, message);
+    input.addEventListener("change", async () => {
+      await updateCharacterV8(patch(Number(input.value)), message, true);
     });
   };
 
-  bindSwitch("v8P1Enabled", "p1_enabled", "P1 updated");
-  bindRange("v8P1Strength", "p1_strength_pct", "v8P1StrengthVal", "P1 strength updated");
-  bindSwitch("v8P2Enabled", "p2_enabled", "P2 updated");
-  bindRange("v8P2Strength", "p2_strength_pct", "v8P2StrengthVal", "P2 strength updated");
-  bindSwitch("v8P3Enabled", "p3_enabled", "P3 controller updated");
-  bindRange("v8P3Budget", "p3_budget_pct", "v8P3BudgetVal", "P3 budget updated");
-  bindRange("v8P3Reduction", "p3_max_reduction_pct", "v8P3ReductionVal", "P3 maximum reduction updated");
-  bindSwitch("v8P3MeterEnabled", "p3_meter_enabled", "P3 meter updated");
+  applyLevel("v8P1Strength", level => ({
+    p1_enabled:level > 0,
+    p1_strength_pct:v8P1Levels[level]
+  }), "P1 level updated");
+  applyLevel("v8P2Strength", level => ({
+    p2_enabled:level > 0,
+    p2_strength_pct:v8P2Levels[level]
+  }), "P2 level updated");
+  applyLevel("v8P3Strength", level => ({
+    p3_enabled:level > 0,
+    p3_budget_pct:v8P3Levels[level].budget,
+    p3_max_reduction_pct:v8P3Levels[level].reduction
+  }), "P3 level updated");
+
+  document.getElementById("v8P3MeterEnabled").addEventListener("change", e => {
+    updateCharacterV8({p3_meter_enabled:e.target.checked}, "P3 meter updated");
+  });
 }
 
 
