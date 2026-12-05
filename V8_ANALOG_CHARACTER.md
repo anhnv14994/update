@@ -124,6 +124,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - HTTP endpoint: `GET /api/dsp/character_v8_p3` returns `enabled`, `blocks`, `dry_rms`, `harmonic_rms`, and `harmonic_to_dry_pct`.
 - Enable/disable with `POST /api/dsp/character_v8_p3` and JSON body `{"enabled":true}` or `{"enabled":false}`.
 - `dry_rms` is measured post-PEQ and before Character. `harmonic_rms` is the sample-wise sum of the two-stage core residual after the shared 15 Hz HPF and existing sag gain, plus the separate HF Air H2 contribution. HF A/B transient emphasis is deliberately excluded.
+- `harmonic_to_dry_pct` is a time-domain generated-residual RMS ratio, not a standards-based THD/THD+N measurement.
 - The meter does not modify PCM samples. When OFF, the only V8 work is one atomic flag read per PCM block; the per-sample measurement accumulators are skipped.
 - This is measurement only, **not yet the P3 limiter/budget controller**. Do not describe it as a completed Global Harmonic Budget until the control stage is implemented and validated.
 
