@@ -3651,6 +3651,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     : character_filters.sag_release_alpha;
                 cs->sag_gain += sag_gain_alpha * (sag_target_gain - cs->sag_gain);
 
+                /* Snapshot both band envelopes before either stage is updated.
+                 * This keeps P2 cross-allocation independent of stage loop order. */
+                float p2_stage_mean_square[CHARACTER_STAGE_COUNT][2] = {{0.0f}};
+                if (v8_p2_active) {
+                    for (unsigned p2_stage = 0; p2_stage < CHARACTER_STAGE_COUNT; ++p2_stage) {
+                        p2_stage_mean_square[p2_stage][0] =
+                            cs->stage[p2_stage].mean_square[0];
+                        p2_stage_mean_square[p2_stage][1] =
+                            cs->stage[p2_stage].mean_square[1];
+                    }
+                }
+
                 for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
                     if (!(active_stage_mask & (1U << stage)))
                         continue;
@@ -3708,36 +3720,48 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         float even_gain = current_h2_gain[stage];
                         float odd_gain = current_h3_gain[stage];
 
-                        /* P1: soften generated H2/H3 on fast attacks; keep H2 dominant. */
+                        /* P1 and P2 are complementary controls, but both touch the
+                         * same generated H2/H3 coefficients. Combine their cuts once
+                         * and enforce a shared attenuation ceiling so simultaneous
+                         * activation cannot multiply two full-strength reductions. */
+                        float p1_h2_cut = 0.0f;
+                        float p1_h3_cut = 0.0f;
                         if (v8_p1_active && transient_control > 0.0f) {
                             const float transient_amount =
                                 current_v8_p1_amount * transient_control;
-                            even_gain *= 1.0f - 0.10f * transient_amount;
-                            odd_gain *= 1.0f - 0.25f * transient_amount;
+                            p1_h2_cut = 0.10f * transient_amount;
+                            p1_h3_cut = 0.25f * transient_amount;
                         }
 
-                        /* P2: cross-band allocation uses the existing two source-band envelopes.
-                         * Stage 1 body yields slightly when the vocal core is strong;
-                         * Stage 2 H3 yields more when low-mid body is strong. */
+                        float p2_h2_cut = 0.0f;
+                        float p2_h3_cut = 0.0f;
                         if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
                             if (stage == 0U) {
                                 const float upper_raw =
-                                    cs->stage[1].mean_square[ch] * 32.0f;
+                                    p2_stage_mean_square[1][ch] * 32.0f;
                                 const float upper_norm = upper_raw < 1.0f
                                     ? upper_raw : 1.0f;
-                                even_gain *= 1.0f -
+                                p2_h2_cut =
                                     0.12f * current_v8_p2_amount * upper_norm;
                             } else {
                                 const float lower_raw =
-                                    cs->stage[0].mean_square[ch] * 48.0f;
+                                    p2_stage_mean_square[0][ch] * 48.0f;
                                 const float lower_norm = lower_raw < 1.0f
                                     ? lower_raw : 1.0f;
-                                even_gain *= 1.0f -
+                                p2_h2_cut =
                                     0.08f * current_v8_p2_amount * lower_norm;
-                                odd_gain *= 1.0f -
+                                p2_h3_cut =
                                     0.25f * current_v8_p2_amount * lower_norm;
                             }
                         }
+
+                        /* Shared P1+P2 limits: H2 <=20%, H3 <=30% reduction. */
+                        const float combined_h2_cut = clampf_local(
+                            p1_h2_cut + p2_h2_cut, 0.0f, 0.20f);
+                        const float combined_h3_cut = clampf_local(
+                            p1_h3_cut + p2_h3_cut, 0.0f, 0.30f);
+                        even_gain *= 1.0f - combined_h2_cut;
+                        odd_gain *= 1.0f - combined_h3_cut;
 
                         const float level_raw = mean_square * 32.0f;
                         const float level_norm = (level_raw < 1.0f)
