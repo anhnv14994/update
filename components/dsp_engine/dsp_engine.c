@@ -3654,12 +3654,27 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 /* Snapshot both band envelopes before either stage is updated.
                  * This keeps P2 cross-allocation independent of stage loop order. */
                 float p2_stage_mean_square[CHARACTER_STAGE_COUNT][2] = {{0.0f}};
+                float p2_upper_dominance[2] = {0.0f, 0.0f};
+                float p2_lower_dominance[2] = {0.0f, 0.0f};
                 if (v8_p2_active) {
                     for (unsigned p2_stage = 0; p2_stage < CHARACTER_STAGE_COUNT; ++p2_stage) {
                         p2_stage_mean_square[p2_stage][0] =
                             cs->stage[p2_stage].mean_square[0];
                         p2_stage_mean_square[p2_stage][1] =
                             cs->stage[p2_stage].mean_square[1];
+                    }
+                    for (unsigned ch = 0; ch < 2; ++ch) {
+                        const float lower_raw = p2_stage_mean_square[0][ch] * 48.0f;
+                        const float upper_raw = p2_stage_mean_square[1][ch] * 32.0f;
+                        const float lower_norm = lower_raw < 1.0f ? lower_raw : 1.0f;
+                        const float upper_norm = upper_raw < 1.0f ? upper_raw : 1.0f;
+
+                        /* Only the less active source band yields; when both are
+                         * similarly active, P2 does not suppress both stages. */
+                        if (upper_norm > lower_norm)
+                            p2_upper_dominance[ch] = upper_norm - lower_norm;
+                        else if (lower_norm > upper_norm)
+                            p2_lower_dominance[ch] = lower_norm - upper_norm;
                     }
                 }
 
@@ -3737,21 +3752,16 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         float p2_h3_cut = 0.0f;
                         if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
                             if (stage == 0U) {
-                                const float upper_raw =
-                                    p2_stage_mean_square[1][ch] * 32.0f;
-                                const float upper_norm = upper_raw < 1.0f
-                                    ? upper_raw : 1.0f;
                                 p2_h2_cut =
-                                    0.12f * current_v8_p2_amount * upper_norm;
+                                    0.12f * current_v8_p2_amount *
+                                    p2_upper_dominance[ch];
                             } else {
-                                const float lower_raw =
-                                    p2_stage_mean_square[0][ch] * 48.0f;
-                                const float lower_norm = lower_raw < 1.0f
-                                    ? lower_raw : 1.0f;
                                 p2_h2_cut =
-                                    0.08f * current_v8_p2_amount * lower_norm;
+                                    0.08f * current_v8_p2_amount *
+                                    p2_lower_dominance[ch];
                                 p2_h3_cut =
-                                    0.25f * current_v8_p2_amount * lower_norm;
+                                    0.25f * current_v8_p2_amount *
+                                    p2_lower_dominance[ch];
                             }
                         }
 
