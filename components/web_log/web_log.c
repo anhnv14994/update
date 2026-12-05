@@ -328,12 +328,9 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
     used = (size_t)written;
 
     for (int core = 0; core < 2; ++core) {
-        const double busy = idle_pct[core] >= 0.0
-            ? (idle_pct[core] > 100.0 ? 0.0 : 100.0 - idle_pct[core])
-            : -1.0;
         written = snprintf(
             s_task_usage_json + used, sizeof(s_task_usage_json) - used,
-            "%s{\"id\":%d,\"idle_pct\":",
+            "%s{\"id\":%d,\"idle_task_pct\":",
             core == 0 ? "" : ",", core);
         if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
             return ESP_FAIL;
@@ -341,12 +338,10 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
 
         if (idle_pct[core] >= 0.0)
             written = snprintf(s_task_usage_json + used,
-                sizeof(s_task_usage_json) - used,
-                "%.1f,\"busy_pct\":%.1f}", idle_pct[core], busy);
+                sizeof(s_task_usage_json) - used, "%.1f}", idle_pct[core]);
         else
             written = snprintf(s_task_usage_json + used,
-                sizeof(s_task_usage_json) - used,
-                "null,\"busy_pct\":null}");
+                sizeof(s_task_usage_json) - used, "null}");
         if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
             return ESP_FAIL;
         used += (size_t)written;
@@ -514,7 +509,7 @@ static const char LOG_PAGE_HTML[] =
 "  const lines=[];"
 "  lines.push('CỬA SỔ '+(data.window_us/1000000).toFixed(2)+' s · '+data.task_count+' tasks'+(data.truncated?' · danh sách bị giới hạn':''));"
 "  (data.core||[]).forEach(c=>{"
-"    lines.push('Core '+c.id+': '+(c.busy_pct==null?'n/a':c.busy_pct.toFixed(1)+'% busy')+' · '+(c.idle_pct==null?'n/a':c.idle_pct.toFixed(1)+'% idle'));"
+"    lines.push('Core '+c.id+': IDLE task share '+(c.idle_task_pct==null?'n/a':c.idle_task_pct.toFixed(1)+'%'));"
 "  });"
 "  lines.push('');"
 "  lines.push('TASK                 AFFINITY  PRI   CPU%/CORE   RUNTIME');"
@@ -526,7 +521,7 @@ static const char LOG_PAGE_HTML[] =
 "    lines.push(name+' '+core+' '+pri+' '+cpu+'   '+(t.runtime_us/1000).toFixed(1)+' ms');"
 "  });"
 "  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo, tính trên một core. Affinity 0/1 = ghim core; Any = không ghim (không phải core đang chạy).');"
-"  lines.push('Core busy = 100% - thời gian IDLE tương ứng. Runtime stats không tách riêng ISR; dùng để xem tải task và so sánh các lần đo.');"
+"  lines.push('IDLE task share không phải CPU idle vật lý: thời gian ISR có thể được tính vào task đang bị ngắt. Runtime stats hữu ích để so sánh task, không thay thế ISR/cycle tracing.');"
 "  box.textContent=lines.join('\\n');"
 "}"
 "fetchLog();"
