@@ -6,6 +6,9 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include <inttypes.h>
+#include <ctype.h>
 
 static const char *TAG = "web_log";
 
@@ -140,6 +143,227 @@ esp_err_t web_log_init(void)
     return ESP_OK;
 }
 
+
+/* ---------------------------------------------------------------------------
+ * On-demand FreeRTOS task runtime sampler.
+ *
+ * This is intentionally NOT a periodic task. uxTaskGetSystemState() suspends
+ * scheduling while it snapshots task counters, so callers should take two
+ * samples several seconds apart rather than poll continuously.
+ * --------------------------------------------------------------------------- */
+#define TASK_USAGE_MAX_TASKS 64U
+#define TASK_USAGE_JSON_SIZE 8192U
+
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+static TaskStatus_t s_task_usage_now[TASK_USAGE_MAX_TASKS];
+static TaskStatus_t s_task_usage_previous[TASK_USAGE_MAX_TASKS];
+static UBaseType_t s_task_usage_previous_count = 0U;
+static configRUN_TIME_COUNTER_TYPE s_task_usage_previous_total = 0;
+static bool s_task_usage_has_baseline = false;
+static char s_task_usage_json[TASK_USAGE_JSON_SIZE];
+
+typedef struct {
+    char name[configMAX_TASK_NAME_LEN + 1U];
+    int core;
+    UBaseType_t priority;
+    uint64_t runtime_us;
+    double cpu_pct;
+} task_usage_row_t;
+
+static task_usage_row_t s_task_usage_rows[TASK_USAGE_MAX_TASKS];
+
+static const TaskStatus_t *task_usage_find_previous(TaskHandle_t handle)
+{
+    for (UBaseType_t i = 0; i < s_task_usage_previous_count; ++i) {
+        if (s_task_usage_previous[i].xHandle == handle)
+            return &s_task_usage_previous[i];
+    }
+    return NULL;
+}
+
+static void task_usage_safe_name(char *out, size_t capacity, const char *name)
+{
+    if (!out || capacity == 0U)
+        return;
+
+    size_t i = 0U;
+    if (name) {
+        for (; name[i] != '\0' && i + 1U < capacity; ++i) {
+            const unsigned char ch = (unsigned char)name[i];
+            out[i] = (isalnum(ch) || ch == '_' || ch == '-' || ch == '.')
+                ? (char)ch : '_';
+        }
+    }
+    out[i] = '\0';
+}
+
+static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
+{
+    configRUN_TIME_COUNTER_TYPE total_runtime = 0;
+    const UBaseType_t sampled = uxTaskGetSystemState(
+        s_task_usage_now,
+        TASK_USAGE_MAX_TASKS,
+        &total_runtime);
+
+    if (sampled == 0U) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "FreeRTOS task snapshot failed");
+        return ESP_FAIL;
+    }
+
+    const UBaseType_t total_tasks = uxTaskGetNumberOfTasks();
+    const bool truncated = total_tasks > TASK_USAGE_MAX_TASKS;
+
+    if (!s_task_usage_has_baseline) {
+        memcpy(s_task_usage_previous, s_task_usage_now,
+               sampled * sizeof(TaskStatus_t));
+        s_task_usage_previous_count = sampled;
+        s_task_usage_previous_total = total_runtime;
+        s_task_usage_has_baseline = true;
+
+        static const char baseline[] =
+            "{\"ready\":false,\"message\":\"Baseline captured. Request again after 5-10 seconds.\"}";
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_send(req, baseline, HTTPD_RESP_USE_STRLEN);
+    }
+
+    const uint64_t window_us =
+        (uint64_t)total_runtime - (uint64_t)s_task_usage_previous_total;
+    if (window_us == 0U) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "Runtime statistics window is zero");
+        return ESP_FAIL;
+    }
+
+    size_t row_count = 0U;
+    double idle_pct[2] = {-1.0, -1.0};
+
+    for (UBaseType_t i = 0; i < sampled; ++i) {
+        const TaskStatus_t *current = &s_task_usage_now[i];
+        const TaskStatus_t *previous = task_usage_find_previous(current->xHandle);
+        if (!previous)
+            continue; /* New task: establish its first delta on the next sample. */
+
+        const uint64_t runtime_us =
+            (uint64_t)current->ulRunTimeCounter -
+            (uint64_t)previous->ulRunTimeCounter;
+        const double cpu_pct = (double)runtime_us * 100.0 / (double)window_us;
+
+        int core = -1;
+#if CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID
+        if (current->xCoreID >= 0 && current->xCoreID <= 1)
+            core = (int)current->xCoreID;
+#endif
+
+        if (current->pcTaskName &&
+            strncmp(current->pcTaskName, "IDLE", 4U) == 0 &&
+            core >= 0 && core < 2) {
+            idle_pct[core] = cpu_pct;
+        }
+
+        if (row_count >= TASK_USAGE_MAX_TASKS)
+            break;
+
+        task_usage_row_t *row = &s_task_usage_rows[row_count++];
+        task_usage_safe_name(row->name, sizeof(row->name), current->pcTaskName);
+        row->core = core;
+        row->priority = current->uxCurrentPriority;
+        row->runtime_us = runtime_us;
+        row->cpu_pct = cpu_pct;
+    }
+
+    /* Sort most CPU-consuming tasks first for a quick bottleneck scan. */
+    for (size_t i = 1U; i < row_count; ++i) {
+        task_usage_row_t value = s_task_usage_rows[i];
+        size_t j = i;
+        while (j > 0U && s_task_usage_rows[j - 1U].cpu_pct < value.cpu_pct) {
+            s_task_usage_rows[j] = s_task_usage_rows[j - 1U];
+            --j;
+        }
+        s_task_usage_rows[j] = value;
+    }
+
+    size_t used = 0U;
+    int written = snprintf(
+        s_task_usage_json, sizeof(s_task_usage_json),
+        "{\"ready\":true,\"window_us\":%" PRIu64
+        ",\"task_count\":%u,\"truncated\":%s,"
+        "\"core\":[",
+        window_us, (unsigned)sampled, truncated ? "true" : "false");
+    if (written < 0 || (size_t)written >= sizeof(s_task_usage_json))
+        return ESP_FAIL;
+    used = (size_t)written;
+
+    for (int core = 0; core < 2; ++core) {
+        const double busy = idle_pct[core] >= 0.0
+            ? (idle_pct[core] > 100.0 ? 0.0 : 100.0 - idle_pct[core])
+            : -1.0;
+        written = snprintf(
+            s_task_usage_json + used, sizeof(s_task_usage_json) - used,
+            "%s{\"id\":%d,\"idle_pct\":",
+            core == 0 ? "" : ",", core);
+        if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
+            return ESP_FAIL;
+        used += (size_t)written;
+
+        if (idle_pct[core] >= 0.0)
+            written = snprintf(s_task_usage_json + used,
+                sizeof(s_task_usage_json) - used,
+                "%.1f,\"busy_pct\":%.1f}", idle_pct[core], busy);
+        else
+            written = snprintf(s_task_usage_json + used,
+                sizeof(s_task_usage_json) - used,
+                "null,\"busy_pct\":null}");
+        if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
+            return ESP_FAIL;
+        used += (size_t)written;
+    }
+
+    written = snprintf(s_task_usage_json + used,
+                       sizeof(s_task_usage_json) - used, "],\"tasks\":[");
+    if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
+        return ESP_FAIL;
+    used += (size_t)written;
+
+    for (size_t i = 0; i < row_count; ++i) {
+        const task_usage_row_t *row = &s_task_usage_rows[i];
+        written = snprintf(
+            s_task_usage_json + used, sizeof(s_task_usage_json) - used,
+            "%s{\"name\":\"%s\",\"core\":%d,\"priority\":%u,"
+            "\"runtime_us\":%" PRIu64 ",\"cpu_pct\":%.2f}",
+            i == 0U ? "" : ",", row->name, row->core,
+            (unsigned)row->priority, row->runtime_us, row->cpu_pct);
+        if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
+            return ESP_FAIL;
+        used += (size_t)written;
+    }
+
+    written = snprintf(s_task_usage_json + used,
+                       sizeof(s_task_usage_json) - used, "]}");
+    if (written < 0 || (size_t)written >= sizeof(s_task_usage_json) - used)
+        return ESP_FAIL;
+    used += (size_t)written;
+
+    memcpy(s_task_usage_previous, s_task_usage_now,
+           sampled * sizeof(TaskStatus_t));
+    s_task_usage_previous_count = sampled;
+    s_task_usage_previous_total = total_runtime;
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, s_task_usage_json, used);
+}
+#else
+static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
+{
+    httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE,
+                        "Enable CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS");
+    return ESP_FAIL;
+}
+#endif
+
+
 // ---------------------------------------------------------------------------
 // HTTP handlers
 // ---------------------------------------------------------------------------
@@ -186,6 +410,8 @@ static const char LOG_PAGE_HTML[] =
 "button,label{background:#1f2530;border:1px solid #2c3340;color:#d8dee4;"
 "padding:6px 10px;border-radius:6px;font-size:12px;cursor:pointer;}"
 "button:active{transform:scale(.96);}"
+"#taskUsage{white-space:pre-wrap;word-break:break-word;margin:10px 14px;padding:12px;"
+"border:1px solid #2c3340;border-radius:8px;background:#111722;color:#b7d7ff;font-size:11px;line-height:1.55;}"
 "#log{white-space:pre-wrap;word-break:break-all;padding:12px 14px;font-size:12px;"
 "line-height:1.5;}"
 ".hl-err{color:#f38ba8;} .hl-warn{color:#f9e2af;} .hl-late{color:#fab387;font-weight:600;}"
@@ -229,6 +455,44 @@ static const char LOG_PAGE_HTML[] =
 "  await fetch('/api/log/clear',{method:'POST'});"
 "  fetchLog();"
 "}"
+"async function measureTaskUsage(){"
+"  const box=document.getElementById('taskUsage');"
+"  const button=document.querySelector('button[onclick=\\\"measureTaskUsage()\\\"]');"
+"  if(button) button.disabled=true;"
+"  try{"
+"    box.textContent='Đang lấy baseline CPU task...';"
+"    const first=await fetch('/api/task_usage',{cache:'no-store'});"
+"    const baseline=await first.json();"
+"    if(!first.ok) throw new Error(baseline.message||('HTTP '+first.status));"
+"    if(baseline.ready){renderTaskUsage(baseline,box);return;}"
+"    box.textContent='Đã lấy baseline. Đang đo trong 5 giây; không bật auto-refresh /log trong lúc đo.';"
+"    await new Promise(resolve=>setTimeout(resolve,5000));"
+"    const second=await fetch('/api/task_usage',{cache:'no-store'});"
+"    const data=await second.json();"
+"    if(!second.ok) throw new Error(data.message||('HTTP '+second.status));"
+"    renderTaskUsage(data,box);"
+"  }catch(e){box.textContent='Không đo được CPU task: '+String(e);}"
+"  finally{if(button) button.disabled=false;}"
+"}"
+"function renderTaskUsage(data,box){"
+"  if(!data.ready){box.textContent=data.message||'Chưa đủ dữ liệu';return;}"
+"  const lines=[];"
+"  lines.push('CỬA SỔ '+(data.window_us/1000000).toFixed(2)+' s · '+data.task_count+' tasks'+(data.truncated?' · danh sách bị giới hạn':''));"
+"  (data.core||[]).forEach(c=>{"
+"    lines.push('Core '+c.id+': '+(c.busy_pct==null?'n/a':c.busy_pct.toFixed(1)+'% busy')+' · '+(c.idle_pct==null?'n/a':c.idle_pct.toFixed(1)+'% idle'));"
+"  });"
+"  lines.push('');"
+"  lines.push('TASK                 CORE  PRI   CPU%/CORE   RUNTIME');"
+"  (data.tasks||[]).forEach(t=>{"
+"    const name=(t.name||'').padEnd(20).slice(0,20);"
+"    const core=String(t.core).padStart(4);"
+"    const pri=String(t.priority).padStart(4);"
+"    const cpu=Number(t.cpu_pct).toFixed(1).padStart(10);"
+"    lines.push(name+' '+core+' '+pri+' '+cpu+'   '+(t.runtime_us/1000).toFixed(1)+' ms');"
+"  });"
+"  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo; core=-1 là task không pin cố định.');"
+"  box.textContent=lines.join('\\n');"
+"}"
 "fetchLog();"
 "setInterval(()=>{ if(pollEl.checked) fetchLog(); }, 3000);"
 "</script></body></html>";
@@ -248,6 +512,7 @@ esp_err_t web_log_register(httpd_handle_t server)
     static const httpd_uri_t routes[] = {
         { .uri = "/log",             .method = HTTP_GET,  .handler = log_page_handler },
         { .uri = "/api/log",         .method = HTTP_GET,  .handler = api_log_get_handler },
+        { .uri = "/api/task_usage",  .method = HTTP_GET,  .handler = api_task_usage_get_handler },
         { .uri = "/api/log/clear",   .method = HTTP_POST, .handler = api_log_clear_handler },
     };
 
