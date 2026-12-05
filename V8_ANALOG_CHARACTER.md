@@ -127,7 +127,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - All V8 settings are process-local atomics. They are not added to the Character NVS blob, preset schema, or NVS version.
 - Existing V7.6 Character presets, filter coefficients, ADAA functions, two source bands, overlap, PEQ and output pipeline are unchanged.
 - P1/P2 control amounts ramp using existing block smoothing. Their H2/H3 cuts are combined additively and capped together at 20% (H2) / 30% (H3), rather than multiplying two attenuation factors.
-- P2 snapshots both stage mean-square envelopes before either stage is updated for the current sample, avoiding a control result that depends on the order of the stage loop.
+- P2 snapshots both stage mean-square envelopes before either stage is updated for the current sample, avoiding a control result that depends on the order of the stage loop. It calculates the cross-band dominance difference once per channel and only attenuates the less-active side.
 - The existing V7.6 IM Guard, Dynamic Saturation and Harmonic Interaction remain one shared, bounded harmonic-scale control (0.65–1.25 when the optional dynamic/interaction controls are active).
 - P3 measures the actual summed core + HF Air harmonic residual after P1/P2. It therefore responds to their combined result and only adds global attenuation when that measured ratio exceeds the configured budget; it is not a fixed extra cut.
 - HF A/B are transient emphasis paths, not generated harmonics, so they are intentionally outside the P3 harmonic-only budget. Dynamic Loudness remains downstream of P3 and must be held constant during level-matched Character A/B tests.
@@ -152,7 +152,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 ### P2 — Frequency-dependent Saturation (implemented, default OFF)
 
 - Reuses the existing Stage 1 (80–450 Hz) and Stage 2 (250 Hz–1.4 kHz) mean-square envelopes.
-- Applies bounded cross-band harmonic allocation: Stage 1 H2 yields slightly when vocal-core energy is high; Stage 2 H3 yields more when low-mid energy is high.
+- Applies relative cross-band allocation: only the less-active source band yields in proportion to the difference between normalized Stage 1 and Stage 2 activity. When both bands are similarly active, P2 does not cut both stages.
 - Preserves the 250–450 Hz overlap and adds no filters or processing stage.
 - P2 strength is runtime configurable from 0–100%. Both source-band envelopes are snapshotted before either stage updates, so Stage 1 and Stage 2 do not observe different sample-time states.
 
@@ -216,7 +216,7 @@ The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter
 
 ### Combined-layer interaction audit
 - Source review found P1 and P2 were multiplying independent H2/H3 attenuation factors on the same coefficients. Their cuts are now combined additively with aggregate limits of 20% H2 and 30% H3.
-- P2 now reads a pre-stage snapshot of both RMS envelopes, removing stage-loop-order asymmetry.
+- P2 now reads a pre-stage snapshot of both RMS envelopes, removing stage-loop-order asymmetry. Its cross-allocation is mutually exclusive: the less-active band yields while similarly active bands are left alone, instead of attenuating both sides together.
 - P3 remains the final stereo-linked generated-harmonic controller and uses the resulting combined residual measurement. HF A/B transient emphasis and downstream Dynamic Loudness are explicitly documented as outside that harmonic-only budget.
 - Hardware listening/performance validation is still required; the ceilings are engineering guardrails, not claims of optimal voicing.
 
