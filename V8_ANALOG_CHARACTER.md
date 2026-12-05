@@ -174,6 +174,12 @@ Update any subset of the following fields with POST JSON (omitted fields remain 
 
 Validation ranges: P1/P2 strength 0–100; P3 budget 5–80; maximum harmonic reduction 0–50. All values are runtime-only and reset to defaults after reboot.
 
+Suggested first device pass (P1/P2/P3 processing remains OFF):
+1. Read `GET /api/dsp/character_v8` and confirm all three processing switches are `false`.
+2. Enable only the meter with `POST /api/dsp/character_v8` body `{"p3_meter_enabled":true}`.
+3. Play representative tracks at a fixed volume and collect `dry_rms`, `harmonic_rms` and `harmonic_to_dry_pct` over several blocks/tracks.
+4. Keep P3 controller OFF until the measured baseline is reviewed. Then A/B P3, P1 and P2 one at a time; do not enable all three for the first listening test.
+
 The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter-only GET/POST use.
 
 ### Validation status
@@ -202,3 +208,10 @@ The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter
 - Added the non-persistent C API in `components/dsp_engine/dsp_engine.h` and GET/POST endpoint `/api/dsp/character_v8_p3` in `main/dsp_api.c`.
 - No preset, NVS, PEQ, ADAA, harmonic coefficient, or PCM output behavior was intentionally changed.
 - P3 budget threshold/controller is still pending captured baseline measurements.
+
+### P1–P3 runtime algorithm pass
+- Added runtime-only P1 transient shaping and P2 cross-band harmonic allocation; both default OFF and use the existing two stages.
+- Added P3 stereo-linked residual budget controller; default OFF, with configurable threshold and maximum attenuation.
+- Added unified GET/POST endpoint `/api/dsp/character_v8` for runtime A/B and P3 measurement.
+- No preset coefficients, Character parameter persistence, NVS structures/versions, or factory presets were changed.
+- Hardware build, cycle benchmark, and listening A/B remain outstanding.
