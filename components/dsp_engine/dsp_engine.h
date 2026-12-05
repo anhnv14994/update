@@ -87,6 +87,22 @@ esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
                                                      uint8_t *feature_mask);
 
 /* ============================================================
+ * Analog Character V8 experimental diagnostics
+ * ============================================================ */
+typedef struct {
+    bool enabled;
+    uint32_t blocks;
+    float dry_rms;              /* Post-PEQ programme reference, linear full scale. */
+    float harmonic_rms;         /* Summed Character residual after shared 15 Hz HPF. */
+    float harmonic_to_dry_pct;  /* Harmonic RMS / dry RMS * 100. */
+} dsp_character_v8_p3_metrics_t;
+
+/* Runtime-only meter; OFF by default, never persisted, and does not alter PCM output. */
+esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled);
+esp_err_t dsp_engine_get_character_v8_p3_metrics(
+    dsp_character_v8_p3_metrics_t *out);
+
+/* ============================================================
  * Analog Character Engine V5.1 Lite
  * Two-stage polynomial waveshaper + mean-square tracking and optional controls.
  * V5.1 adds versioned NVS migration for the appended controls.
