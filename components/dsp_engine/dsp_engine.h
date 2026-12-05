@@ -90,7 +90,7 @@ esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
  * Analog Character V8 experimental controls and diagnostics
  * ============================================================ */
 typedef struct {
-    bool enabled;
+    bool enabled;               /* P3 measurement meter state, not P3 controller state. */
     uint32_t blocks;
     float dry_rms;              /* Post-PEQ programme reference, linear full scale. */
     float harmonic_rms;         /* Core residual after 15 Hz HPF/sag plus HF Air H2. */
