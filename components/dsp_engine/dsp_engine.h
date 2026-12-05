@@ -87,7 +87,7 @@ esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
                                                      uint8_t *feature_mask);
 
 /* ============================================================
- * Analog Character V8 experimental diagnostics
+ * Analog Character V8 experimental controls and diagnostics
  * ============================================================ */
 typedef struct {
     bool enabled;
@@ -97,7 +97,23 @@ typedef struct {
     float harmonic_to_dry_pct;  /* Generated-residual RMS / dry RMS * 100; not THD. */
 } dsp_character_v8_p3_metrics_t;
 
-/* Runtime-only meter; OFF by default, never persisted, and does not alter PCM output. */
+typedef struct {
+    bool p1_enabled;
+    uint8_t p1_strength_pct;        /* 0..100: transient-aware H2/H3 control. */
+    bool p2_enabled;
+    uint8_t p2_strength_pct;        /* 0..100: cross-band harmonic allocation. */
+    bool p3_enabled;
+    uint8_t p3_budget_pct;          /* 5..80: generated-residual RMS / dry RMS. */
+    uint8_t p3_max_reduction_pct;   /* 0..50: maximum harmonic-only gain reduction. */
+} dsp_character_v8_config_t;
+
+/* Runtime-only, default-OFF controls; never persisted to NVS. */
+esp_err_t dsp_engine_set_character_v8_config(
+    const dsp_character_v8_config_t *config);
+esp_err_t dsp_engine_get_character_v8_config(
+    dsp_character_v8_config_t *out);
+
+/* P3 meter is observational only and independent of the P3 controller. */
 esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled);
 esp_err_t dsp_engine_get_character_v8_p3_metrics(
     dsp_character_v8_p3_metrics_t *out);
