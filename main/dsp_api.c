@@ -1668,24 +1668,24 @@ static esp_err_t api_character_handler(httpd_req_t *req)
 
         if (current.mode == DSP_CHARACTER_TUBE) {
             /* Warm vocal body, restrained H3, modest transient lift. */
-            current.warmth_pct = 62.0f;
+            current.warmth_pct = 50.0f;
             current.detail_pct = 10.0f;
-            current.drive_pct = 32.0f;
-            current.harmonic_interaction_pct = 25.0f;
-            current.dynamic_saturation_pct = 22.0f;
-            current.air_pct = 10.0f;
-            voicing_hf_a_strength = 30U;
-            voicing_hf_b_strength = 10U;
+            current.drive_pct = 26.0f;
+            current.harmonic_interaction_pct = 20.0f;
+            current.dynamic_saturation_pct = 16.0f;
+            current.air_pct = 6.0f;
+            voicing_hf_a_strength = 20U;
+            voicing_hf_b_strength = 5U;
             voicing_bass_max_db = 3U;
         } else {
             /* More open and restrained than Tube; preserve vocal clarity. */
-            current.warmth_pct = 34.0f;
-            current.detail_pct = 20.0f;
+            current.warmth_pct = 36.0f;
+            current.detail_pct = 15.0f;
             current.drive_pct = 18.0f;
-            current.harmonic_interaction_pct = 15.0f;
-            current.dynamic_saturation_pct = 12.0f;
+            current.harmonic_interaction_pct = 10.0f;
+            current.dynamic_saturation_pct = 10.0f;
             current.air_pct = 10.0f;
-            voicing_hf_a_strength = 15U;
+            voicing_hf_a_strength = 10U;
             voicing_hf_b_strength = 10U;
             voicing_bass_max_db = 2U;
         }
