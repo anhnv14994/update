@@ -218,6 +218,7 @@ The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter
 - Source review found P1 and P2 were multiplying independent H2/H3 attenuation factors on the same coefficients. Their cuts are now combined additively with aggregate limits of 20% H2 and 30% H3.
 - P2 now reads a pre-stage snapshot of both RMS envelopes, removing stage-loop-order asymmetry. Its cross-allocation is mutually exclusive: the less-active band yields while similarly active bands are left alone, instead of attenuating both sides together.
 - P3 remains the final stereo-linked generated-harmonic controller and uses the resulting combined residual measurement. HF A/B transient emphasis and downstream Dynamic Loudness are explicitly documented as outside that harmonic-only budget.
+- P3 meter now reports the same smoothed dry/harmonic envelopes used by the controller, preventing a mismatch between the displayed ratio and the controller's threshold decision.
 - Hardware listening/performance validation is still required; the ceilings are engineering guardrails, not claims of optimal voicing.
 
 ### P1–P3 runtime algorithm pass
