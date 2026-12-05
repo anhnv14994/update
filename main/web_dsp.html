@@ -41,6 +41,7 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .band{min-width:0;margin-bottom:17px}
 .band:last-child{margin-bottom:0}
 .level-hint{margin-top:7px;color:var(--muted-2);font-size:10px;line-height:1.55;min-height:2.8em}
+.profile-note{display:block;margin:10px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);color:var(--muted);font-size:10px;line-height:1.6}
 .band-head{display:flex;justify-content:space-between;align-items:center;gap:9px;margin-bottom:9px}
 .freq-wrap{display:flex;align-items:center;gap:7px;min-width:0}
 .freq-input{background:transparent;border:0;color:var(--text);font-size:13px;font-weight:650;width:70px;text-align:left;padding:3px 1px;border-radius:6px}
@@ -177,7 +178,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="peq-subtitle">Chọn Tube hoặc British sẽ nạp đồng bộ Analog Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Sau đó từng nấc vẫn chỉnh riêng được; nhấn <strong>Save preset</strong> để lưu. PEQ, Master và Stereo Spatial không bị thay đổi.</div>
+    <div class="profile-note">Chọn Tube hoặc British sẽ nạp đồng bộ Analog Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Sau đó từng nấc vẫn chỉnh riêng được; nhấn <strong>Save preset</strong> để lưu. PEQ, Master và Stereo Spatial không bị thay đổi.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -1422,7 +1423,7 @@ const characterLevelSpecs = {
       "2/5 · Vocal/guitar/piano rõ cạnh hơn chút.",
       "3/5 · Articulation vừa, rõ nhưng không nâng treble liên tục.",
       "4/5 · Presence nổi; hạ nếu vocal cứng/gắt.",
-      "5/5 · Lift cao nhất trong thang an toàn; chỉ tăng nếu bản thu thiếu nét."]
+      "5/5 · Chạm trần +0.8 dB transient; chỉ tăng nếu bản thu thiếu nét."]
   },
   characterHfBStrength: {
     values:[0,10,25,50,75,100],
@@ -1432,7 +1433,7 @@ const characterLevelSpecs = {
       "2/5 · Cymbal/tiếng gõ rõ hơn chút.",
       "3/5 · Micro-transient vừa, vẫn tự nhiên.",
       "4/5 · Attack nổi; hạ nếu cymbal splashy.",
-      "5/5 · Mức mạnh nhất; giảm nếu treble sắc hoặc xì."]
+      "5/5 · Chạm trần +0.5 dB transient; hạ nếu treble sắc hoặc xì."]
   },
   characterAir: {
     values:[0,3,6,10,15,20],
