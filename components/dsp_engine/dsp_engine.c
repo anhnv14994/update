@@ -3326,11 +3326,76 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
     character_state_t *cs = &s_character_state;
 
-    /* Read once per PCM block; when OFF, the sample loop has no P3 meter work. */
+    /* V8 controls are sampled once per PCM block; no atomics in the sample loop. */
+    const bool v8_p1_enabled = atomic_load_explicit(
+        &s_character_v8_p1_enabled, memory_order_acquire);
+    const bool v8_p2_enabled = atomic_load_explicit(
+        &s_character_v8_p2_enabled, memory_order_acquire);
+    const bool v8_p3_enabled = atomic_load_explicit(
+        &s_character_v8_p3_enabled, memory_order_acquire);
     const bool v8_p3_meter_enabled = atomic_load_explicit(
         &s_character_v8_p3_meter_enabled, memory_order_acquire);
+    const uint32_t v8_p1_strength_q = atomic_load_explicit(
+        &s_character_v8_p1_strength_pct, memory_order_relaxed);
+    const uint32_t v8_p2_strength_q = atomic_load_explicit(
+        &s_character_v8_p2_strength_pct, memory_order_relaxed);
+    const uint32_t v8_p3_budget_q = atomic_load_explicit(
+        &s_character_v8_p3_budget_pct, memory_order_relaxed);
+    const uint32_t v8_p3_max_reduction_q = atomic_load_explicit(
+        &s_character_v8_p3_max_reduction_pct, memory_order_relaxed);
+    const bool v8_p3_measure_active = v8_p3_meter_enabled || v8_p3_enabled;
     float v8_p3_dry_energy = 0.0f;
     float v8_p3_harmonic_energy = 0.0f;
+
+    /* P1/P2 settings ramp with the existing block control smoothing. */
+    const float v8_p1_start = cs->v8_p1_amount;
+    const float v8_p2_start = cs->v8_p2_amount;
+    const float v8_p1_target = v8_p1_enabled
+        ? (float)v8_p1_strength_q * 0.01f : 0.0f;
+    const float v8_p2_target = v8_p2_enabled
+        ? (float)v8_p2_strength_q * 0.01f : 0.0f;
+    const float v8_p1_end = v8_p1_start +
+        block_alpha * (v8_p1_target - v8_p1_start);
+    const float v8_p2_end = v8_p2_start +
+        block_alpha * (v8_p2_target - v8_p2_start);
+    cs->v8_p1_amount = v8_p1_end;
+    cs->v8_p2_amount = v8_p2_end;
+    float current_v8_p1_amount = v8_p1_start;
+    float current_v8_p2_amount = v8_p2_start;
+    const float v8_p1_amount_step = (v8_p1_end - v8_p1_start) * inv_frames;
+    const float v8_p2_amount_step = (v8_p2_end - v8_p2_start) * inv_frames;
+    const bool v8_p1_active =
+        v8_p1_start > 0.0001f || v8_p1_end > 0.0001f;
+    const bool v8_p2_active =
+        v8_p2_start > 0.0001f || v8_p2_end > 0.0001f;
+
+    /* P3 uses the previous block's linked RMS envelope, then ramps gain over this block. */
+    const float p3_gain_start = cs->v8_p3_gain;
+    float p3_target_gain = 1.0f;
+    if (v8_p3_enabled && cs->v8_p3_dry_env > 0.0001f &&
+        cs->v8_p3_harmonic_env > 0.0f) {
+        const float harmonic_ratio =
+            cs->v8_p3_harmonic_env / cs->v8_p3_dry_env;
+        const float budget_ratio = (float)v8_p3_budget_q * 0.01f;
+        if (harmonic_ratio > budget_ratio) {
+            p3_target_gain = budget_ratio / harmonic_ratio;
+            const float minimum_gain =
+                1.0f - (float)v8_p3_max_reduction_q * 0.01f;
+            if (p3_target_gain < minimum_gain)
+                p3_target_gain = minimum_gain;
+            if (p3_target_gain > 1.0f)
+                p3_target_gain = 1.0f;
+        }
+    }
+    const float p3_gain_alpha = (p3_target_gain < p3_gain_start)
+        ? 0.30f : 0.06f;
+    const float p3_gain_end = p3_gain_start +
+        p3_gain_alpha * (p3_target_gain - p3_gain_start);
+    cs->v8_p3_gain = p3_gain_end;
+    float current_v8_p3_gain = p3_gain_start;
+    const float v8_p3_gain_step = (p3_gain_end - p3_gain_start) * inv_frames;
+    const bool v8_p3_gain_active =
+        v8_p3_enabled || p3_gain_start < 0.99999f || p3_gain_end < 0.99999f;
 
     const float target_warmth =
         (character_enabled && diag_warmth)
@@ -3469,9 +3534,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     for (size_t i = 0;
          i < frames;
          i++) {
-        /* Track harmonic-only contribution separately for future P3 control. */
+        /* Keep Character-generated residual separate from dry and HF transient paths. */
         float v8_p3_harmonic_l = 0.0f;
         float v8_p3_harmonic_r = 0.0f;
+        current_v8_p1_amount += v8_p1_amount_step;
+        current_v8_p2_amount += v8_p2_amount_step;
+        if (v8_p3_gain_active)
+            current_v8_p3_gain += v8_p3_gain_step;
 
         current_h2_gain[0] += h2_gain_step[0];
         current_h2_gain[1] += h2_gain_step[1];
@@ -3524,9 +3593,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 #endif
 
         /* P3 reference: post-PEQ programme energy, before harmonic generation. */
-        if (v8_p3_meter_enabled) {
+        if (v8_p3_measure_active)
             v8_p3_dry_energy += yl * yl + yr * yr;
-        }
 
         /*
          * ----------------------------------------------------
@@ -3592,12 +3660,72 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         const float band_power = band * band;
                         ss->mean_square[ch] += fc->ms_alpha *
                             (band_power - ss->mean_square[ch]);
+
+                        float transient_control = 0.0f;
+                        if (v8_p1_active) {
+                            const float band_level = fabsf(band);
+                            if (!ss->p1_level_valid[ch]) {
+                                ss->fast_level[ch] = band_level;
+                                ss->slow_level[ch] = band_level;
+                                ss->p1_level_valid[ch] = true;
+                            } else {
+                                const float fast_alpha =
+                                    (band_level > ss->fast_level[ch])
+                                    ? fc->fast_level_attack_alpha
+                                    : fc->fast_level_release_alpha;
+                                const float slow_alpha =
+                                    (band_level > ss->slow_level[ch])
+                                    ? fc->slow_level_attack_alpha
+                                    : fc->slow_level_release_alpha;
+                                ss->fast_level[ch] += fast_alpha *
+                                    (band_level - ss->fast_level[ch]);
+                                ss->slow_level[ch] += slow_alpha *
+                                    (band_level - ss->slow_level[ch]);
+                            }
+                            const float transient_excess =
+                                ss->fast_level[ch] - 1.25f * ss->slow_level[ch] - 0.0015f;
+                            transient_control = clampf_local(
+                                transient_excess * 4.0f, 0.0f, 1.0f);
+                        } else {
+                            ss->p1_level_valid[ch] = false;
+                        }
                         /* The power follower is a convex average of nonnegative
                          * samples, so it cannot become negative in normal operation. */
                         const float mean_square = ss->mean_square[ch];
 
                         float even_gain = current_h2_gain[stage];
                         float odd_gain = current_h3_gain[stage];
+
+                        /* P1: soften generated H2/H3 on fast attacks; keep H2 dominant. */
+                        if (v8_p1_active && transient_control > 0.0f) {
+                            const float transient_amount =
+                                current_v8_p1_amount * transient_control;
+                            even_gain *= 1.0f - 0.10f * transient_amount;
+                            odd_gain *= 1.0f - 0.25f * transient_amount;
+                        }
+
+                        /* P2: cross-band allocation uses the existing two source-band envelopes.
+                         * Stage 1 body yields slightly when the vocal core is strong;
+                         * Stage 2 H3 yields more when low-mid body is strong. */
+                        if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
+                            if (stage == 0U) {
+                                const float upper_raw =
+                                    cs->stage[1].mean_square[ch] * 32.0f;
+                                const float upper_norm = upper_raw < 1.0f
+                                    ? upper_raw : 1.0f;
+                                even_gain *= 1.0f -
+                                    0.12f * current_v8_p2_amount * upper_norm;
+                            } else {
+                                const float lower_raw =
+                                    cs->stage[0].mean_square[ch] * 48.0f;
+                                const float lower_norm = lower_raw < 1.0f
+                                    ? lower_raw : 1.0f;
+                                even_gain *= 1.0f -
+                                    0.08f * current_v8_p2_amount * lower_norm;
+                                odd_gain *= 1.0f -
+                                    0.25f * current_v8_p2_amount * lower_norm;
+                            }
+                        }
 
                         const float level_raw = mean_square * 32.0f;
                         const float level_norm = (level_raw < 1.0f)
@@ -4015,10 +4143,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
         /* P3 measures the combined core + HF Air harmonic residual only.
          * HF A/B transient emphasis is intentionally excluded. */
-        if (v8_p3_meter_enabled) {
+        if (v8_p3_measure_active) {
             v8_p3_harmonic_energy +=
                 v8_p3_harmonic_l * v8_p3_harmonic_l +
                 v8_p3_harmonic_r * v8_p3_harmonic_r;
+        }
+
+        /* P3 applies one linked gain to generated harmonics only; dry and transient
+         * components remain untouched. Gain is smoothly ramped across the block. */
+        if (v8_p3_gain_active) {
+            const float correction_gain = current_v8_p3_gain - 1.0f;
+            yl += v8_p3_harmonic_l * correction_gain;
+            yr += v8_p3_harmonic_r * correction_gain;
         }
 
         /*
@@ -4097,24 +4233,33 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         }
     }
 
-    /* P3 measurement is observational only: it never changes the audio samples. */
-    if (v8_p3_meter_enabled && frames > 0U) {
+    /* P3 baseline/control statistics are block-rate, never calculated per sample. */
+    if (v8_p3_measure_active && frames > 0U) {
         const float inv_sample_count = 1.0f / (2.0f * (float)frames);
         const float dry_rms = sqrtf(v8_p3_dry_energy * inv_sample_count);
         const float harmonic_rms = sqrtf(v8_p3_harmonic_energy * inv_sample_count);
-        const float harmonic_ratio = (dry_rms > 1.0e-6f)
-            ? harmonic_rms / dry_rms : 0.0f;
-        atomic_store_explicit(&s_character_v8_p3_dry_rms_q,
-                              character_v8_metric_to_q(dry_rms),
-                              memory_order_relaxed);
-        atomic_store_explicit(&s_character_v8_p3_harmonic_rms_q,
-                              character_v8_metric_to_q(harmonic_rms),
-                              memory_order_relaxed);
-        atomic_store_explicit(&s_character_v8_p3_ratio_q,
-                              character_v8_metric_to_q(harmonic_ratio),
-                              memory_order_relaxed);
-        atomic_fetch_add_explicit(&s_character_v8_p3_meter_blocks, 1U,
+        const float dry_alpha = (dry_rms > cs->v8_p3_dry_env) ? 0.30f : 0.08f;
+        const float harmonic_alpha =
+            (harmonic_rms > cs->v8_p3_harmonic_env) ? 0.30f : 0.08f;
+        cs->v8_p3_dry_env += dry_alpha * (dry_rms - cs->v8_p3_dry_env);
+        cs->v8_p3_harmonic_env += harmonic_alpha *
+            (harmonic_rms - cs->v8_p3_harmonic_env);
+
+        if (v8_p3_meter_enabled) {
+            const float harmonic_ratio = (dry_rms > 1.0e-6f)
+                ? harmonic_rms / dry_rms : 0.0f;
+            atomic_store_explicit(&s_character_v8_p3_dry_rms_q,
+                                  character_v8_metric_to_q(dry_rms),
                                   memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_p3_harmonic_rms_q,
+                                  character_v8_metric_to_q(harmonic_rms),
+                                  memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_p3_ratio_q,
+                                  character_v8_metric_to_q(harmonic_ratio),
+                                  memory_order_relaxed);
+            atomic_fetch_add_explicit(&s_character_v8_p3_meter_blocks, 1U,
+                                      memory_order_relaxed);
+        }
     }
 
     /*
