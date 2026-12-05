@@ -15,6 +15,43 @@ static const char *TAG = "i2s_output";
 #define I2S_VOLUME_BUFFER_SAMPLES 1024U /* 512 stereo frames / 4096 bytes */
 #define I2S_VOLUME_RAMP_ALPHA       0.002830453811f /* 8 ms at 44.1 kHz, once per frame */
 #define I2S_TRANSITION_RAMP_SAMPLES 441U /* 10 ms at 44.1 kHz */
+#define PCM5102A_XSMT_GPIO GPIO_NUM_12
+
+/* Keep the DAC muted until the first complete I2S block of a new stream. */
+static _Atomic bool xsmt_unmute_after_write = false;
+
+void i2s_output_soft_mute_init(void)
+{
+    /* Preload LOW before switching the pin to output; external 11k pulldown
+     * also holds XSMT LOW throughout reset/boot while GPIO12 is high-Z.
+     */
+    (void)gpio_set_level(PCM5102A_XSMT_GPIO, 0);
+    const gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << PCM5102A_XSMT_GPIO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    const esp_err_t err = gpio_config(&cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "PCM5102A XSMT GPIO12 init failed: %s", esp_err_to_name(err));
+        return;
+    }
+    (void)gpio_set_level(PCM5102A_XSMT_GPIO, 0);
+    atomic_store_explicit(&xsmt_unmute_after_write, false, memory_order_release);
+    ESP_LOGI(TAG, "PCM5102A XSMT ready: GPIO12 LOW (soft-mute)");
+}
+
+void i2s_output_soft_mute(bool mute)
+{
+    if (mute) {
+        atomic_store_explicit(&xsmt_unmute_after_write, false, memory_order_release);
+        (void)gpio_set_level(PCM5102A_XSMT_GPIO, 0);
+    } else {
+        (void)gpio_set_level(PCM5102A_XSMT_GPIO, 1);
+    }
+}
 
 static _Atomic uint32_t target_volume_q = 50000U; /* RAOP startup default: 0.05 */
 static float current_volume = 0.05f;             /* Owned by the I2S output task. */
@@ -251,6 +288,13 @@ void i2s_output_write_f32(const float *samples, size_t frame_count)
             ESP_LOGW(TAG, "I2S partial write: %u/%u bytes",
                      (unsigned)bytes_written, (unsigned)chunk_bytes);
             return;
+        }
+
+        /* The DAC sees valid clocks/data before XSMT is released. */
+        if (atomic_exchange_explicit(
+                &xsmt_unmute_after_write, false, memory_order_acq_rel)) {
+            (void)gpio_set_level(PCM5102A_XSMT_GPIO, 1);
+            ESP_LOGI(TAG, "PCM5102A XSMT HIGH (soft-unmute after first I2S block)");
         }
 
         frame_offset += chunk_frames;
