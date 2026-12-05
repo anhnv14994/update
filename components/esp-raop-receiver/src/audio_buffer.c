@@ -35,9 +35,9 @@ _Static_assert(DSP_FRAME_MAX_SIZE >=
                "DSP ring slot must hold expanded float32 audio");
 _Static_assert((OUTPUT_FRAME_MAX_SIZE % FLOAT_FRAME_BYTES) == 0U,
                "Output work buffer must contain whole float32 frames");
-_Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
-               (MAX_FRAME_SIZE / PCM16_FRAME_BYTES) + 2U,
-               "Output work buffer needs drift-resampling margin");
+_Static_assert(OUTPUT_FRAME_MAX_SIZE >=
+               DSP_FRAME_MAX_SIZE + FLOAT_FRAME_BYTES,
+               "Output work buffer needs one Float32 stereo frame of drift headroom");
 
 #define I2S_LEAD_US               (40 * 1000LL)
 #define ALIGN_SLACK_US            (150 * 1000LL)
@@ -893,7 +893,7 @@ static void audio_output_task(void *arg)
 
         bool have_frame = false;
         bool drop = false;
-            bool pad = false;
+        bool pad = false;
 
         size_t out_len = 0;
         uint32_t playtime = 0;
