@@ -4292,13 +4292,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             (harmonic_rms - cs->v8_p3_harmonic_env);
 
         if (v8_p3_meter_enabled) {
-            const float harmonic_ratio = (dry_rms > 1.0e-6f)
-                ? harmonic_rms / dry_rms : 0.0f;
+            /* Report the same smoothed envelopes used by the P3 controller.
+             * This makes the meter stable and keeps its ratio consistent with
+             * the control decision instead of exposing one noisy PCM block. */
+            const float meter_dry_rms = cs->v8_p3_dry_env;
+            const float meter_harmonic_rms = cs->v8_p3_harmonic_env;
+            const float harmonic_ratio = (meter_dry_rms > 1.0e-6f)
+                ? meter_harmonic_rms / meter_dry_rms : 0.0f;
             atomic_store_explicit(&s_character_v8_p3_dry_rms_q,
-                                  character_v8_metric_to_q(dry_rms),
+                                  character_v8_metric_to_q(meter_dry_rms),
                                   memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_p3_harmonic_rms_q,
-                                  character_v8_metric_to_q(harmonic_rms),
+                                  character_v8_metric_to_q(meter_harmonic_rms),
                                   memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_p3_ratio_q,
                                   character_v8_metric_to_q(harmonic_ratio),
