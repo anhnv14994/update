@@ -123,7 +123,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - Runtime-only meter defaults OFF and is not stored in NVS.
 - HTTP endpoint: `GET /api/dsp/character_v8_p3` returns `enabled`, `blocks`, `dry_rms`, `harmonic_rms`, and `harmonic_to_dry_pct`.
 - Enable/disable with `POST /api/dsp/character_v8_p3` and JSON body `{"enabled":true}` or `{"enabled":false}`.
-- `dry_rms` is measured post-PEQ and before Character. `harmonic_rms` is the summed two-stage residual after the shared 15 Hz HPF and before the existing sag gain/output mix.
+- `dry_rms` is measured post-PEQ and before Character. `harmonic_rms` is the sample-wise sum of the two-stage core residual after the shared 15 Hz HPF and existing sag gain, plus the separate HF Air H2 contribution. HF A/B transient emphasis is deliberately excluded.
 - The meter does not modify PCM samples. When OFF, the only V8 work is one atomic flag read per PCM block; the per-sample measurement accumulators are skipped.
 - This is measurement only, **not yet the P3 limiter/budget controller**. Do not describe it as a completed Global Harmonic Budget until the control stage is implemented and validated.
 
@@ -143,7 +143,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - No DSP source files changed at branch creation.
 
 ### P3 measurement groundwork
-- Added a runtime-only, default-OFF harmonic meter in `components/dsp_engine/dsp_engine.c`.
+- Added a runtime-only, default-OFF harmonic meter in `components/dsp_engine/dsp_engine.c`; it measures the summed low-mid/vocal-core residual plus HF Air H2, excluding HF A/B transient emphasis.
 - Added the non-persistent C API in `components/dsp_engine/dsp_engine.h` and GET/POST endpoint `/api/dsp/character_v8_p3` in `main/dsp_api.c`.
 - No preset, NVS, PEQ, ADAA, harmonic coefficient, or PCM output behavior was intentionally changed.
 - P3 budget threshold/controller is still pending captured baseline measurements.
