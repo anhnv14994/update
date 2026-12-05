@@ -937,7 +937,7 @@ static void rtp_log_stats(rtp_t *ctx)
     span = (u16_t)(ctx->ab_write - ctx->ab_read);
     pthread_mutex_unlock(&ctx->ab_mutex);
 
-    LOG_INFO("[%p]: RTP 5s: udp=%u pcm=%u bytes=%u "
+    LOG_INFO("[%p]: RTP 5s: udp=%u audio=%u payloadB=%u "
              "gap_evt=%u gap_pkt=%u resend=%u/%u recovered=%u "
              "stale=%u late=%u alac_err=%u silence=%u "
              "bad=%u unknown=%u span=%u",
