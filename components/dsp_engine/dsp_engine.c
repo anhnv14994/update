@@ -1260,12 +1260,12 @@ static void character_profile_defaults(dsp_character_mode_t mode,
     out->mode = mode;
 
     if (mode == DSP_CHARACTER_TUBE) {
-        out->warmth_pct = 62.0f;
+        out->warmth_pct = 50.0f;
         out->detail_pct = 10.0f;
-        out->drive_pct = 32.0f;
+        out->drive_pct = 26.0f;
     } else {
-        out->warmth_pct = 34.0f;
-        out->detail_pct = 18.0f;
+        out->warmth_pct = 36.0f;
+        out->detail_pct = 15.0f;
         out->drive_pct = 18.0f;
     }
 }
