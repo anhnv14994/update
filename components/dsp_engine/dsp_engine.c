@@ -3345,6 +3345,11 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     const uint32_t v8_p3_max_reduction_q = atomic_load_explicit(
         &s_character_v8_p3_max_reduction_pct, memory_order_relaxed);
     const bool v8_p3_measure_active = v8_p3_meter_enabled || v8_p3_enabled;
+    /* Do not carry an old programme's RMS reference into a later P3 session. */
+    if (!v8_p3_measure_active) {
+        cs->v8_p3_dry_env = 0.0f;
+        cs->v8_p3_harmonic_env = 0.0f;
+    }
     float v8_p3_dry_energy = 0.0f;
     float v8_p3_harmonic_energy = 0.0f;
 
