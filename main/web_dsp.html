@@ -1565,12 +1565,7 @@ function renderCharacter(){
 async function selectCharacterProfile(mode){
   try{
     state = await api("/api/dsp/character", {profile:mode});
-    const v8 = mode === 1
-      ? {p1_enabled:true, p1_strength_pct:40, p2_enabled:true, p2_strength_pct:40,
-         p3_enabled:true, p3_budget_pct:40, p3_max_reduction_pct:10}
-      : {p1_enabled:true, p1_strength_pct:60, p2_enabled:true, p2_strength_pct:60,
-         p3_enabled:true, p3_budget_pct:32, p3_max_reduction_pct:15};
-    characterV8State = await api("/api/dsp/character_v8", v8);
+    characterV8State = await api("/api/dsp/character_v8", v8ProfilePatch(mode));
     renderCharacter();
     renderCharacterV8();
     setStatus(mode === 1
@@ -2245,6 +2240,30 @@ function nearestV8Level(value, levels){
   return best;
 }
 
+function v8ProfilePatch(mode){
+  return mode === 1
+    ? {p1_enabled:true, p1_strength_pct:40, p2_enabled:true, p2_strength_pct:40,
+       p3_enabled:true, p3_budget_pct:40, p3_max_reduction_pct:10}
+    : {p1_enabled:true, p1_strength_pct:60, p2_enabled:true, p2_strength_pct:60,
+       p3_enabled:true, p3_budget_pct:32, p3_max_reduction_pct:15};
+}
+
+function v8ProfileMatches(current, profile){
+  return Object.keys(profile).every(key => current && current[key] === profile[key]);
+}
+
+function nearestP3Level(budget, reduction){
+  let best = 1;
+  let bestDistance = Infinity;
+  for(let i=1;i<v8P3Levels.length;i++){
+    const item = v8P3Levels[i];
+    const distance = Math.abs(Number(budget)-item.budget) +
+      Math.abs(Number(reduction)-item.reduction);
+    if(distance < bestDistance){ best=i; bestDistance=distance; }
+  }
+  return best;
+}
+
 function renderV8Level(id, value){
   const input = document.getElementById(id);
   input.value = value;
@@ -2257,8 +2276,7 @@ function renderCharacterV8(){
   const p1 = v.p1_enabled ? nearestV8Level(v.p1_strength_pct ?? 0, v8P1Levels) : 0;
   const p2 = v.p2_enabled ? nearestV8Level(v.p2_strength_pct ?? 0, v8P2Levels) : 0;
   const p3 = v.p3_enabled
-    ? Math.max(1, v8P3Levels.findIndex(x => x.budget === Number(v.p3_budget_pct) &&
-        x.reduction === Number(v.p3_max_reduction_pct)))
+    ? nearestP3Level(v.p3_budget_pct, v.p3_max_reduction_pct)
     : 0;
   renderV8Level("v8P1Strength", p1);
   renderV8Level("v8P2Strength", p2);
@@ -2291,6 +2309,13 @@ function syncCharacterV8MeterPolling(){
 async function refreshCharacterV8(){
   try{
     characterV8State = await api("/api/dsp/character_v8");
+    const mode = Number(state && state.character && state.character.mode || 0);
+    if(mode === 1 || mode === 2){
+      const profile = v8ProfilePatch(mode);
+      if(!v8ProfileMatches(characterV8State, profile)){
+        characterV8State = await api("/api/dsp/character_v8", profile);
+      }
+    }
     renderCharacterV8();
     syncCharacterV8MeterPolling();
   }catch(err){
