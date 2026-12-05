@@ -93,8 +93,8 @@ typedef struct {
     bool enabled;
     uint32_t blocks;
     float dry_rms;              /* Post-PEQ programme reference, linear full scale. */
-    float harmonic_rms;         /* Summed Character residual after shared 15 Hz HPF. */
-    float harmonic_to_dry_pct;  /* Harmonic RMS / dry RMS * 100. */
+    float harmonic_rms;         /* Core residual after 15 Hz HPF/sag plus HF Air H2. */
+    float harmonic_to_dry_pct;  /* Generated-residual RMS / dry RMS * 100; not THD. */
 } dsp_character_v8_p3_metrics_t;
 
 /* Runtime-only meter; OFF by default, never persisted, and does not alter PCM output. */
