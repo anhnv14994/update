@@ -256,8 +256,11 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
         return httpd_resp_send(req, baseline, HTTPD_RESP_USE_STRLEN);
     }
 
-    const uint64_t window_us =
-        (uint64_t)total_runtime - (uint64_t)s_task_usage_previous_total;
+    /* Subtract in the configured counter width first so a 32-bit
+       ESP Timer runtime counter can wrap safely between snapshots. */
+    const configRUN_TIME_COUNTER_TYPE window_delta =
+        total_runtime - s_task_usage_previous_total;
+    const uint64_t window_us = (uint64_t)window_delta;
     if (window_us == 0U) {
         return task_usage_send_error(req, "500 Internal Server Error",
                                      "Runtime statistics window is zero");
@@ -272,9 +275,9 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
         if (!previous)
             continue; /* New task: establish its first delta on the next sample. */
 
-        const uint64_t runtime_us =
-            (uint64_t)current->ulRunTimeCounter -
-            (uint64_t)previous->ulRunTimeCounter;
+        const configRUN_TIME_COUNTER_TYPE runtime_delta =
+            current->ulRunTimeCounter - previous->ulRunTimeCounter;
+        const uint64_t runtime_us = (uint64_t)runtime_delta;
         const double cpu_pct = (double)runtime_us * 100.0 / (double)window_us;
 
         int affinity = -1;
