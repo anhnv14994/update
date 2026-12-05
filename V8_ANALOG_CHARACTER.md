@@ -141,3 +141,9 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 ### Initial branch setup
 - Forked from V7.6 commit `6bfa87465a28f4b73f386872495bcf77d01303b8`.
 - No DSP source files changed at branch creation.
+
+### P3 measurement groundwork
+- Added a runtime-only, default-OFF harmonic meter in `components/dsp_engine/dsp_engine.c`.
+- Added the non-persistent C API in `components/dsp_engine/dsp_engine.h` and GET/POST endpoint `/api/dsp/character_v8_p3` in `main/dsp_api.c`.
+- No preset, NVS, PEQ, ADAA, harmonic coefficient, or PCM output behavior was intentionally changed.
+- P3 budget threshold/controller is still pending captured baseline measurements.
