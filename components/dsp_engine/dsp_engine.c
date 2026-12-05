@@ -2739,8 +2739,7 @@ static uint32_t character_v8_metric_to_q(float value)
 
 esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
 {
-    atomic_store_explicit(&s_character_v8_p3_meter_enabled, enabled,
-                          memory_order_release);
+    /* Clear the previous measurement window before publishing the new state. */
     atomic_store_explicit(&s_character_v8_p3_meter_blocks, 0U,
                           memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_p3_dry_rms_q, 0U,
@@ -2749,6 +2748,8 @@ esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
                           memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_p3_ratio_q, 0U,
                           memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p3_meter_enabled, enabled,
+                          memory_order_release);
     return ESP_OK;
 }
 
