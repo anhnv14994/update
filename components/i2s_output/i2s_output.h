@@ -15,7 +15,9 @@
  */
 void i2s_output_init(int bck_pin, int ws_pin, int dout_pin);
 
-/* PCM5102A XSMT hardware soft-mute (GPIO12, active-low). */
+/* PCM5102A XSMT hardware soft-mute (GPIO12, active-low).
+ * mute=true asserts mute immediately; mute=false queues unmute after first successful I2S write.
+ */
 void i2s_output_soft_mute_init(void);
 void i2s_output_soft_mute(bool mute);
 
