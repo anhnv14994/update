@@ -56,7 +56,7 @@ _Static_assert((OUTPUT_FRAME_MAX_SIZE / FLOAT_FRAME_BYTES) >=
 #define DRIFT_MAX_PPM             250.0f
 #define DRIFT_COMPENSATION_ENABLED 1
 /* Use low-cost sample-slip crossfade for float32 clock-drift correction. */
-#define FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED 1
+#define FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED 0 /* A/B: bypass float sample-slip crossfade */
 
 #define DSP_PIPE_FRAMES           16
 #define DSP_TASK_STACK_SIZE       8192
@@ -1553,7 +1553,8 @@ static void audio_output_task(void *arg)
             }
         }
 
-#if DRIFT_COMPENSATION_ENABLED && FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED
+#if DRIFT_COMPENSATION_ENABLED
+        if (audio_buf.tap_cb && FLOAT_SAMPLE_SLIP_CROSSFADE_ENABLED) {
         /*
          * Keep the PI controller, but correct only when accumulated drift
          * reaches one PCM frame. No per-sample FIR/polyphase work is done.
@@ -1584,6 +1585,7 @@ static void audio_output_task(void *arg)
             } else {
                 have_frame = false;
             }
+        }
         }
 #endif
 
