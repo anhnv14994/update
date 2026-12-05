@@ -92,9 +92,9 @@ esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
 typedef struct {
     bool enabled;               /* P3 measurement meter state, not P3 controller state. */
     uint32_t blocks;
-    float dry_rms;              /* Post-PEQ programme reference, linear full scale. */
-    float harmonic_rms;         /* Core residual after 15 Hz HPF/sag plus HF Air H2. */
-    float harmonic_to_dry_pct;  /* Generated-residual RMS / dry RMS * 100; not THD. */
+    float dry_rms;              /* Smoothed post-PEQ programme reference, linear full scale. */
+    float harmonic_rms;         /* Smoothed core residual after 15 Hz HPF/sag plus HF Air H2. */
+    float harmonic_to_dry_pct;  /* Smoothed generated-residual RMS / dry RMS * 100; not THD. */
 } dsp_character_v8_p3_metrics_t;
 
 typedef struct {
