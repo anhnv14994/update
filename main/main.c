@@ -124,6 +124,7 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
             ESP_LOGI(TAG, "AirPlay: client connected");
             break;
         case RAOP_EVENT_DISCONNECTED:
+            i2s_output_soft_mute(true);
             ESP_LOGI(TAG, "AirPlay: client disconnected");
             break;
         case RAOP_EVENT_BUFFERING:
@@ -137,9 +138,11 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
             i2s_output_request_fade_in();
             break;
         case RAOP_EVENT_PAUSED:
+            i2s_output_soft_mute(true);
             ESP_LOGI(TAG, "AirPlay: paused");
             break;
         case RAOP_EVENT_STOPPED:
+            i2s_output_soft_mute(true);
             ESP_LOGI(TAG, "AirPlay: stopped");
             break;
         case RAOP_EVENT_VOLUME: {
@@ -274,6 +277,9 @@ static void start_dns_server(void)
 void app_main(void)
 {
     esp_err_t ret;
+
+    /* Hold PCM5102A in hardware soft-mute before NVS, DSP, or I2S startup. */
+    i2s_output_soft_mute_init();
 
     ESP_LOGI(TAG, "ESP AirPlay Receiver starting...");
 
