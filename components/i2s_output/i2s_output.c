@@ -15,7 +15,7 @@ static const char *TAG = "i2s_output";
 #define I2S_VOLUME_BUFFER_SAMPLES 1024U /* 512 stereo frames / 4096 bytes */
 #define I2S_VOLUME_RAMP_ALPHA       0.002830453811f /* 8 ms at 44.1 kHz, once per frame */
 #define I2S_TRANSITION_RAMP_SAMPLES 441U /* 10 ms at 44.1 kHz */
-#define PCM5102A_XSMT_GPIO GPIO_NUM_12
+#define PCM5102A_XSMT_GPIO GPIO_NUM_3
 
 /* Keep the DAC muted until the first complete I2S block of a new stream. */
 static _Atomic bool xsmt_unmute_after_write = false;
@@ -23,7 +23,7 @@ static _Atomic bool xsmt_unmute_after_write = false;
 void i2s_output_soft_mute_init(void)
 {
     /* Preload LOW before switching the pin to output; external 11k pulldown
-     * also holds XSMT LOW throughout reset/boot while GPIO12 is high-Z.
+     * also holds XSMT LOW throughout reset/boot while GPIO3 is high-Z.
      */
     (void)gpio_set_level(PCM5102A_XSMT_GPIO, 0);
     const gpio_config_t cfg = {
@@ -35,12 +35,12 @@ void i2s_output_soft_mute_init(void)
     };
     const esp_err_t err = gpio_config(&cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "PCM5102A XSMT GPIO12 init failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "PCM5102A XSMT GPIO3 init failed: %s", esp_err_to_name(err));
         return;
     }
     (void)gpio_set_level(PCM5102A_XSMT_GPIO, 0);
     atomic_store_explicit(&xsmt_unmute_after_write, false, memory_order_release);
-    ESP_LOGI(TAG, "PCM5102A XSMT ready: GPIO12 LOW (soft-mute)");
+    ESP_LOGI(TAG, "PCM5102A XSMT ready: GPIO3 LOW (soft-mute)");
 }
 
 void i2s_output_soft_mute(bool mute)
