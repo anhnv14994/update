@@ -419,14 +419,15 @@ static size_t sample_slip_crossfade_f32(
         return 0U;
 
     /*
-     * A 32-frame overlap needs one source frame on either side. Preserve
-     * short packets unchanged; their phase debt remains for a later block.
+     * Accumulate clock error for every non-empty block. Short packets pass
+     * through unchanged, but their phase debt is carried into a later block
+     * large enough to host the overlap window.
      */
-    if (input_frames < SAMPLE_SLIP_FADE_FRAMES + 2U)
-        return input_frames;
-
     drift_sample_accumulator +=
         (float)input_frames * correction_ppm * 0.000001f;
+
+    if (input_frames < SAMPLE_SLIP_FADE_FRAMES + 2U)
+        return input_frames;
 
     int slip = 0;
     if (drift_sample_accumulator >= 1.0f) {
