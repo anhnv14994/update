@@ -1752,8 +1752,8 @@ static void audio_output_task(void *arg)
                 "slip_n=%u "
                 "slip_avg=%u us "
                 "slip_max=%u us "
-                "out_cb_avg=%u us "
-                "out_cb_max=%u us "
+                "out_cb_wall_avg=%u us "
+                "out_cb_wall_max=%u us "
                 "drift_ppm=%d "
                 "ema=%d ms",
                 underruns,
