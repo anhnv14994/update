@@ -108,15 +108,26 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 ## 7. Implementation order
 
 - [x] Create isolated V8 branch from the exact V7.6 commit.
-- [ ] Add this design contract before DSP modifications.
-- [ ] Implement P3 behind a runtime-only, default-OFF gate.
-- [ ] Add/verify independent diagnostics and cycle profiling for P3.
+- [x] Add this design contract before DSP modifications.
+- [x] Add P3 measurement instrumentation behind a runtime-only, default-OFF gate.
+- [x] Expose P3 meter controls/metrics through a non-persistent runtime API and HTTP endpoint.
+- [ ] Use captured baseline measurements to define the P3 control threshold and smoothed residual gain (not implemented yet).
 - [ ] Implement P1 behind its own default-OFF gate.
 - [ ] Implement P2 behind its own default-OFF gate.
 - [ ] Run independent and combined A/B tests.
 - [ ] Update this document with measured costs, exact algorithm behavior, test results, and remaining risks.
 
-## 8. Explicit non-goals
+## 8. Current V8 implementation status
+
+### P3 measurement groundwork (implemented)
+- Runtime-only meter defaults OFF and is not stored in NVS.
+- HTTP endpoint: `GET /api/dsp/character_v8_p3` returns `enabled`, `blocks`, `dry_rms`, `harmonic_rms`, and `harmonic_to_dry_pct`.
+- Enable/disable with `POST /api/dsp/character_v8_p3` and JSON body `{"enabled":true}` or `{"enabled":false}`.
+- `dry_rms` is measured post-PEQ and before Character. `harmonic_rms` is the summed two-stage residual after the shared 15 Hz HPF and before the existing sag gain/output mix.
+- The meter does not modify PCM samples. When OFF, the only V8 work is one atomic flag read per PCM block; the per-sample measurement accumulators are skipped.
+- This is measurement only, **not yet the P3 limiter/budget controller**. Do not describe it as a completed Global Harmonic Budget until the control stage is implemented and validated.
+
+## 9. Explicit non-goals
 
 - No P4 loudness compensation.
 - No default voicing or preset changes.
@@ -125,7 +136,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - No claims of tube-amplifier physical accuracy; this is a perceptual harmonic-shaping model.
 - No merge to V7.6/stable before all validation gates pass.
 
-## 9. Change log
+## 10. Change log
 
 ### Initial branch setup
 - Forked from V7.6 commit `6bfa87465a28f4b73f386872495bcf77d01303b8`.
