@@ -2765,6 +2765,56 @@ static uint32_t character_v8_metric_to_q(float value)
     return (uint32_t)(value * CHARACTER_V8_METRIC_SCALE + 0.5f);
 }
 
+esp_err_t dsp_engine_set_character_v8_config(
+    const dsp_character_v8_config_t *config)
+{
+    if (!config || config->p1_strength_pct > 100U ||
+        config->p2_strength_pct > 100U ||
+        config->p3_budget_pct < 5U || config->p3_budget_pct > 80U ||
+        config->p3_max_reduction_pct > 50U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    atomic_store_explicit(&s_character_v8_p1_strength_pct,
+                          config->p1_strength_pct, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p2_strength_pct,
+                          config->p2_strength_pct, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p3_budget_pct,
+                          config->p3_budget_pct, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p3_max_reduction_pct,
+                          config->p3_max_reduction_pct, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p1_enabled,
+                          config->p1_enabled, memory_order_release);
+    atomic_store_explicit(&s_character_v8_p2_enabled,
+                          config->p2_enabled, memory_order_release);
+    atomic_store_explicit(&s_character_v8_p3_enabled,
+                          config->p3_enabled, memory_order_release);
+    return ESP_OK;
+}
+
+esp_err_t dsp_engine_get_character_v8_config(
+    dsp_character_v8_config_t *out)
+{
+    if (!out)
+        return ESP_ERR_INVALID_ARG;
+
+    out->p1_enabled = atomic_load_explicit(
+        &s_character_v8_p1_enabled, memory_order_acquire);
+    out->p1_strength_pct = (uint8_t)atomic_load_explicit(
+        &s_character_v8_p1_strength_pct, memory_order_relaxed);
+    out->p2_enabled = atomic_load_explicit(
+        &s_character_v8_p2_enabled, memory_order_acquire);
+    out->p2_strength_pct = (uint8_t)atomic_load_explicit(
+        &s_character_v8_p2_strength_pct, memory_order_relaxed);
+    out->p3_enabled = atomic_load_explicit(
+        &s_character_v8_p3_enabled, memory_order_acquire);
+    out->p3_budget_pct = (uint8_t)atomic_load_explicit(
+        &s_character_v8_p3_budget_pct, memory_order_relaxed);
+    out->p3_max_reduction_pct = (uint8_t)atomic_load_explicit(
+        &s_character_v8_p3_max_reduction_pct, memory_order_relaxed);
+    return ESP_OK;
+}
+
 esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
 {
     /* Clear the previous measurement window before publishing the new state. */
