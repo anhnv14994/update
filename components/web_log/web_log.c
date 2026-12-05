@@ -197,13 +197,27 @@ static void task_usage_safe_name(char *out, size_t capacity, const char *name)
     out[i] = '\0';
 }
 
+static esp_err_t task_usage_send_error(httpd_req_t *req,
+                                              const char *status,
+                                              const char *message)
+{
+    char body[160];
+    const int n = snprintf(body, sizeof(body),
+        "{\"ready\":false,\"message\":\"%s\"}",
+        message ? message : "Task CPU sampler failed");
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body,
+        (n > 0 && (size_t)n < sizeof(body)) ? n : HTTPD_RESP_USE_STRLEN);
+}
+
 static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
 {
     const UBaseType_t task_count_before = uxTaskGetNumberOfTasks();
     if (task_count_before > TASK_USAGE_MAX_TASKS) {
-        httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE,
-                            "Task count exceeds sampler capacity");
-        return ESP_FAIL;
+        return task_usage_send_error(req, "503 Service Unavailable",
+                                     "Task count exceeds sampler capacity");
     }
 
     configRUN_TIME_COUNTER_TYPE total_runtime = 0;
@@ -213,9 +227,8 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
         &total_runtime);
 
     if (sampled == 0U) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "FreeRTOS task snapshot failed");
-        return ESP_FAIL;
+        return task_usage_send_error(req, "500 Internal Server Error",
+                                     "FreeRTOS task snapshot failed");
     }
 
     const UBaseType_t total_tasks = uxTaskGetNumberOfTasks();
@@ -246,9 +259,8 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
     const uint64_t window_us =
         (uint64_t)total_runtime - (uint64_t)s_task_usage_previous_total;
     if (window_us == 0U) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "Runtime statistics window is zero");
-        return ESP_FAIL;
+        return task_usage_send_error(req, "500 Internal Server Error",
+                                     "Runtime statistics window is zero");
     }
 
     size_t row_count = 0U;
@@ -374,9 +386,8 @@ static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
 #else
 static esp_err_t api_task_usage_get_handler(httpd_req_t *req)
 {
-    httpd_resp_send_err(req, HTTPD_503_SERVICE_UNAVAILABLE,
-                        "Enable CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS");
-    return ESP_FAIL;
+    return task_usage_send_error(req, "503 Service Unavailable",
+        "Enable CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS in sdkconfig.defaults");
 }
 #endif
 
@@ -477,6 +488,8 @@ static const char LOG_PAGE_HTML[] =
 "async function measureTaskUsage(){"
 "  const box=document.getElementById('taskUsage');"
 "  const button=document.getElementById('taskUsageButton');"
+"  const wasPolling=pollEl.checked;"
+"  pollEl.checked=false; pollEl.disabled=true;"
 "  if(button) button.disabled=true;"
 "  try{"
 "    box.textContent='Đang lấy baseline CPU task...';"
@@ -491,7 +504,7 @@ static const char LOG_PAGE_HTML[] =
 "    if(!second.ok) throw new Error(data.message||('HTTP '+second.status));"
 "    renderTaskUsage(data,box);"
 "  }catch(e){box.textContent='Không đo được CPU task: '+String(e);}"
-"  finally{if(button) button.disabled=false;}"
+"  finally{pollEl.disabled=false;pollEl.checked=wasPolling;if(button) button.disabled=false;}"
 "}"
 "function renderTaskUsage(data,box){"
 "  if(!data.ready){box.textContent=data.message||'Chưa đủ dữ liệu';return;}"
@@ -509,7 +522,8 @@ static const char LOG_PAGE_HTML[] =
 "    const cpu=Number(t.cpu_pct).toFixed(1).padStart(10);"
 "    lines.push(name+' '+core+' '+pri+' '+cpu+'   '+(t.runtime_us/1000).toFixed(1)+' ms');"
 "  });"
-"  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo; affinity Any = task có thể chạy trên cả hai core.');"
+"  lines.push('CPU%/CORE = thời gian task chạy / cửa sổ đo, tính trên một core. Affinity 0/1 = ghim core; Any = không ghim (không phải core đang chạy).');"
+"  lines.push('Core busy = 100% - thời gian IDLE tương ứng. Runtime stats không tách riêng ISR; dùng để xem tải task và so sánh các lần đo.');"
 "  box.textContent=lines.join('\\n');"
 "}"
 "fetchLog();"
