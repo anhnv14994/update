@@ -178,7 +178,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="profile-note">Chọn Tube hoặc British sẽ nạp đồng bộ Analog Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Sau đó từng nấc vẫn chỉnh riêng được; nhấn <strong>Save preset</strong> để lưu. PEQ, Master và Stereo Spatial không bị thay đổi.</div>
+    <div class="profile-note">Chọn Tube hoặc British sẽ nạp đồng bộ Analog Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Chỉnh tay các mức Character/HF hoặc Volume-adaptive sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu. PEQ, Master và Stereo Spatial không bị thay đổi.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -1563,6 +1563,12 @@ function characterPayload(){
   return payload;
 }
 
+async function markVoicingCustom(){
+  if(state && state.character && Number(state.character.mode ?? 0) !== 0){
+    state = await api("/api/dsp/character", {mode:0});
+  }
+}
+
 function scheduleCharacterUpdate(){
   clearTimeout(characterTimer);
   characterTimer = setTimeout(updateCharacter, 180);
@@ -1673,6 +1679,7 @@ function scheduleCharacterHFUpdate(){
 
 document.getElementById("dynamicLoudnessEnabled").addEventListener("change", async e => {
   try {
+    await markVoicingCustom();
     state = await api("/api/dsp/loudness", {enabled: e.target.checked});
     renderCharacter();
     setStatus("Volume-adaptive tone " + (e.target.checked ? "ON" : "OFF"));
@@ -1689,6 +1696,7 @@ document.getElementById("dynamicBassMaxDb").addEventListener("input", e => {
 
 document.getElementById("dynamicBassMaxDb").addEventListener("change", async e => {
   try {
+    await markVoicingCustom();
     state = await api("/api/dsp/loudness", {bass_max_db: Number(e.target.value)});
     renderCharacter();
     setStatus("Mức bù bass tối đa: " + e.target.value + " dB");
