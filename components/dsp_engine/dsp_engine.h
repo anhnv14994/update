@@ -52,7 +52,7 @@ typedef struct {
 } dsp_preset_t;
 
 /* ============================================================
- * Analog Character diagnostic bypass masks (persisted per preset by dsp_api)
+ * Legacy Analog Character bypass-mask API (stages/features are permanently ON)
  * ============================================================ */
 
 #define DSP_CHARACTER_STAGE_1          (1U << 0)
