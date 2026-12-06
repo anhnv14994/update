@@ -287,6 +287,7 @@ typedef struct {
     float v8_p3_stage2_harmonic_env;
     float v8_p3_stage2_dry_env;
     float v8_p3_hf_air_harmonic_env;
+    float v8_p3_hf_air_source_env;
     float v8_p3_inband_dry_env;
     float v8_p3_inband_harmonic_env;
     float v8_p3_gain;
@@ -393,7 +394,9 @@ static _Atomic uint32_t s_character_v8_stage1_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage1_ratio_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_ratio_q = 0;
+static _Atomic uint32_t s_character_v8_hf_air_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_hf_air_rms_q = 0;
+static _Atomic uint32_t s_character_v8_hf_air_ratio_q = 0;
 static _Atomic uint32_t s_character_v8_inband_dry_rms_q = 0;
 static _Atomic uint32_t s_character_v8_inband_harmonic_rms_q = 0;
 static _Atomic uint32_t s_character_v8_inband_ratio_q = 0;
@@ -2845,9 +2848,9 @@ static uint32_t character_v8_metric_to_q(float value)
 {
     if (!isfinite(value) || value <= 0.0f)
         return 0U;
-    /* Metrics are diagnostic only; cap at 4.0 to keep fixed-point storage safe. */
-    if (value > 4.0f)
-        value = 4.0f;
+    /* Fixed-point telemetry has room for values up to 16.0 (1600%). */
+    if (value > 16.0f)
+        value = 16.0f;
     return (uint32_t)(value * CHARACTER_V8_METRIC_SCALE + 0.5f);
 }
 
@@ -2947,7 +2950,9 @@ esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
     atomic_store_explicit(&s_character_v8_stage1_ratio_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_ratio_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_hf_air_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_hf_air_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_hf_air_ratio_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_inband_dry_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_inband_harmonic_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_inband_ratio_q, 0U, memory_order_relaxed);
@@ -2985,8 +2990,13 @@ esp_err_t dsp_engine_get_character_v8_p3_metrics(
     out->stage2_to_band_pct = (float)atomic_load_explicit(
         &s_character_v8_stage2_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
+    out->hf_air_source_rms = (float)atomic_load_explicit(
+        &s_character_v8_hf_air_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->hf_air_harmonic_rms = (float)atomic_load_explicit(
         &s_character_v8_hf_air_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->hf_air_to_band_pct = (float)atomic_load_explicit(
+        &s_character_v8_hf_air_ratio_q, memory_order_relaxed) *
+        (100.0f / CHARACTER_V8_METRIC_SCALE);
     out->inband_dry_rms = (float)atomic_load_explicit(
         &s_character_v8_inband_dry_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->inband_harmonic_rms = (float)atomic_load_explicit(
@@ -3509,6 +3519,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         cs->v8_p3_stage2_harmonic_env = 0.0f;
         cs->v8_p3_stage2_dry_env = 0.0f;
         cs->v8_p3_hf_air_harmonic_env = 0.0f;
+        cs->v8_p3_hf_air_source_env = 0.0f;
         cs->v8_p3_inband_dry_env = 0.0f;
         cs->v8_p3_inband_harmonic_env = 0.0f;
         memset(s_character_v8_stage_residual_hpf, 0,
@@ -3523,6 +3534,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     float v8_p3_stage_harmonic_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
     float v8_p3_stage_dry_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
     float v8_p3_hf_air_energy = 0.0f;
+    float v8_p3_hf_air_source_energy = 0.0f;
     float v8_p3_inband_dry_energy = 0.0f;
     float v8_p3_inband_harmonic_energy = 0.0f;
 
@@ -4442,6 +4454,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
                     if (air_active) {
                         const float band_a_power = band_a_square[ch];
+                        if (v8_p3_meter_enabled)
+                            v8_p3_hf_air_source_energy += band_a_power;
                         hf->air_mean_square[ch] += character_filters.hf_air_alpha *
                             (band_a_power - hf->air_mean_square[ch]);
                         const float h2_residual = biquad_process_sample(
@@ -4634,6 +4648,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 sqrtf(v8_p3_stage_harmonic_energy[1] * inv_sample_count);
             const float stage2_dry_rms =
                 sqrtf(v8_p3_stage_dry_energy[1] * inv_sample_count);
+            const float hf_air_source_rms =
+                sqrtf(v8_p3_hf_air_source_energy * inv_sample_count);
             const float hf_air_harmonic_rms =
                 sqrtf(v8_p3_hf_air_energy * inv_sample_count);
             const float inband_dry_rms =
@@ -4650,6 +4666,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (stage2_harmonic_rms > cs->v8_p3_stage2_harmonic_env) ? 0.30f : 0.08f;
             const float hf_air_alpha =
                 (hf_air_harmonic_rms > cs->v8_p3_hf_air_harmonic_env) ? 0.30f : 0.08f;
+            const float hf_air_source_alpha =
+                (hf_air_source_rms > cs->v8_p3_hf_air_source_env) ? 0.30f : 0.08f;
             const float inband_dry_alpha =
                 (inband_dry_rms > cs->v8_p3_inband_dry_env) ? 0.30f : 0.08f;
             const float inband_harmonic_alpha =
@@ -4664,6 +4682,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (stage2_dry_rms - cs->v8_p3_stage2_dry_env);
             cs->v8_p3_hf_air_harmonic_env += hf_air_alpha *
                 (hf_air_harmonic_rms - cs->v8_p3_hf_air_harmonic_env);
+            cs->v8_p3_hf_air_source_env += hf_air_source_alpha *
+                (hf_air_source_rms - cs->v8_p3_hf_air_source_env);
             cs->v8_p3_inband_dry_env += inband_dry_alpha *
                 (inband_dry_rms - cs->v8_p3_inband_dry_env);
             cs->v8_p3_inband_harmonic_env += inband_harmonic_alpha *
@@ -4674,6 +4694,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 ? cs->v8_p3_stage2_harmonic_env / cs->v8_p3_stage2_dry_env : 0.0f;
             const float inband_ratio = (cs->v8_p3_inband_dry_env > 1.0e-6f)
                 ? cs->v8_p3_inband_harmonic_env / cs->v8_p3_inband_dry_env : 0.0f;
+            const float hf_air_ratio = (cs->v8_p3_hf_air_source_env > 1.0e-6f)
+                ? cs->v8_p3_hf_air_harmonic_env / cs->v8_p3_hf_air_source_env : 0.0f;
             atomic_store_explicit(&s_character_v8_stage1_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_stage1_harmonic_env),
                 memory_order_relaxed);
@@ -4684,9 +4706,14 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage2_ratio_q,
                 character_v8_metric_to_q(stage2_ratio), memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_hf_air_source_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_hf_air_source_env),
+                memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_hf_air_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_hf_air_harmonic_env),
                 memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_hf_air_ratio_q,
+                character_v8_metric_to_q(hf_air_ratio), memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_inband_dry_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_inband_dry_env),
                 memory_order_relaxed);
