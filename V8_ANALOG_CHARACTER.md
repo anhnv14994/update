@@ -240,3 +240,11 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - Manually changing any P1/P2/P3 level changes the Character profile label to Custom. The P3 Meter remains independent and does not change the selected profile.
 - The percentage fields in `/api/dsp/character_v8` are retained for compatibility with the DSP engine; the UI translates the five-level controls into those internal values.
 
+
+
+## 12. Runtime performance pass 1
+
+- P2 no longer copies the two stages' left/right mean-square values into a temporary 2x2 array before comparing them. It reads the same four state values directly before either stage updates, retaining per-sample tracking and stage-order independence.
+- P2 Stage 2 reuses the shared lower-band weight for its H2 and H3 cuts, removing one repeated multiply per channel. The expression is algebraically equivalent; only normal last-bit floating-point rounding may differ.
+- No filter coefficients, ADAA transfer functions, Character voicing, HF path, PEQ, output path, RTP, ring buffers, drift correction, presets, or NVS structures were changed.
+- This is a source-level optimization only. Firmware build, device benchmark, underrun validation, and listening A/B are still required before claiming a measured millisecond improvement.
