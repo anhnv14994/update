@@ -316,6 +316,7 @@ static biquad_state_t s_character_residual_hpf[2][2]; /* [L/R][section] */
  * the shared production residual filter or the P3 control signal. */
 static biquad_state_t s_character_v8_stage_residual_hpf[2][2][2]; /* [stage][L/R][section] */
 static biquad_state_t s_character_v8_inband_state[2][2]; /* [L/R][HPF80, LPF1400] */
+static biquad_state_t s_character_v8_inband_harmonic_lpf[2]; /* core residual LPF1400 */
 
 /* Audio-task-owned state; no allocation, locks, or NVS writes in the PCM path. */
 typedef struct {
@@ -1223,6 +1224,8 @@ static void reset_character_states(void)
            sizeof(s_character_v8_stage_residual_hpf));
     memset(s_character_v8_inband_state, 0,
            sizeof(s_character_v8_inband_state));
+    memset(s_character_v8_inband_harmonic_lpf, 0,
+           sizeof(s_character_v8_inband_harmonic_lpf));
     memset(&s_character_hf_state, 0, sizeof(s_character_hf_state));
     s_character_active_stage_mask = 0;
 }
@@ -3512,6 +3515,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                sizeof(s_character_v8_stage_residual_hpf));
         memset(s_character_v8_inband_state, 0,
                sizeof(s_character_v8_inband_state));
+        memset(s_character_v8_inband_harmonic_lpf, 0,
+               sizeof(s_character_v8_inband_harmonic_lpf));
     }
     float v8_p3_dry_energy = 0.0f;
     float v8_p3_harmonic_energy = 0.0f;
@@ -3719,6 +3724,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         /* Meter-only stage filters must restart with the same source topology. */
         memset(s_character_v8_stage_residual_hpf, 0,
                sizeof(s_character_v8_stage_residual_hpf));
+        memset(s_character_v8_inband_harmonic_lpf, 0,
+               sizeof(s_character_v8_inband_harmonic_lpf));
     }
 
     for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
@@ -4483,9 +4490,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 v8_p3_harmonic_r * v8_p3_harmonic_r;
         }
         if (v8_p3_meter_enabled) {
+            /* Core residual has already passed the production 80 Hz HPF.
+             * Apply a meter-only 1.4 kHz LPF so numerator and dry denominator
+             * cover the same 80-1400 Hz measurement band. */
+            const float inband_harmonic_l = biquad_process_sample(
+                v8_p3_core_harmonic_l, &character_filters.stage[1].input_lpf,
+                &s_character_v8_inband_harmonic_lpf[0]);
+            const float inband_harmonic_r = biquad_process_sample(
+                v8_p3_core_harmonic_r, &character_filters.stage[1].input_lpf,
+                &s_character_v8_inband_harmonic_lpf[1]);
             v8_p3_inband_harmonic_energy +=
-                v8_p3_core_harmonic_l * v8_p3_core_harmonic_l +
-                v8_p3_core_harmonic_r * v8_p3_core_harmonic_r;
+                inband_harmonic_l * inband_harmonic_l +
+                inband_harmonic_r * inband_harmonic_r;
             v8_p3_hf_air_energy +=
                 v8_p3_hf_air_l * v8_p3_hf_air_l +
                 v8_p3_hf_air_r * v8_p3_hf_air_r;
