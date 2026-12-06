@@ -1730,6 +1730,14 @@ static esp_err_t send_character_v8_p3_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
     cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
                             metrics.harmonic_to_dry_pct);
+    cJSON_AddNumberToObject(root, "p1_activity_pct", metrics.p1_activity_pct);
+    cJSON_AddNumberToObject(root, "p2_activity_pct", metrics.p2_activity_pct);
+    cJSON_AddNumberToObject(root, "p12_h2_reduction_pct",
+                            metrics.p12_h2_reduction_pct);
+    cJSON_AddNumberToObject(root, "p12_h3_reduction_pct",
+                            metrics.p12_h3_reduction_pct);
+    cJSON_AddNumberToObject(root, "p3_applied_reduction_pct",
+                            metrics.p3_applied_reduction_pct);
 
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
@@ -1791,6 +1799,14 @@ static esp_err_t send_character_v8_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
     cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
                             metrics.harmonic_to_dry_pct);
+    cJSON_AddNumberToObject(root, "p1_activity_pct", metrics.p1_activity_pct);
+    cJSON_AddNumberToObject(root, "p2_activity_pct", metrics.p2_activity_pct);
+    cJSON_AddNumberToObject(root, "p12_h2_reduction_pct",
+                            metrics.p12_h2_reduction_pct);
+    cJSON_AddNumberToObject(root, "p12_h3_reduction_pct",
+                            metrics.p12_h3_reduction_pct);
+    cJSON_AddNumberToObject(root, "p3_applied_reduction_pct",
+                            metrics.p3_applied_reduction_pct);
 
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
