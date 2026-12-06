@@ -77,12 +77,15 @@ typedef struct {
     uint32_t stage_avg_us[3]; /* Stage 1, Stage 2, HF refinement. */
     uint32_t stage_max_us[3];
     uint32_t cpu_mhz;
+    bool timing_enabled;
 } dsp_character_diagnostics_t;
 
 /* Diagnostic masks are restored and saved with each preset; timing counters are runtime-only. */
 esp_err_t dsp_engine_set_character_diagnostics(uint8_t stage_mask,
                                                uint8_t feature_mask);
 esp_err_t dsp_engine_get_character_diagnostics(dsp_character_diagnostics_t *out);
+esp_err_t dsp_engine_set_character_timing_enabled(bool enabled);
+bool dsp_engine_get_character_timing_enabled(void);
 esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
                                                      uint8_t *feature_mask);
 
