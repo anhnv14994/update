@@ -393,7 +393,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
 
       <div class="character-diag-title">Character · Harmonic Density A/B</div>
-      <div class="peq-subtitle">H2 Density nhân hệ số H2 của cả Stage 1 và Stage 2. H3 Density chỉ nhân H3 của Stage 2. 1.0× là âm thanh gốc; đổi 2×/3×/4× để A/B trực tiếp. Các hệ số được ramp mượt, P1/P2, IM Guard và P3 vẫn hoạt động bình thường. Mức cao cần headroom và phải kiểm tra clipping.</div>
+      <div class="peq-subtitle">H2 Density nhân hệ số H2 của cả Stage 1 và Stage 2; cần Warmth khác 0 để có H2 nền. H3 Density chỉ nhân H3 Stage 2; cần Detail khác 0. 1.0× là âm thanh gốc; đổi 2×/3×/4× để A/B trực tiếp. Các hệ số được ramp mượt, P1/P2, IM Guard và P3 vẫn hoạt động bình thường. Mức cao cần headroom và phải kiểm tra clipping.</div>
       <div class="band">
         <div class="row-label"><span>H2 Density · Body / Vocal</span><b id="v8H2DensityVal">1.0×</b></div>
         <input class="exciter-range" type="range" id="v8H2Density" min="1" max="4" step="1" value="1">
@@ -417,7 +417,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
-      <div class="peq-subtitle">Full H/D vẫn là residual tổng (core + HF Air) / dry full-band như bản trước, giữ nguyên công thức P3. Stage H/D dùng RMS residual riêng so với dry trong dải nguồn tương ứng; In-band H/D dùng 80–1400 Hz. HF A/B transient không tính vào harmonic.</div>
+      <div class="peq-subtitle">Full H/D vẫn là residual tổng (core + HF Air) / dry full-band như bản trước, giữ nguyên công thức P3. Stage H/D so RMS residual riêng với năng lượng dry ở dải nguồn tương ứng. In-band H/D lọc cả dry và core residual trong 80–1400 Hz. HF A/B transient không tính vào harmonic. Các RMS riêng từng Stage không cộng số học thành RMS tổng vì hai nhánh có thể tương quan pha.</div>
     </div>
 
   </div>
