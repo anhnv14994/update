@@ -9,11 +9,10 @@ extern "C" {
 #endif
 
 /**
- * @brief Hook into ESP-IDF logging (esp_log_set_vprintf) and start capturing
- *        every log line into an in-RAM ring buffer (PSRAM), in addition to
- *        the normal UART/USB serial output (which keeps working unchanged).
- *        Call once, early in app_main() (right after nvs_flash_init()) so
- *        boot-time logs are captured too.
+ * @brief Allocate the in-RAM log ring and prepare an optional ESP-IDF log hook.
+ *        Capture starts OFF by default to avoid formatting/copying logs during
+ *        normal playback. The original UART/USB console logger remains active.
+ *        The /log page can enable capture on demand; reboot returns it to OFF.
  */
 esp_err_t web_log_init(void);
 
