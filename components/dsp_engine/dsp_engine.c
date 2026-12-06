@@ -3783,7 +3783,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     /* Runtime opt-in: OFF skips every cycle-counter read and timing counter update. */
     const bool character_timing_active = atomic_load_explicit(
         &s_character_timing_enabled, memory_order_relaxed);
-    uint32_t character_stage_cycles[DSP_CHARACTER_DIAG_SLOTS] = {0};
+    uint32_t character_stage_cycles[DSP_CHARACTER_DIAG_SLOTS];
+    if (character_timing_active) {
+        memset(character_stage_cycles, 0, sizeof(character_stage_cycles));
+    }
 #endif
 
     /* Read HF V2 controls once per block; avoid atomics in the sample loop. */
