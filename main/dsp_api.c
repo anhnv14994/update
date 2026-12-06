@@ -23,7 +23,7 @@ static const char *TAG = "dsp_api";
 #define DSP_HF_V2_VERSION    1U
 
 #define DSP_CHARACTER_V8_MAGIC   0x56384338U /* "V8C8" */
-#define DSP_CHARACTER_V8_VERSION 1U
+#define DSP_CHARACTER_V8_VERSION 2U
 
 typedef struct {
     uint32_t magic;
@@ -59,17 +59,21 @@ static void character_v8_defaults_for_mode(
         return;
 
     memset(config, 0, sizeof(*config));
-    /* Experimental harmonic-reduction controls stay OFF in factory profiles
-     * until on-device A/B demonstrates a worthwhile audible benefit. */
+    /* P1/P2 are now profile-bound. P3 stays OFF until its residual budget is
+     * calibrated against the real device and programme material. */
     config->p3_budget_pct = 80U;
     config->p3_max_reduction_pct = 0U;
     if (mode == DSP_CHARACTER_TUBE) {
+        config->p1_enabled = true;
         config->p1_strength_pct = 40U;
+        config->p2_enabled = true;
         config->p2_strength_pct = 40U;
         config->p3_budget_pct = 40U;
         config->p3_max_reduction_pct = 10U;
     } else if (mode == DSP_CHARACTER_BRITISH) {
+        config->p1_enabled = true;
         config->p1_strength_pct = 60U;
+        config->p2_enabled = true;
         config->p2_strength_pct = 60U;
         config->p3_budget_pct = 32U;
         config->p3_max_reduction_pct = 15U;
@@ -84,7 +88,7 @@ static bool character_v8_options_valid(
 {
     return blob &&
         blob->magic == DSP_CHARACTER_V8_MAGIC &&
-        blob->version == DSP_CHARACTER_V8_VERSION &&
+        (blob->version == 1U || blob->version == DSP_CHARACTER_V8_VERSION) &&
         blob->p1_enabled <= 1U &&
         blob->p1_strength_pct <= 100U &&
         blob->p2_enabled <= 1U &&
@@ -170,23 +174,31 @@ static esp_err_t load_character_v8_options(dsp_preset_id_t id)
                     .p3_max_reduction_pct = blob.p3_max_reduction_pct
                 };
 
-                /* V8.0 materialized its Tube/British factory defaults in NVS.
-                 * Migrate only those exact legacy defaults to OFF. Any non-default
-                 * values are treated as user A/B choices and are preserved. */
+                /* V8.0 stored profile reducers ON; V8.1 stored the new profile
+                 * defaults OFF. In both versions, the exact factory tuple is
+                 * profile-managed (manual UI edits switch Character to Custom).
+                 * Migrate only those exact Tube/British tuples. Any custom values
+                 * remain untouched. */
                 dsp_character_t character = { .mode = DSP_CHARACTER_CUSTOM };
                 (void)dsp_engine_get_character(&character);
-                const bool old_tube_defaults =
-                    character.mode == DSP_CHARACTER_TUBE &&
-                    config.p1_enabled && config.p1_strength_pct == 40U &&
-                    config.p2_enabled && config.p2_strength_pct == 40U &&
-                    config.p3_enabled && config.p3_budget_pct == 40U &&
+                const bool tube_tuple =
+                    config.p1_strength_pct == 40U &&
+                    config.p2_strength_pct == 40U &&
+                    config.p3_budget_pct == 40U &&
                     config.p3_max_reduction_pct == 10U;
-                const bool old_british_defaults =
-                    character.mode == DSP_CHARACTER_BRITISH &&
-                    config.p1_enabled && config.p1_strength_pct == 60U &&
-                    config.p2_enabled && config.p2_strength_pct == 60U &&
-                    config.p3_enabled && config.p3_budget_pct == 32U &&
+                const bool british_tuple =
+                    config.p1_strength_pct == 60U &&
+                    config.p2_strength_pct == 60U &&
+                    config.p3_budget_pct == 32U &&
                     config.p3_max_reduction_pct == 15U;
+                const bool old_tube_defaults =
+                    character.mode == DSP_CHARACTER_TUBE && tube_tuple &&
+                    ((!config.p1_enabled && !config.p2_enabled && !config.p3_enabled) ||
+                     (config.p1_enabled && config.p2_enabled && config.p3_enabled));
+                const bool old_british_defaults =
+                    character.mode == DSP_CHARACTER_BRITISH && british_tuple &&
+                    ((!config.p1_enabled && !config.p2_enabled && !config.p3_enabled) ||
+                     (config.p1_enabled && config.p2_enabled && config.p3_enabled));
                 if (old_tube_defaults || old_british_defaults) {
                     dsp_character_v8_config_t defaults;
                     character_v8_defaults_for_mode(character.mode, &defaults);
@@ -194,16 +206,37 @@ static esp_err_t load_character_v8_options(dsp_preset_id_t id)
                         dsp_engine_set_character_v8_config(&defaults);
                     if (apply_err != ESP_OK)
                         return apply_err;
-                    const esp_err_t save_err = save_character_v8_options_for(id, &defaults);
+                    const esp_err_t save_err =
+                        save_character_v8_options_for(id, &defaults);
                     if (save_err != ESP_OK)
-                        ESP_LOGW(TAG, "Preset %d V8 default-off migration could not persist: %s",
+                        ESP_LOGW(TAG, "Preset %d V8 profile migration could not persist: %s",
                                  (int)id, esp_err_to_name(save_err));
                     else
-                        ESP_LOGI(TAG, "Preset %d V8 legacy factory reductions migrated OFF",
-                                 (int)id);
+                        ESP_LOGI(TAG,
+                                 "Preset %d V8 profile defaults migrated: P1=%u P2=%u P3=OFF",
+                                 (int)id,
+                                 defaults.p1_enabled ? defaults.p1_strength_pct : 0U,
+                                 defaults.p2_enabled ? defaults.p2_strength_pct : 0U);
                     return ESP_OK;
                 }
-                return dsp_engine_set_character_v8_config(&config);
+
+                const esp_err_t apply_err =
+                    dsp_engine_set_character_v8_config(&config);
+                if (apply_err != ESP_OK)
+                    return apply_err;
+
+                /* Upgrade user-custom V1 blobs without changing their values. */
+                if (blob.version != DSP_CHARACTER_V8_VERSION) {
+                    const esp_err_t save_err =
+                        save_character_v8_options_for(id, &config);
+                    if (save_err != ESP_OK)
+                        ESP_LOGW(TAG, "Preset %d V8 options version migration failed: %s",
+                                 (int)id, esp_err_to_name(save_err));
+                    else
+                        ESP_LOGI(TAG, "Preset %d V8 options upgraded to version %u",
+                                 (int)id, DSP_CHARACTER_V8_VERSION);
+                }
+                return ESP_OK;
             }
             ESP_LOGW(TAG, "Preset %d V8 options invalid; using mode defaults",
                      (int)id);
