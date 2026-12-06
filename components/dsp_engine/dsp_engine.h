@@ -93,8 +93,13 @@ typedef struct {
     bool enabled;               /* P3 measurement meter state, not P3 controller state. */
     uint32_t blocks;
     float dry_rms;              /* Smoothed post-PEQ programme reference, linear full scale. */
-    float harmonic_rms;         /* Smoothed core residual after 15 Hz HPF/sag plus HF Air H2. */
+    float harmonic_rms;         /* Smoothed core residual after 80 Hz LR4 HPF/sag plus HF Air H2. */
     float harmonic_to_dry_pct;  /* Smoothed generated-residual RMS / dry RMS * 100; not THD. */
+    float p1_activity_pct;      /* Average normalized transient detector activity, latest block. */
+    float p2_activity_pct;      /* Average normalized cross-band dominance, latest block. */
+    float p12_h2_reduction_pct; /* Actual combined P1/P2 H2 reduction after safety clamp. */
+    float p12_h3_reduction_pct; /* Actual combined P1/P2 H3 reduction after safety clamp. */
+    float p3_applied_reduction_pct; /* Current linked P3 harmonic-only gain reduction. */
 } dsp_character_v8_p3_metrics_t;
 
 typedef struct {
