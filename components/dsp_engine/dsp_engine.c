@@ -415,6 +415,7 @@ static _Atomic bool s_character_v8_p3_enabled = false;
 static _Atomic uint32_t s_character_v8_p3_budget_pct = 25U;
 static _Atomic uint32_t s_character_v8_p3_max_reduction_pct = 30U;
 #define CHARACTER_HARMONIC_DENSITY_MULTIPLIER 4.0f
+#define CHARACTER_HARMONIC_INTERACTION_MULTIPLIER 4.0f
 #define CHARACTER_HARMONIC_DENSITY_X100 400U
 #define CHARACTER_HF_TRANSIENT_GAIN_MULTIPLIER 4.0f
 
@@ -659,8 +660,9 @@ static inline void character_calculate_gain_coeffs(
 
     out->im_guard_amount = 0.22f * harmonic_intensity;
     out->dynamic_scale = 0.20f * dynamic_saturation;
-    /* Fourfold Stage-1 -> Stage-2 interaction; downstream harmonic scale remains clamped. */
-    out->interaction_scale = interaction;
+    /* Fourfold Stage-1 -> Stage-2 interaction; the downstream scale remains safety-clamped. */
+    out->interaction_scale = clampf_local(
+        interaction * CHARACTER_HARMONIC_INTERACTION_MULTIPLIER, 0.0f, 1.0f);
 }
 
 
@@ -4202,8 +4204,9 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
          * ----------------------------------------------------
          * Analog Character HF V2 — hybrid transient refinement
          * ----------------------------------------------------
-         * A: 2–5 kHz articulation, maximum +0.8 dB transient lift.
-         * B: 5–10 kHz micro-transients, maximum +0.5 dB transient lift.
+         * A: 2–5 kHz articulation and B: 5–10 kHz micro-transients.
+         * Both transient paths use a 4x coefficient multiplier; their actual
+         * lift depends on detector activity and the HF sibling guard.
          * Soft transient decision, optional stereo-linked detection and a
          * low-cost block spectral-flux proxy are independent A/B controls.
          * Air H2 remains a separate harmonic-generation path.
