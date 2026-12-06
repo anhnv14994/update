@@ -3966,12 +3966,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                  * uses them in both detector topologies. In stereo-linked mode,
                  * A-fast and B-fast/slow channel followers are redundant: their
                  * linked counterparts below are the active control signals. */
+                /* On a topology transition, update the old channel followers
+                 * once before seeding the new topology. In steady linked mode,
+                 * these channel followers are skipped. */
+                const bool hf_update_channel_followers =
+                    !hf_v2_stereo_link ||
+                    (hf->stereo_link_state != hf_v2_stereo_link);
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     band_a[ch] = biquad_process_sample(
                         x[ch], &character_filters.hf_band_a, &hf->band_a[ch]);
                     abs_a[ch] = fabsf(band_a[ch]);
 
-                    if (!hf_v2_stereo_link) {
+                    if (hf_update_channel_followers) {
                         float alpha = (abs_a[ch] > hf->fast_env_a[ch])
                             ? character_filters.hf_fast_attack_alpha
                             : character_filters.hf_fast_release_alpha;
@@ -3984,6 +3990,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         }
                     }
 
+                    /* Per-channel slow A remains live for the independent Air gate. */
                     float alpha = (abs_a[ch] > hf->slow_env_a[ch])
                         ? character_filters.hf_slow_attack_alpha
                         : character_filters.hf_slow_release_alpha;
@@ -3994,7 +4001,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         band_b[ch] = biquad_process_sample(
                             x[ch], &character_filters.hf_band_b, &hf->band_b[ch]);
                         abs_b[ch] = fabsf(band_b[ch]);
-                        if (!hf_v2_stereo_link) {
+                        if (hf_update_channel_followers) {
                             alpha = (abs_b[ch] > hf->fast_env_b[ch])
                                 ? character_filters.hf_fast_attack_alpha
                                 : character_filters.hf_fast_release_alpha;
