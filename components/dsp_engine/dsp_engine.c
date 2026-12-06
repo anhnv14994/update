@@ -383,6 +383,8 @@ static _Atomic uint32_t s_character_diag_feature_mask = DSP_CHARACTER_FEATURE_MA
 static _Atomic uint32_t s_character_diag_blocks = 0;
 static _Atomic uint32_t s_character_diag_stage_total_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
 static _Atomic uint32_t s_character_diag_stage_max_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
+/* Runtime opt-in; remains OFF after boot so stable playback pays no profiling cost. */
+static _Atomic bool s_character_timing_enabled = false;
 
 /* V8 P3 meter is observational only; the separate controller is also default OFF. */
 static _Atomic bool s_character_v8_p3_meter_enabled = false;
@@ -2825,6 +2827,35 @@ esp_err_t dsp_engine_set_character_diagnostics(uint8_t stage_mask,
     return ESP_OK;
 }
 
+esp_err_t dsp_engine_set_character_timing_enabled(bool enabled)
+{
+#if !CONFIG_DSP_CHARACTER_PROFILE
+    if (enabled)
+        return ESP_ERR_NOT_SUPPORTED;
+#endif
+
+    /* Stop first, clear stale samples, then enable a clean measurement window. */
+    atomic_store_explicit(&s_character_timing_enabled, false, memory_order_release);
+    atomic_store_explicit(&s_character_diag_blocks, 0, memory_order_relaxed);
+    for (unsigned stage = 0; stage < DSP_CHARACTER_DIAG_SLOTS; ++stage) {
+        atomic_store_explicit(
+            &s_character_diag_stage_total_us[stage], 0, memory_order_relaxed);
+        atomic_store_explicit(
+            &s_character_diag_stage_max_us[stage], 0, memory_order_relaxed);
+    }
+    atomic_store_explicit(&s_character_timing_enabled, enabled, memory_order_release);
+    return ESP_OK;
+}
+
+bool dsp_engine_get_character_timing_enabled(void)
+{
+#if CONFIG_DSP_CHARACTER_PROFILE
+    return atomic_load_explicit(&s_character_timing_enabled, memory_order_acquire);
+#else
+    return false;
+#endif
+}
+
 void dsp_engine_request_stream_reset(void)
 {
     atomic_store_explicit(
@@ -3030,6 +3061,7 @@ esp_err_t dsp_engine_get_character_diagnostics(dsp_character_diagnostics_t *out)
     out->blocks = atomic_exchange_explicit(
         &s_character_diag_blocks, 0, memory_order_acq_rel);
     out->cpu_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
+    out->timing_enabled = dsp_engine_get_character_timing_enabled();
 
     for (unsigned stage = 0; stage < DSP_CHARACTER_DIAG_SLOTS; ++stage) {
         const uint32_t total_us = atomic_exchange_explicit(
@@ -3748,7 +3780,9 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     s_character_active_stage_mask = active_stage_mask;
 
 #if CONFIG_DSP_CHARACTER_PROFILE
-    /* Opt-in only: cycle-counter reads stay out of normal playback builds. */
+    /* Runtime opt-in: OFF skips every cycle-counter read and timing counter update. */
+    const bool character_timing_active = atomic_load_explicit(
+        &s_character_timing_enabled, memory_order_relaxed);
     uint32_t character_stage_cycles[DSP_CHARACTER_DIAG_SLOTS] = {0};
 #endif
 
@@ -3933,7 +3967,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         continue;
 
 #if CONFIG_DSP_CHARACTER_PROFILE
-                    const uint32_t stage_start_cycles = esp_cpu_get_cycle_count();
+                    const uint32_t stage_start_cycles =
+                        character_timing_active ? esp_cpu_get_cycle_count() : 0U;
 #endif
                     character_stage_state_t *ss = &cs->stage[stage];
                     const character_stage_filter_t *fc =
@@ -4110,15 +4145,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     }
 
 #if CONFIG_DSP_CHARACTER_PROFILE
-                    character_stage_cycles[stage] +=
-                        (uint32_t)(esp_cpu_get_cycle_count() - stage_start_cycles);
+                    if (character_timing_active) {
+                        character_stage_cycles[stage] +=
+                            (uint32_t)(esp_cpu_get_cycle_count() - stage_start_cycles);
+                    }
 #endif
                 }
 
                 /* Both stages share one 80 Hz 4th-order HPF cascade. By linearity,
                  * H(r1) + H(r2) == H(r1 + r2), so filter the sum once. */
 #if CONFIG_DSP_CHARACTER_PROFILE
-                const uint32_t residual_filter_start = esp_cpu_get_cycle_count();
+                const uint32_t residual_filter_start =
+                    character_timing_active ? esp_cpu_get_cycle_count() : 0U;
 #endif
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     residual_sum[ch] = biquad_process_sample(
@@ -4129,26 +4167,28 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         &s_character_residual_hpf[ch][1]);
                 }
 #if CONFIG_DSP_CHARACTER_PROFILE
-                const uint32_t residual_filter_cycles =
-                    (uint32_t)(esp_cpu_get_cycle_count() - residual_filter_start);
-                const bool stage1_profile_active =
-                    (active_stage_mask & DSP_CHARACTER_STAGE_1) != 0U;
-                const bool stage2_profile_active =
-                    (active_stage_mask & DSP_CHARACTER_STAGE_2) != 0U;
-                if (stage1_profile_active && stage2_profile_active) {
-                    /*
-                     * The 80 Hz residual HPF processes the sum of both
-                     * stages. Split its measured cost evenly so the per-stage
-                     * diagnostics do not falsely charge all shared work to
-                     * Stage 1 and under-report Stage 2.
-                     */
-                    character_stage_cycles[0] += residual_filter_cycles / 2U;
-                    character_stage_cycles[1] +=
-                        residual_filter_cycles - residual_filter_cycles / 2U;
-                } else if (stage1_profile_active) {
-                    character_stage_cycles[0] += residual_filter_cycles;
-                } else if (stage2_profile_active) {
-                    character_stage_cycles[1] += residual_filter_cycles;
+                if (character_timing_active) {
+                    const uint32_t residual_filter_cycles =
+                        (uint32_t)(esp_cpu_get_cycle_count() - residual_filter_start);
+                    const bool stage1_profile_active =
+                        (active_stage_mask & DSP_CHARACTER_STAGE_1) != 0U;
+                    const bool stage2_profile_active =
+                        (active_stage_mask & DSP_CHARACTER_STAGE_2) != 0U;
+                    if (stage1_profile_active && stage2_profile_active) {
+                        /*
+                         * The 80 Hz residual HPF processes the sum of both
+                         * stages. Split its measured cost evenly so the per-stage
+                         * diagnostics do not falsely charge all shared work to
+                         * Stage 1 and under-report Stage 2.
+                         */
+                        character_stage_cycles[0] += residual_filter_cycles / 2U;
+                        character_stage_cycles[1] +=
+                            residual_filter_cycles - residual_filter_cycles / 2U;
+                    } else if (stage1_profile_active) {
+                        character_stage_cycles[0] += residual_filter_cycles;
+                    } else if (stage2_profile_active) {
+                        character_stage_cycles[1] += residual_filter_cycles;
+                    }
                 }
 #endif
 
@@ -4201,7 +4241,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
 #if CONFIG_DSP_CHARACTER_PROFILE
             const uint32_t hf_stage_start_cycles =
-                hf_active ? esp_cpu_get_cycle_count() : 0U;
+                (character_timing_active && hf_active)
+                    ? esp_cpu_get_cycle_count() : 0U;
 #endif
 
             if (hf_active) {
@@ -4489,7 +4530,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             }
 
 #if CONFIG_DSP_CHARACTER_PROFILE
-            if (hf_active) {
+            if (character_timing_active && hf_active) {
                 character_stage_cycles[2] +=
                     (uint32_t)(esp_cpu_get_cycle_count() - hf_stage_start_cycles);
             }
@@ -4790,7 +4831,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     }
 
 #if CONFIG_DSP_CHARACTER_PROFILE
-    if (character_enabled || character_hf_a_requested || character_hf_b_requested) {
+    if (character_timing_active &&
+        (character_enabled || character_hf_a_requested || character_hf_b_requested)) {
         const uint32_t cpu_mhz =
             (CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ > 0)
             ? CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ : 240U;
