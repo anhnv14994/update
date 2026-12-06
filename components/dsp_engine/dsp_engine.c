@@ -276,8 +276,6 @@ typedef struct {
     float interaction;
     float dynamic_saturation;
     float air_harmonic;
-    float h2_density;
-    float h3_density;
     float sag_envelope;
     float sag_gain;
     float v8_p3_dry_env;
@@ -307,8 +305,6 @@ typedef struct {
 
 static character_filter_coef_t s_character_filters;
 static character_state_t s_character_state = {
-    .h2_density = 1.0f,
-    .h3_density = 1.0f,
     .sag_gain = 1.0f,
     .v8_p3_gain = 1.0f,
 };
@@ -418,8 +414,9 @@ static _Atomic uint32_t s_character_v8_p2_strength_pct = 50U;
 static _Atomic bool s_character_v8_p3_enabled = false;
 static _Atomic uint32_t s_character_v8_p3_budget_pct = 25U;
 static _Atomic uint32_t s_character_v8_p3_max_reduction_pct = 30U;
-static _Atomic uint32_t s_character_h2_density_x100 = 100U;
-static _Atomic uint32_t s_character_h3_density_x100 = 100U;
+#define CHARACTER_HARMONIC_DENSITY_MULTIPLIER 4.0f
+#define CHARACTER_HARMONIC_DENSITY_X100 400U
+#define CHARACTER_HF_TRANSIENT_GAIN_MULTIPLIER 4.0f
 
 /* Audio-task-owned state used to clear stale histories after a test bypass. */
 static uint8_t s_character_active_stage_mask = 0;
@@ -662,7 +659,8 @@ static inline void character_calculate_gain_coeffs(
 
     out->im_guard_amount = 0.22f * harmonic_intensity;
     out->dynamic_scale = 0.20f * dynamic_saturation;
-    out->interaction_scale = 0.25f * interaction;
+    /* Fourfold Stage-1 -> Stage-2 interaction; downstream harmonic scale remains clamped. */
+    out->interaction_scale = interaction;
 }
 
 
@@ -1221,8 +1219,6 @@ static void reset_character_states(void)
 {
     memset(&s_character_state, 0, sizeof(s_character_state));
     s_character_state.sag_gain = 1.0f;
-    s_character_state.h2_density = 1.0f;
-    s_character_state.h3_density = 1.0f;
     s_character_state.v8_p3_gain = 1.0f;
     memset(s_character_residual_hpf, 0, sizeof(s_character_residual_hpf));
     memset(s_character_v8_stage_residual_hpf, 0,
@@ -2805,15 +2801,14 @@ esp_err_t dsp_engine_get_character_hf_v2(dsp_character_hf_v2_t *out)
 esp_err_t dsp_engine_set_character_diagnostics(uint8_t stage_mask,
                                                uint8_t feature_mask)
 {
-    if ((stage_mask & (uint8_t)~DSP_CHARACTER_STAGE_MASK_ALL) != 0 ||
-        (feature_mask & (uint8_t)~DSP_CHARACTER_FEATURE_MASK_ALL) != 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
+    /* Stable Character path: all stages and features stay ON.
+     * Ignore any legacy per-preset A/B bypass values when loading old NVS. */
+    (void)stage_mask;
+    (void)feature_mask;
     atomic_store_explicit(
-        &s_character_diag_stage_mask, stage_mask, memory_order_release);
+        &s_character_diag_stage_mask, DSP_CHARACTER_STAGE_MASK_ALL, memory_order_release);
     atomic_store_explicit(
-        &s_character_diag_feature_mask, feature_mask, memory_order_release);
+        &s_character_diag_feature_mask, DSP_CHARACTER_FEATURE_MASK_ALL, memory_order_release);
 
     /* Start a fresh measurement window after every A/B change. */
     atomic_store_explicit(&s_character_diag_blocks, 0, memory_order_relaxed);
@@ -2937,7 +2932,8 @@ esp_err_t dsp_engine_get_character_v8_config(
 
 static bool character_density_value_valid(uint16_t value)
 {
-    return value == 100U || value == 200U || value == 300U || value == 400U;
+    /* Independent A/B density sliders are retired; the fixed value is 4x. */
+    return value == CHARACTER_HARMONIC_DENSITY_X100;
 }
 
 esp_err_t dsp_engine_set_character_density(
@@ -2948,10 +2944,7 @@ esp_err_t dsp_engine_set_character_density(
         !character_density_value_valid(config->h3_density_x100))
         return ESP_ERR_INVALID_ARG;
 
-    atomic_store_explicit(&s_character_h2_density_x100,
-                          config->h2_density_x100, memory_order_release);
-    atomic_store_explicit(&s_character_h3_density_x100,
-                          config->h3_density_x100, memory_order_release);
+    /* Compatibility API: fixed 4x is immutable and has no runtime state. */
     return ESP_OK;
 }
 
@@ -2959,10 +2952,8 @@ esp_err_t dsp_engine_get_character_density(dsp_character_density_t *out)
 {
     if (!out)
         return ESP_ERR_INVALID_ARG;
-    out->h2_density_x100 = (uint16_t)atomic_load_explicit(
-        &s_character_h2_density_x100, memory_order_acquire);
-    out->h3_density_x100 = (uint16_t)atomic_load_explicit(
-        &s_character_h3_density_x100, memory_order_acquire);
+    out->h2_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
+    out->h3_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
     return ESP_OK;
 }
 
@@ -3653,10 +3644,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     const float target_air_harmonic =
         (character_enabled && diag_detail)
         ? character.air_pct * 0.01f : 0.0f;
-    const float target_h2_density = (float)atomic_load_explicit(
-        &s_character_h2_density_x100, memory_order_relaxed) * 0.01f;
-    const float target_h3_density = (float)atomic_load_explicit(
-        &s_character_h3_density_x100, memory_order_relaxed) * 0.01f;
 
     const float warmth_start = cs->warmth;
     const float detail_start = cs->detail;
@@ -3677,15 +3664,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         dynamic_start + block_alpha * (target_dynamic - dynamic_start);
     const float air_end =
         air_start + block_alpha * (target_air_harmonic - air_start);
-    const float h2_density_start = cs->h2_density;
-    const float h3_density_start = cs->h3_density;
-    const float h2_density_end = h2_density_start +
-        block_alpha * (target_h2_density - h2_density_start);
-    const float h3_density_end = h3_density_start +
-        block_alpha * (target_h3_density - h3_density_start);
 
-    cs->h2_density = h2_density_end;
-    cs->h3_density = h3_density_end;
     cs->warmth = warmth_end;
     cs->detail = detail_end;
     cs->drive = drive_end;
@@ -3704,13 +3683,16 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     character_calculate_gain_coeffs(
         warmth_end, detail_end, drive_end,
         interaction_end, dynamic_end, diag_drive, &gain_end);
-    /* Density is a pure coefficient multiplier. All existing reducers and
-     * P3 remain downstream and retain their original behavior. */
+    /*
+     * Fixed 4x density follows the complete Warmth/Detail/Drive coefficient
+     * calculation. It scales every generated core H2/H3 coefficient in both
+     * stages; P1/P2 reducers, IM guard and P3 remain downstream and unchanged.
+     */
     for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
-        gain_start.h2_gain[stage] *= h2_density_start;
-        gain_end.h2_gain[stage] *= h2_density_end;
-        gain_start.h3_gain[stage] *= h3_density_start;
-        gain_end.h3_gain[stage] *= h3_density_end;
+        gain_start.h2_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_end.h2_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_start.h3_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_end.h3_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
     }
 
     float current_h2_gain[CHARACTER_STAGE_COUNT] = {
@@ -4477,9 +4459,11 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
                 /* Common per-frame gains: both channels share mix and flux gates. */
                 const float hf_a_mix_gain = a_active
-                    ? hf->mix_a * 0.09648f * flux_gate_a : 0.0f;
+                    ? hf->mix_a * 0.09648f *
+                        CHARACTER_HF_TRANSIENT_GAIN_MULTIPLIER * flux_gate_a : 0.0f;
                 const float hf_b_mix_gain = b_active
-                    ? hf->mix_b * 0.05925f * flux_gate_b : 0.0f;
+                    ? hf->mix_b * 0.05925f *
+                        CHARACTER_HF_TRANSIENT_GAIN_MULTIPLIER * flux_gate_b : 0.0f;
 
                 if (hf_v2_spectral_flux) {
                     hf_block_power_a +=
@@ -4508,8 +4492,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         const float air_gate = clampf_local(
                             (hf->slow_env_a[ch] - 0.0015f) * 125.0f,
                             0.0f, 1.0f);
+                        /* HF Air H2 is a separate harmonic generator; give it the same 4x lift. */
                         const float air_harmonic =
-                            h2_residual * current_air_harmonic * 0.18f * air_gate;
+                            h2_residual * current_air_harmonic * 0.18f *
+                            CHARACTER_HARMONIC_DENSITY_MULTIPLIER * air_gate;
                         y += air_harmonic;
                         if (ch == 0) {
                             v8_p3_harmonic_l += air_harmonic;
