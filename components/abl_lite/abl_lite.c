@@ -34,6 +34,12 @@ static inline float bq(float x, const abl_lite_bq_t *c, abl_lite_bqs_t *s)
 
 static void sanitize(abl_lite_config_t *c)
 {
+    if (!isfinite(c->split_hz)) c->split_hz = 150.0f;
+    if (!isfinite(c->threshold_dbfs)) c->threshold_dbfs = -12.0f;
+    if (!isfinite(c->release_ms)) c->release_ms = 300.0f;
+    if (!isfinite(c->hold_ms)) c->hold_ms = 20.0f;
+    if (!isfinite(c->rms_limit_dbfs)) c->rms_limit_dbfs = -20.0f;
+    if (!isfinite(c->rms_window_s)) c->rms_window_s = 2.0f;
     c->split_hz = clampf(c->split_hz, 80.0f, 300.0f);
     c->threshold_dbfs = clampf(c->threshold_dbfs, -40.0f, 0.0f);
     c->release_ms = clampf(c->release_ms, 50.0f, 2000.0f);
@@ -44,6 +50,8 @@ static void sanitize(abl_lite_config_t *c)
 
 void abl_lite_default_config(abl_lite_config_t *cfg)
 {
+    if (!cfg)
+        return;
     memset(cfg, 0, sizeof *cfg);
     cfg->enabled = false;
     cfg->split_hz = 150.0f;
@@ -57,6 +65,8 @@ void abl_lite_default_config(abl_lite_config_t *cfg)
 
 void abl_lite_reset(abl_lite_t *s)
 {
+    if (!s)
+        return;
     s->primed = false;
     memset(s->lp1, 0, sizeof s->lp1);
     memset(s->lp2, 0, sizeof s->lp2);
@@ -81,7 +91,10 @@ static void apply_config(abl_lite_t *s, const abl_lite_config_t *c)
         (!previous.enabled || previous.split_hz != s->cfg.split_hz ||
          previous.threshold_dbfs != s->cfg.threshold_dbfs ||
          previous.release_ms != s->cfg.release_ms ||
-         previous.hold_ms != s->cfg.hold_ms);
+         previous.hold_ms != s->cfg.hold_ms ||
+         previous.rms_limit_enabled != s->cfg.rms_limit_enabled ||
+         previous.rms_limit_dbfs != s->cfg.rms_limit_dbfs ||
+         previous.rms_window_s != s->cfg.rms_window_s);
 
     /* Butterworth Q=1/sqrt2; two cascaded sections = Linkwitz-Riley 4 (LP and HP). */
     const float w0 = 2.0f * ABL_PI * s->cfg.split_hz / s->fs;
@@ -111,6 +124,10 @@ static void apply_config(abl_lite_t *s, const abl_lite_config_t *c)
 
 void abl_lite_init(abl_lite_t *s, float sample_rate)
 {
+    if (!s)
+        return;
+    if (!isfinite(sample_rate) || sample_rate < 1000.0f)
+        sample_rate = 44100.0f;
     memset(s, 0, sizeof *s);
     s->fs = sample_rate;
     uint32_t n = (uint32_t)(0.002f * sample_rate + 0.5f); /* 2 ms look-ahead */
@@ -213,6 +230,8 @@ static inline float window_min(abl_lite_t *s, float v)
 
 void abl_lite_process(abl_lite_t *s, float *buf, size_t frames)
 {
+    if (!s || !buf || frames == 0U)
+        return;
     refresh_config(s);
     if (!s->cfg.enabled || frames == 0U) {
         s->primed = false;
@@ -318,6 +337,11 @@ void abl_lite_process(abl_lite_t *s, float *buf, size_t frames)
 
 void abl_lite_get_stats(abl_lite_t *s, float *bass_gr_db, float *rms_gr_db)
 {
+    if (!s) {
+        if (bass_gr_db) *bass_gr_db = 0.0f;
+        if (rms_gr_db) *rms_gr_db = 0.0f;
+        return;
+    }
     const uint32_t b = atomic_exchange_explicit(&s->stat_bass_gr_q, f2q(0.0f), memory_order_relaxed);
     const uint32_t r = atomic_exchange_explicit(&s->stat_rms_gr_q, f2q(0.0f), memory_order_relaxed);
     if (bass_gr_db) *bass_gr_db = q2f(b);
