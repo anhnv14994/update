@@ -196,7 +196,7 @@ The legacy `/api/dsp/character_v8_p3` meter endpoint remains available for meter
 ## 9. Explicit non-goals
 
 - No P4 loudness compensation.
-- No default voicing or preset changes.
+- No PEQ coefficients or base DSP preset definitions are changed by the AHC profile-binding pass.
 - No new Stage 3.
 - No new UI redesign in the first algorithm pass.
 - No claims of tube-amplifier physical accuracy; this is a perceptual harmonic-shaping model.
@@ -352,7 +352,7 @@ These values are runtime diagnostics only; they are not stored in NVS. P1/P2 sta
 
 - **Tube profile:** P1 ON at 40%, P2 ON at 40%, P3 OFF. **British profile:** P1 ON at 60%, P2 ON at 60%, P3 OFF. Custom profile defaults all three controls OFF. The P3 threshold and maximum-reduction values remain stored as profile starting values, but the controller is not enabled until its baseline is measured.
 - Profile selection applies these settings immediately at runtime. Manual P1/P2/P3 edits move Character to Custom; **Save preset** persists the resulting AHC values in the selected preset's companion NVS blob. Preset switching and reboot restore that saved state.
-- The companion \`v8_<preset>\` blob keeps the same field layout but advances from version 1 to version 2. On load, only exact legacy Tube/British factory tuples (V8.0 all-ON or V8.1 all-OFF) migrate to the V8.2 profile defaults. Other version-1 A/B values are preserved and rewritten as version 2.
+- The companion `v8_<preset>` blob keeps the same field layout but advances from version 1 to version 2. On load, only exact legacy Tube/British factory tuples (V8.0 all-ON or V8.1 all-OFF) migrate to the V8.2 profile defaults. Other version-1 A/B values are preserved and rewritten as version 2.
 - The API reports detector activity and actual combined P1/P2 H2/H3 reductions after shared safety clamps. The /dsp page polls and displays those metrics while any AHC controller is active. P3 Meter remains independently switchable and diagnostic only.
 - P3's budget mapping remains untouched pending real-device meter capture.
 - Required device validation: build/flash; compare P1-only, P2-only and P1+P2 at matched programme level; inspect activity/reduction metrics; confirm no audible thinning, transient dulling, image movement or underrun regression. Capture P3 meter baseline separately before enabling or retuning its controller.
