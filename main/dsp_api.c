@@ -155,9 +155,10 @@ static esp_err_t save_character_v8_options(dsp_preset_id_t id)
 
 static bool character_density_value_valid(uint16_t value)
 {
-    return value == 100U || value == 200U || value == 300U || value == 400U;
+    return value == 400U;
 }
 
+/* Character density is fixed in DSP at 4x; legacy den_* NVS blobs are ignored. */
 static esp_err_t save_character_density_options_for(
     dsp_preset_id_t id, const dsp_character_density_t *density)
 {
@@ -165,84 +166,18 @@ static esp_err_t save_character_density_options_for(
         !character_density_value_valid(density->h2_density_x100) ||
         !character_density_value_valid(density->h3_density_x100))
         return ESP_ERR_INVALID_ARG;
-
-    dsp_character_density_blob_t blob;
-    memset(&blob, 0, sizeof(blob));
-    blob.magic = DSP_CHARACTER_DENSITY_MAGIC;
-    blob.version = DSP_CHARACTER_DENSITY_VERSION;
-    blob.h2_density_x100 = density->h2_density_x100;
-    blob.h3_density_x100 = density->h3_density_x100;
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
-    if (err != ESP_OK)
-        return err;
-    char key[8];
-    snprintf(key, sizeof(key), "den_%d", (int)id);
-    err = nvs_set_blob(nvs, key, &blob, sizeof(blob));
-    if (err == ESP_OK)
-        err = nvs_commit(nvs);
-    nvs_close(nvs);
-    return err;
+    return ESP_OK;
 }
 
 static esp_err_t save_character_density_options(dsp_preset_id_t id)
 {
-    dsp_character_density_t density;
-    esp_err_t err = dsp_engine_get_character_density(&density);
-    return (err == ESP_OK)
-        ? save_character_density_options_for(id, &density) : err;
+    return (id >= 0 && id < DSP_NUM_PRESETS) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
 static esp_err_t load_character_density_options(dsp_preset_id_t id)
 {
-    if (id < 0 || id >= DSP_NUM_PRESETS)
-        return ESP_ERR_INVALID_ARG;
-
-    dsp_character_density_t density = {
-        .h2_density_x100 = 100U,
-        .h3_density_x100 = 100U
-    };
-    char key[8];
-    snprintf(key, sizeof(key), "den_%d", (int)id);
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
-    if (err == ESP_ERR_NVS_NOT_FOUND)
-        return dsp_engine_set_character_density(&density);
-    if (err != ESP_OK)
-        return err;
-
-    size_t len = 0U;
-    err = nvs_get_blob(nvs, key, NULL, &len);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        nvs_close(nvs);
-        return dsp_engine_set_character_density(&density);
-    }
-    if (err != ESP_OK) {
-        nvs_close(nvs);
-        return err;
-    }
-    if (len != sizeof(dsp_character_density_blob_t)) {
-        nvs_close(nvs);
-        ESP_LOGW(TAG, "Preset %d Character density size invalid; using 1x", (int)id);
-        return dsp_engine_set_character_density(&density);
-    }
-
-    dsp_character_density_blob_t blob;
-    size_t read_len = sizeof(blob);
-    err = nvs_get_blob(nvs, key, &blob, &read_len);
-    nvs_close(nvs);
-    if (err != ESP_OK || read_len != sizeof(blob) ||
-        blob.magic != DSP_CHARACTER_DENSITY_MAGIC ||
-        blob.version != DSP_CHARACTER_DENSITY_VERSION ||
-        !character_density_value_valid(blob.h2_density_x100) ||
-        !character_density_value_valid(blob.h3_density_x100)) {
-        ESP_LOGW(TAG, "Preset %d Character density invalid; using 1x", (int)id);
-        return dsp_engine_set_character_density(&density);
-    }
-
-    density.h2_density_x100 = blob.h2_density_x100;
-    density.h3_density_x100 = blob.h3_density_x100;
-    return dsp_engine_set_character_density(&density);
+    /* Do not restore obsolete 1x/2x/3x/4x preset values. DSP always runs 4x. */
+    return (id >= 0 && id < DSP_NUM_PRESETS) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
 static esp_err_t load_character_v8_options(dsp_preset_id_t id)
@@ -1085,9 +1020,9 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
 
     if (blob.character_stage_mask != DSP_CHARACTER_STAGE_MASK_ALL ||
         blob.character_feature_mask != DSP_CHARACTER_FEATURE_MASK_ALL) {
-        ESP_LOGW(TAG,
-                 "Preset %d Character A/B diagnostic bypass active: stage=%u feature=%u",
-                 (int)id, blob.character_stage_mask, blob.character_feature_mask);
+        ESP_LOGI(TAG,
+                 "Preset %d legacy Character A/B mask ignored; all stages and parameters remain ON",
+                 (int)id);
     }
 
     err = dsp_engine_set_character(&blob.character);
@@ -1270,8 +1205,8 @@ static esp_err_t reset_preset_options(dsp_preset_id_t id)
     }
     if (err == ESP_OK) {
         const dsp_character_density_t density_defaults = {
-            .h2_density_x100 = 100U,
-            .h3_density_x100 = 100U
+            .h2_density_x100 = 400U,
+            .h3_density_x100 = 400U
         };
         err = save_character_density_options_for(id, &density_defaults);
     }
