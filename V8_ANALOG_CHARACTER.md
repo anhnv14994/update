@@ -259,3 +259,11 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - No Character/HF filter coefficients, detector time constants, voicing gains, HF A/B levels, Air gate, spatial processing, RTP, ring buffers, output scheduling, or drift handling were intentionally changed.
 - Per-stage cycle profiling remains available when `CONFIG_DSP_CHARACTER_PROFILE=y` (Kconfig default is `y`). The endpoint `GET /api/dsp/character_diag` reports `stage_avg_us=[Stage1, Stage2, HF]` and matching `stage_max_us`. These figures isolate DSP sections more usefully than task CPU percentages.
 - Build, runtime cycle measurements, underrun validation and listening A/B on the ESP32-S3 remain mandatory; source-level operation reduction is not a measured millisecond claim.
+
+
+### HF arithmetic reduction follow-up
+
+- HF A-band squared output is now computed once per channel/sample when either Air H2 or spectral-flux metering needs it. The same cached power feeds both paths, avoiding a second identical multiplication when both features are active.
+- HF transient A/B and sibling-guard ratios now multiply by a two-iteration Newton–Raphson reciprocal approximation rather than invoking float division per sample. All denominators have positive offsets (0.0012, 0.0015, or 0.0005), so the helper's input is positive and normal for the audio signal range.
+- An offline float32 sweep over denominator values from 0.0005 to 100 found maximum reciprocal relative error around 6.7e-6 after two iterations. This is a numerical estimate, not an ESP32-S3 cycle benchmark; device listening and cycle measurements remain required.
+- The changes affect only HF control arithmetic. Bandpass coefficients, detector attack/release, thresholds, soft-decision curve, A/B gains, Air H2 amount and output mix remain unchanged apart from negligible reciprocal approximation rounding.
