@@ -24,6 +24,8 @@ static const char *TAG = "dsp_api";
 
 #define DSP_CHARACTER_V8_MAGIC   0x56384338U /* "V8C8" */
 #define DSP_CHARACTER_V8_VERSION 2U
+#define DSP_CHARACTER_DENSITY_MAGIC 0x48443233U /* "HD23" */
+#define DSP_CHARACTER_DENSITY_VERSION 1U
 
 typedef struct {
     uint32_t magic;
@@ -36,6 +38,13 @@ typedef struct {
     uint8_t p3_budget_pct;
     uint8_t p3_max_reduction_pct;
 } dsp_character_v8_options_blob_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t h2_density_x100;
+    uint16_t h3_density_x100;
+} dsp_character_density_blob_t;
 
 typedef struct {
     uint32_t magic;
@@ -144,10 +153,106 @@ static esp_err_t save_character_v8_options(dsp_preset_id_t id)
         ? save_character_v8_options_for(id, &config) : err;
 }
 
+static bool character_density_value_valid(uint16_t value)
+{
+    return value == 100U || value == 200U || value == 300U || value == 400U;
+}
+
+static esp_err_t save_character_density_options_for(
+    dsp_preset_id_t id, const dsp_character_density_t *density)
+{
+    if (id < 0 || id >= DSP_NUM_PRESETS || !density ||
+        !character_density_value_valid(density->h2_density_x100) ||
+        !character_density_value_valid(density->h3_density_x100))
+        return ESP_ERR_INVALID_ARG;
+
+    const dsp_character_density_blob_t blob = {
+        .magic = DSP_CHARACTER_DENSITY_MAGIC,
+        .version = DSP_CHARACTER_DENSITY_VERSION,
+        .h2_density_x100 = density->h2_density_x100,
+        .h3_density_x100 = density->h3_density_x100
+    };
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK)
+        return err;
+    char key[8];
+    snprintf(key, sizeof(key), "den_%d", (int)id);
+    err = nvs_set_blob(nvs, key, &blob, sizeof(blob));
+    if (err == ESP_OK)
+        err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+static esp_err_t save_character_density_options(dsp_preset_id_t id)
+{
+    dsp_character_density_t density;
+    esp_err_t err = dsp_engine_get_character_density(&density);
+    return (err == ESP_OK)
+        ? save_character_density_options_for(id, &density) : err;
+}
+
+static esp_err_t load_character_density_options(dsp_preset_id_t id)
+{
+    if (id < 0 || id >= DSP_NUM_PRESETS)
+        return ESP_ERR_INVALID_ARG;
+
+    dsp_character_density_t density = {
+        .h2_density_x100 = 100U,
+        .h3_density_x100 = 100U
+    };
+    char key[8];
+    snprintf(key, sizeof(key), "den_%d", (int)id);
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
+    if (err == ESP_ERR_NVS_NOT_FOUND)
+        return dsp_engine_set_character_density(&density);
+    if (err != ESP_OK)
+        return err;
+
+    size_t len = 0U;
+    err = nvs_get_blob(nvs, key, NULL, &len);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(nvs);
+        return dsp_engine_set_character_density(&density);
+    }
+    if (err != ESP_OK) {
+        nvs_close(nvs);
+        return err;
+    }
+    if (len != sizeof(dsp_character_density_blob_t)) {
+        nvs_close(nvs);
+        ESP_LOGW(TAG, "Preset %d Character density size invalid; using 1x", (int)id);
+        return dsp_engine_set_character_density(&density);
+    }
+
+    dsp_character_density_blob_t blob;
+    size_t read_len = sizeof(blob);
+    err = nvs_get_blob(nvs, key, &blob, &read_len);
+    nvs_close(nvs);
+    if (err != ESP_OK || read_len != sizeof(blob) ||
+        blob.magic != DSP_CHARACTER_DENSITY_MAGIC ||
+        blob.version != DSP_CHARACTER_DENSITY_VERSION ||
+        !character_density_value_valid(blob.h2_density_x100) ||
+        !character_density_value_valid(blob.h3_density_x100)) {
+        ESP_LOGW(TAG, "Preset %d Character density invalid; using 1x", (int)id);
+        return dsp_engine_set_character_density(&density);
+    }
+
+    density.h2_density_x100 = blob.h2_density_x100;
+    density.h3_density_x100 = blob.h3_density_x100;
+    return dsp_engine_set_character_density(&density);
+}
+
 static esp_err_t load_character_v8_options(dsp_preset_id_t id)
 {
     if (id < 0 || id >= DSP_NUM_PRESETS)
         return ESP_ERR_INVALID_ARG;
+
+    esp_err_t density_err = load_character_density_options(id);
+    if (density_err != ESP_OK)
+        return density_err;
 
     char key[8];
     snprintf(key, sizeof(key), "v8_%d", (int)id);
@@ -1114,6 +1219,9 @@ static esp_err_t save_preset_options(dsp_preset_id_t id)
         err = save_character_v8_options(id);
     }
     if (err == ESP_OK) {
+        err = save_character_density_options(id);
+    }
+    if (err == ESP_OK) {
         ESP_LOGI(TAG,
                  "Preset %d saved: DSP=%u Character=%u HF=%u/%u Loudness=%u Spatial=%u A/B=%u/%u",
                  (int)id, blob.dsp_enabled, blob.character.enabled ? 1U : 0U,
@@ -1159,6 +1267,13 @@ static esp_err_t reset_preset_options(dsp_preset_id_t id)
         dsp_character_v8_config_t v8_defaults;
         character_v8_defaults_for_mode(DSP_CHARACTER_CUSTOM, &v8_defaults);
         err = save_character_v8_options_for(id, &v8_defaults);
+    }
+    if (err == ESP_OK) {
+        const dsp_character_density_t density_defaults = {
+            .h2_density_x100 = 100U,
+            .h3_density_x100 = 100U
+        };
+        err = save_character_density_options_for(id, &density_defaults);
     }
     if (err == ESP_OK && id == dsp_engine_get_active_preset())
         err = apply_preset_options(id);
@@ -1763,6 +1878,15 @@ static esp_err_t send_character_v8_p3_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
     cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
                             metrics.harmonic_to_dry_pct);
+    cJSON_AddNumberToObject(root, "stage1_harmonic_rms", metrics.stage1_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
+    cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
+    cJSON_AddNumberToObject(root, "hf_air_harmonic_rms", metrics.hf_air_harmonic_rms);
+    cJSON_AddNumberToObject(root, "inband_dry_rms", metrics.inband_dry_rms);
+    cJSON_AddNumberToObject(root, "inband_harmonic_rms", metrics.inband_harmonic_rms);
+    cJSON_AddNumberToObject(root, "inband_harmonic_to_dry_pct",
+                            metrics.inband_harmonic_to_dry_pct);
     cJSON_AddNumberToObject(root, "p1_activity_pct", metrics.p1_activity_pct);
     cJSON_AddNumberToObject(root, "p2_activity_pct", metrics.p2_activity_pct);
     cJSON_AddNumberToObject(root, "p12_h2_reduction_pct",
@@ -1809,8 +1933,10 @@ static esp_err_t api_character_v8_p3_handler(httpd_req_t *req)
 static esp_err_t send_character_v8_state(httpd_req_t *req)
 {
     dsp_character_v8_config_t config;
+    dsp_character_density_t density;
     dsp_character_v8_p3_metrics_t metrics;
     if (dsp_engine_get_character_v8_config(&config) != ESP_OK ||
+        dsp_engine_get_character_density(&density) != ESP_OK ||
         dsp_engine_get_character_v8_p3_metrics(&metrics) != ESP_OK)
         return httpd_resp_send_500(req);
 
@@ -1826,12 +1952,23 @@ static esp_err_t send_character_v8_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "p3_budget_pct", config.p3_budget_pct);
     cJSON_AddNumberToObject(root, "p3_max_reduction_pct",
                             config.p3_max_reduction_pct);
+    cJSON_AddNumberToObject(root, "h2_density_x100", density.h2_density_x100);
+    cJSON_AddNumberToObject(root, "h3_density_x100", density.h3_density_x100);
     cJSON_AddBoolToObject(root, "p3_meter_enabled", metrics.enabled);
     cJSON_AddNumberToObject(root, "p3_meter_blocks", metrics.blocks);
     cJSON_AddNumberToObject(root, "dry_rms", metrics.dry_rms);
     cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
     cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
                             metrics.harmonic_to_dry_pct);
+    cJSON_AddNumberToObject(root, "stage1_harmonic_rms", metrics.stage1_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
+    cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
+    cJSON_AddNumberToObject(root, "hf_air_harmonic_rms", metrics.hf_air_harmonic_rms);
+    cJSON_AddNumberToObject(root, "inband_dry_rms", metrics.inband_dry_rms);
+    cJSON_AddNumberToObject(root, "inband_harmonic_rms", metrics.inband_harmonic_rms);
+    cJSON_AddNumberToObject(root, "inband_harmonic_to_dry_pct",
+                            metrics.inband_harmonic_to_dry_pct);
     cJSON_AddNumberToObject(root, "p1_activity_pct", metrics.p1_activity_pct);
     cJSON_AddNumberToObject(root, "p2_activity_pct", metrics.p2_activity_pct);
     cJSON_AddNumberToObject(root, "p12_h2_reduction_pct",
@@ -1880,6 +2017,20 @@ static bool v8_read_optional_pct(cJSON *body, const char *name,
     return true;
 }
 
+static bool v8_read_optional_density(cJSON *body, const char *name,
+                                    uint16_t *value, bool *changed)
+{
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(body, name);
+    if (!item)
+        return true;
+    if (!cJSON_IsNumber(item) || item->valuedouble != (double)item->valueint ||
+        !character_density_value_valid((uint16_t)item->valueint))
+        return false;
+    *value = (uint16_t)item->valueint;
+    *changed = true;
+    return true;
+}
+
 static esp_err_t api_character_v8_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET)
@@ -1891,11 +2042,14 @@ static esp_err_t api_character_v8_handler(httpd_req_t *req)
         return send_error_json(req, 400, "invalid or empty json");
 
     dsp_character_v8_config_t config;
-    if (dsp_engine_get_character_v8_config(&config) != ESP_OK) {
+    dsp_character_density_t density;
+    if (dsp_engine_get_character_v8_config(&config) != ESP_OK ||
+        dsp_engine_get_character_density(&density) != ESP_OK) {
         cJSON_Delete(body);
         return httpd_resp_send_500(req);
     }
     bool changed = false;
+    bool density_changed = false;
     bool meter_changed = false;
     dsp_character_v8_p3_metrics_t metrics;
     if (dsp_engine_get_character_v8_p3_metrics(&metrics) != ESP_OK) {
@@ -1917,17 +2071,26 @@ static esp_err_t api_character_v8_handler(httpd_req_t *req)
         v8_read_optional_pct(body, "p3_max_reduction_pct",
                              &config.p3_max_reduction_pct, 0U, 50U, &changed) &&
         v8_read_optional_bool(body, "p3_meter_enabled", &meter_enabled,
-                              &meter_changed);
+                              &meter_changed) &&
+        v8_read_optional_density(body, "h2_density_x100",
+                                 &density.h2_density_x100, &density_changed) &&
+        v8_read_optional_density(body, "h3_density_x100",
+                                 &density.h3_density_x100, &density_changed);
     cJSON_Delete(body);
     if (!valid)
         return send_error_json(req, 400, "invalid V8 fields or percentage range");
-    if (!changed && !meter_changed)
+    if (!changed && !density_changed && !meter_changed)
         return send_error_json(req, 400, "at least one V8 setting is required");
 
     if (changed) {
         esp_err_t err = dsp_engine_set_character_v8_config(&config);
         if (err != ESP_OK)
             return send_error_json(req, 400, "invalid V8 configuration");
+    }
+    if (density_changed) {
+        esp_err_t err = dsp_engine_set_character_density(&density);
+        if (err != ESP_OK)
+            return send_error_json(req, 400, "invalid Character H2/H3 density multiplier");
     }
     if (meter_changed) {
         esp_err_t err = dsp_engine_set_character_v8_p3_meter(meter_enabled);
