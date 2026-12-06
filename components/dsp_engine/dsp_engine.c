@@ -3725,35 +3725,38 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                  * Direct reads remove the temporary snapshot array and its copy
                  * pass while preserving the same per-sample, order-independent P2
                  * decision. */
-                float p2_upper_dominance[2];
-                float p2_lower_dominance[2];
+                float p2_upper_dominance = 0.0f;
+                float p2_lower_dominance = 0.0f;
                 if (v8_p2_active) {
+                    /* Stereo-linked source-band balance: the same P2 allocation
+                     * is applied to L/R, avoiding image movement on asymmetric mixes. */
+                    float lower_norm = 0.0f;
+                    float upper_norm = 0.0f;
                     for (unsigned ch = 0; ch < 2; ++ch) {
-                        p2_upper_dominance[ch] = 0.0f;
-                        p2_lower_dominance[ch] = 0.0f;
                         const float lower_raw =
                             cs->stage[0].mean_square[ch] * 48.0f;
                         const float upper_raw =
                             cs->stage[1].mean_square[ch] * 32.0f;
-                        const float lower_norm =
-                            lower_raw < 1.0f ? lower_raw : 1.0f;
-                        const float upper_norm =
-                            upper_raw < 1.0f ? upper_raw : 1.0f;
-
-                        /* Relative dominance keeps P2 effective at quiet listening
-                         * levels. The 0.02 floor prevents unstable decisions near silence. */
-                        const float dominance_recip =
-                            reciprocal_positive_approx(upper_norm + lower_norm + 0.02f);
-                        if (upper_norm > lower_norm)
-                            p2_upper_dominance[ch] =
-                                (upper_norm - lower_norm) * dominance_recip;
-                        else if (lower_norm > upper_norm)
-                            p2_lower_dominance[ch] =
-                                (lower_norm - upper_norm) * dominance_recip;
-                        v8_p2_activity_sum +=
-                            p2_upper_dominance[ch] + p2_lower_dominance[ch];
-                        v8_p2_activity_count++;
+                        lower_norm += lower_raw < 1.0f ? lower_raw : 1.0f;
+                        upper_norm += upper_raw < 1.0f ? upper_raw : 1.0f;
                     }
+                    lower_norm *= 0.5f;
+                    upper_norm *= 0.5f;
+
+                    /* Relative dominance keeps P2 effective at quiet listening
+                     * levels. The 0.02 floor prevents unstable decisions near silence. */
+                    const float dominance_recip =
+                        reciprocal_positive_approx(upper_norm + lower_norm + 0.02f);
+                    if (upper_norm > lower_norm)
+                        p2_upper_dominance =
+                            (upper_norm - lower_norm) * dominance_recip;
+                    else if (lower_norm > upper_norm)
+                        p2_lower_dominance =
+                            (lower_norm - upper_norm) * dominance_recip;
+
+                    v8_p2_activity_sum +=
+                        p2_upper_dominance + p2_lower_dominance;
+                    v8_p2_activity_count++;
                 }
 
                 for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
@@ -3840,10 +3843,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
                                 if (stage == 0U) {
                                     p2_h2_cut = (current_v8_p2_amount * 0.16f) *
-                                        p2_upper_dominance[ch];
+                                        p2_upper_dominance;
                                 } else {
                                     const float lower_weight =
-                                        current_v8_p2_amount * p2_lower_dominance[ch];
+                                        current_v8_p2_amount * p2_lower_dominance;
                                     p2_h2_cut = 0.12f * lower_weight;
                                     p2_h3_cut = 0.30f * lower_weight;
                                 }
