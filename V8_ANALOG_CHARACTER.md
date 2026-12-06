@@ -267,3 +267,10 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - HF transient A/B and sibling-guard ratios now multiply by a two-iteration Newton–Raphson reciprocal approximation rather than invoking float division per sample. All denominators have positive offsets (0.0012, 0.0015, or 0.0005), so the helper's input is positive and normal for the audio signal range.
 - An offline float32 sweep over denominator values from 0.0005 to 100 found maximum reciprocal relative error around 6.7e-6 after two iterations. This is a numerical estimate, not an ESP32-S3 cycle benchmark; device listening and cycle measurements remain required.
 - The changes affect only HF control arithmetic. Bandpass coefficients, detector attack/release, thresholds, soft-decision curve, A/B gains, Air H2 amount and output mix remain unchanged apart from negligible reciprocal approximation rounding.
+
+## 14. HF inner-loop performance pass 2
+
+- HF smoothstep shaping now uses a bounded branch-free helper. Every A/B/guard input is clamped to [0, 1] immediately before shaping, so the helper no longer repeats two range-check branches per call; the transfer curve is unchanged.
+- The shared per-frame A/B mix and spectral-flux gains are calculated once and reused for left/right output, rather than repeating those common multiplications in both channel paths.
+- No HF filter coefficients, detector/envelope state, attack/release constants, transient thresholds, soft-decision curve, sibling guard, Air H2 path, or programmed A/B strength were intentionally changed. Gain factorization may change only last-bit float rounding.
+- This is a source-level operation reduction, not a measured timing result. Build on ESP-IDF, compare `character_diag` and `dsp_avg` on the same track/configuration, then level-match and listen for transient/sibilance/image changes before keeping the pass.
