@@ -1038,21 +1038,29 @@ static inline float character_adaa_poly_residual(
     float mean_square, float mean_square_prev,
     float even_gain, float odd_gain)
 {
-    /* Reuse the detector's current power and cached previous power. */
-    const float xp = x * x_prev;
-    const float ms = 0.5f * (mean_square + mean_square_prev);
+    /* Reuse the detector's current and previous power. Factoring the cubic
+     * ADAA term avoids separately forming aa3, midpoint and 1.5*ms*mid:
+     *
+     * aa3 - 1.5*ms*mid
+     *   = (x + x_prev) * (0.25*(x2 + x2_prev)
+     *                     - 0.375*(mean_square + mean_square_prev)).
+     *
+     * This is algebraically equivalent; only floating-point rounding order differs. */
+    const float mean_sum = mean_square + mean_square_prev;
+    const float ms = 0.5f * mean_sum;
     float residual = 0.0f;
 
     if (even_gain != 0.0f) {
+        const float xp = x * x_prev;
         const float aa2 = (x2 + xp + x2_prev) * 0.333333333333f;
         residual += even_gain * (aa2 - ms);
     }
 
     if (odd_gain != 0.0f) {
-        /* Algebraically identical to x³+x²p+xp²+p³, with fewer multiplies. */
-        const float aa3 = (x + x_prev) * (x2 + x2_prev) * 0.25f;
-        const float mid = (x + x_prev) * 0.5f;
-        residual += odd_gain * (aa3 - 1.5f * ms * mid);
+        const float x_sum = x + x_prev;
+        const float aa3_shape =
+            (x2 + x2_prev) * 0.25f - mean_sum * 0.375f;
+        residual += odd_gain * (x_sum * aa3_shape);
     }
 
     return residual;
