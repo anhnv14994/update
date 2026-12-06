@@ -192,11 +192,11 @@ static esp_err_t load_character_v8_options(dsp_preset_id_t id)
                     config.p3_budget_pct == 32U &&
                     config.p3_max_reduction_pct == 15U;
                 const bool old_tube_defaults =
-                    character.mode == DSP_CHARACTER_TUBE && tube_tuple &&
+                    blob.version == 1U && character.mode == DSP_CHARACTER_TUBE && tube_tuple &&
                     ((!config.p1_enabled && !config.p2_enabled && !config.p3_enabled) ||
                      (config.p1_enabled && config.p2_enabled && config.p3_enabled));
                 const bool old_british_defaults =
-                    character.mode == DSP_CHARACTER_BRITISH && british_tuple &&
+                    blob.version == 1U && character.mode == DSP_CHARACTER_BRITISH && british_tuple &&
                     ((!config.p1_enabled && !config.p2_enabled && !config.p3_enabled) ||
                      (config.p1_enabled && config.p2_enabled && config.p3_enabled));
                 if (old_tube_defaults || old_british_defaults) {
