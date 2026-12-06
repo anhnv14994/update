@@ -528,6 +528,27 @@ static inline float smoothstep01(float x)
     return x * x * (3.0f - 2.0f * x);
 }
 
+/*
+ * Fast positive reciprocal for bounded HF detector denominators.
+ * The bit-level seed is refined twice with Newton-Raphson. Inputs here are
+ * strictly positive (each call site adds a 0.0005f or larger offset), finite,
+ * and in the normal-float range. Two iterations keep relative error very low
+ * while avoiding repeated software float-division helpers in the sample loop.
+ */
+static inline float reciprocal_positive_approx(float x)
+{
+    union {
+        float f;
+        uint32_t u;
+    } input = { .f = x }, estimate;
+
+    estimate.u = 0x7EF311C3U - input.u;
+    float y = estimate.f;
+    y = y * (2.0f - x * y);
+    y = y * (2.0f - x * y);
+    return y;
+}
+
 /* Audio-task-owned PRNG: TPDF dither at the Float -> PCM16 boundary. */
 static uint32_t s_dsp_dither_rng = 0xA341316CU;
 
@@ -4067,8 +4088,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
                     const float a_raw = a_active
                         ? clampf_local(
-                            (hf->fast_env_a_link - 1.25f * hf->slow_env_a_link - 0.0006f) /
-                                (hf->fast_env_a_link + 0.0012f),
+                            (hf->fast_env_a_link - 1.25f * hf->slow_env_a_link - 0.0006f) *
+                                reciprocal_positive_approx(hf->fast_env_a_link + 0.0012f),
                             0.0f, 1.0f)
                         : 0.0f;
                     const float a_control = hf_v2_soft_decision
@@ -4093,7 +4114,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             hf->fast_env_b_link - 1.30f * hf->slow_env_b_link - 0.0009f;
                         const float b_raw = numerator > 0.0f
                             ? clampf_local(
-                                numerator / (hf->fast_env_b_link + 0.0015f),
+                                numerator * reciprocal_positive_approx(hf->fast_env_b_link + 0.0015f),
                                 0.0f, 1.0f)
                             : 0.0f;
                         const float b_control = hf_v2_soft_decision
@@ -4108,7 +4129,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 hf_sib_guard[0] = hf_sib_guard[1] = 0.65f;
                             } else {
                                 const float position = clampf_local(
-                                    (hf->slow_env_b_link / reference - 0.75f) / 1.25f,
+                                    (hf->slow_env_b_link * reciprocal_positive_approx(reference) - 0.75f) * 0.8f,
                                     0.0f, 1.0f);
                                 const float shaped = hf_v2_soft_decision
                                     ? smoothstep01(position) : position;
@@ -4121,8 +4142,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     for (unsigned ch = 0; ch < 2; ++ch) {
                         const float a_raw = a_active
                             ? clampf_local(
-                                (hf->fast_env_a[ch] - 1.25f * hf->slow_env_a[ch] - 0.0006f) /
-                                    (hf->fast_env_a[ch] + 0.0012f),
+                                (hf->fast_env_a[ch] - 1.25f * hf->slow_env_a[ch] - 0.0006f) *
+                                    reciprocal_positive_approx(hf->fast_env_a[ch] + 0.0012f),
                                 0.0f, 1.0f)
                             : 0.0f;
                         transient_a_control[ch] = hf_v2_soft_decision
@@ -4133,7 +4154,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 hf->fast_env_b[ch] - 1.30f * hf->slow_env_b[ch] - 0.0009f;
                             const float b_raw = numerator > 0.0f
                                 ? clampf_local(
-                                    numerator / (hf->fast_env_b[ch] + 0.0015f),
+                                    numerator * reciprocal_positive_approx(hf->fast_env_b[ch] + 0.0015f),
                                     0.0f, 1.0f)
                                 : 0.0f;
                             transient_b_control[ch] = hf_v2_soft_decision
@@ -4146,7 +4167,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                     hf_sib_guard[ch] = 0.65f;
                                 } else {
                                     const float position = clampf_local(
-                                        (hf->slow_env_b[ch] / reference - 0.75f) / 1.25f,
+                                        (hf->slow_env_b[ch] * reciprocal_positive_approx(reference) - 0.75f) * 0.8f,
                                         0.0f, 1.0f);
                                     const float shaped = hf_v2_soft_decision
                                         ? smoothstep01(position) : position;
