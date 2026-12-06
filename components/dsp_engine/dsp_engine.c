@@ -519,12 +519,12 @@ static inline float clampf_local(float x, float lo, float hi)
 
 /*
  * C1-continuous soft decision for transient/guard control signals.
- * The endpoints have zero slope, reducing abrupt modulation when a detector
- * crosses its activation or saturation threshold.
+ * Callers clamp the input to [0, 1] before entering this helper.
+ * Keeping this bounded form branch-free avoids repeating the same clamps
+ * in the per-sample HF control path.
  */
-static inline float smoothstep01(float x)
+static inline float smoothstep01_bounded(float x)
 {
-    x = clampf_local(x, 0.0f, 1.0f);
     return x * x * (3.0f - 2.0f * x);
 }
 
@@ -4093,7 +4093,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             0.0f, 1.0f)
                         : 0.0f;
                     const float a_control = hf_v2_soft_decision
-                        ? smoothstep01(a_raw) : a_raw;
+                        ? smoothstep01_bounded(a_raw) : a_raw;
                     transient_a_control[0] = a_control;
                     transient_a_control[1] = a_control;
 
@@ -4118,7 +4118,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 0.0f, 1.0f)
                             : 0.0f;
                         const float b_control = hf_v2_soft_decision
-                            ? smoothstep01(b_raw) : b_raw;
+                            ? smoothstep01_bounded(b_raw) : b_raw;
                         transient_b_control[0] = b_control;
                         transient_b_control[1] = b_control;
 
@@ -4132,7 +4132,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                     (hf->slow_env_b_link * reciprocal_positive_approx(reference) - 0.75f) * 0.8f,
                                     0.0f, 1.0f);
                                 const float shaped = hf_v2_soft_decision
-                                    ? smoothstep01(position) : position;
+                                    ? smoothstep01_bounded(position) : position;
                                 hf_sib_guard[0] = hf_sib_guard[1] =
                                     1.0f - 0.35f * shaped;
                             }
@@ -4147,7 +4147,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 0.0f, 1.0f)
                             : 0.0f;
                         transient_a_control[ch] = hf_v2_soft_decision
-                            ? smoothstep01(a_raw) : a_raw;
+                            ? smoothstep01_bounded(a_raw) : a_raw;
 
                         if (b_active) {
                             const float numerator =
@@ -4158,7 +4158,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                     0.0f, 1.0f)
                                 : 0.0f;
                             transient_b_control[ch] = hf_v2_soft_decision
-                                ? smoothstep01(b_raw) : b_raw;
+                                ? smoothstep01_bounded(b_raw) : b_raw;
 
                             /* Preserve the original per-channel sibling guard in L/R-local mode. */
                             const float reference = hf->slow_env_a[ch] + 0.0005f;
@@ -4170,7 +4170,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                         (hf->slow_env_b[ch] * reciprocal_positive_approx(reference) - 0.75f) * 0.8f,
                                         0.0f, 1.0f);
                                     const float shaped = hf_v2_soft_decision
-                                        ? smoothstep01(position) : position;
+                                        ? smoothstep01_bounded(position) : position;
                                     hf_sib_guard[ch] = 1.0f - 0.35f * shaped;
                                 }
                             }
@@ -4185,6 +4185,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     ? (0.70f + 0.30f * clampf_local(hf->flux_env_b, 0.0f, 1.0f))
                     : 1.0f;
 
+                /* Common per-frame gains: both channels share mix and flux gates. */
+                const float hf_a_mix_gain = hf->mix_a * 0.09648f * flux_gate_a;
+                const float hf_b_mix_gain = hf->mix_b * 0.05925f * flux_gate_b;
+
                 if (hf_v2_spectral_flux) {
                     hf_block_power_a +=
                         band_a_square[0] + band_a_square[1];
@@ -4197,8 +4201,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     float y = x[ch];
                     if (a_active) {
-                        y += band_a[ch] * transient_a_control[ch] * hf->mix_a *
-                            0.09648f * flux_gate_a;
+                        y += band_a[ch] * transient_a_control[ch] * hf_a_mix_gain;
                     }
 
                     if (air_active) {
@@ -4221,8 +4224,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     }
 
                     if (b_active) {
-                        y += band_b[ch] * transient_b_control[ch] * hf->mix_b *
-                            0.05925f * hf_sib_guard[ch] * flux_gate_b;
+                        y += band_b[ch] * transient_b_control[ch] *
+                            hf_sib_guard[ch] * hf_b_mix_gain;
                     }
 
                     if (ch == 0) yl = y;
