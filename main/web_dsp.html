@@ -2315,7 +2315,7 @@ function renderCharacterV8(){
       `Blocks ${blocks} · Full-band dry ${fmtRms(v.dry_rms)} · Residual ${fmtRms(v.harmonic_rms)} · H/D ${fmtPct(v.harmonic_to_dry_pct)}\n` +
       `Stage 1 (80–450 Hz): residual ${fmtRms(v.stage1_harmonic_rms)} · H/D band ${fmtPct(v.stage1_to_band_pct)}\n` +
       `Stage 2 (250–1400 Hz): residual ${fmtRms(v.stage2_harmonic_rms)} · H/D band ${fmtPct(v.stage2_to_band_pct)}\n` +
-      `HF Air H2 residual RMS ${fmtRms(v.hf_air_harmonic_rms)}\n` +
+      `HF Air (2–5 kHz source): ${fmtRms(v.hf_air_source_rms)} · H2 residual ${fmtRms(v.hf_air_harmonic_rms)} · H/D ${fmtPct(v.hf_air_to_band_pct)}\n` +
       `In-band 80–1400 Hz: dry ${fmtRms(v.inband_dry_rms)} · residual ${fmtRms(v.inband_harmonic_rms)} · H/D ${fmtPct(v.inband_harmonic_to_dry_pct)}`;
   }
 }
