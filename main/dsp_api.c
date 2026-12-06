@@ -166,12 +166,12 @@ static esp_err_t save_character_density_options_for(
         !character_density_value_valid(density->h3_density_x100))
         return ESP_ERR_INVALID_ARG;
 
-    const dsp_character_density_blob_t blob = {
-        .magic = DSP_CHARACTER_DENSITY_MAGIC,
-        .version = DSP_CHARACTER_DENSITY_VERSION,
-        .h2_density_x100 = density->h2_density_x100,
-        .h3_density_x100 = density->h3_density_x100
-    };
+    dsp_character_density_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = DSP_CHARACTER_DENSITY_MAGIC;
+    blob.version = DSP_CHARACTER_DENSITY_VERSION;
+    blob.h2_density_x100 = density->h2_density_x100;
+    blob.h3_density_x100 = density->h3_density_x100;
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
     if (err != ESP_OK)
