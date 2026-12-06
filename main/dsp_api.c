@@ -169,6 +169,40 @@ static esp_err_t load_character_v8_options(dsp_preset_id_t id)
                     .p3_budget_pct = blob.p3_budget_pct,
                     .p3_max_reduction_pct = blob.p3_max_reduction_pct
                 };
+
+                /* V8.0 materialized its Tube/British factory defaults in NVS.
+                 * Migrate only those exact legacy defaults to OFF. Any non-default
+                 * values are treated as user A/B choices and are preserved. */
+                dsp_character_t character = { .mode = DSP_CHARACTER_CUSTOM };
+                (void)dsp_engine_get_character(&character);
+                const bool old_tube_defaults =
+                    character.mode == DSP_CHARACTER_TUBE &&
+                    config.p1_enabled && config.p1_strength_pct == 40U &&
+                    config.p2_enabled && config.p2_strength_pct == 40U &&
+                    config.p3_enabled && config.p3_budget_pct == 40U &&
+                    config.p3_max_reduction_pct == 10U;
+                const bool old_british_defaults =
+                    character.mode == DSP_CHARACTER_BRITISH &&
+                    config.p1_enabled && config.p1_strength_pct == 60U &&
+                    config.p2_enabled && config.p2_strength_pct == 60U &&
+                    config.p3_enabled && config.p3_budget_pct == 32U &&
+                    config.p3_max_reduction_pct == 15U;
+                if (old_tube_defaults || old_british_defaults) {
+                    dsp_character_v8_config_t defaults;
+                    character_v8_defaults_for_mode(character.mode, &defaults);
+                    const esp_err_t apply_err =
+                        dsp_engine_set_character_v8_config(&defaults);
+                    if (apply_err != ESP_OK)
+                        return apply_err;
+                    const esp_err_t save_err = save_character_v8_options_for(id, &defaults);
+                    if (save_err != ESP_OK)
+                        ESP_LOGW(TAG, "Preset %d V8 default-off migration could not persist: %s",
+                                 (int)id, esp_err_to_name(save_err));
+                    else
+                        ESP_LOGI(TAG, "Preset %d V8 legacy factory reductions migrated OFF",
+                                 (int)id);
+                    return ESP_OK;
+                }
                 return dsp_engine_set_character_v8_config(&config);
             }
             ESP_LOGW(TAG, "Preset %d V8 options invalid; using mode defaults",

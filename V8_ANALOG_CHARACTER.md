@@ -281,11 +281,11 @@ This section supersedes earlier V8 draft statements about P1/P2/P3 profile defau
 
 ### Decisions from the 2026-12-06 offline review
 
-- **P1/P2/P3 factory defaults are OFF** for both Tube and British. They remain individually switchable and continue to persist per preset through the V8 NVS blob. Explicitly saved user values are not overwritten by this default change.
+- **P1/P2/P3 factory defaults are OFF** for both Tube and British. The migration recognizes and converts only the exact V8.0 factory-default ON tuples to OFF; non-default saved values are preserved as user A/B choices. Controls remain individually switchable and per-preset persistent.
 - P3 Meter remains OFF unless explicitly enabled for measurement. The controller must show meaningful intervention on real music and pass listening A/B before it earns default CPU time.
 - The Character generated-residual filter is now an **80 Hz LR4 high-pass**, implemented as two cascaded 2nd-order sections with Q=0.7071. This gives approximately 12.4 dB attenuation at the simulated 60 Hz difference product and about 0.34 dB at 180 Hz, matching the user's host simulation. It does not filter the original dry bass.
 - The Character nonlinear core defaults to the direct polynomial residual path. The direct path receives a provisional +4.5% harmonic-coefficient compensation based on offline simulation. First-order ADAA remains available through `CONFIG_DSP_CHARACTER_USE_ADAA=y` for device A/B; it is not the default.
-- Neither the residual HPF nor direct-polynomial voicing has yet passed ESP32-S3 listening or cycle validation.
+- Neither the residual LR4 HPF nor direct-polynomial voicing has yet passed ESP32-S3 listening or cycle validation.
 
 ### ABL-lite integration
 
