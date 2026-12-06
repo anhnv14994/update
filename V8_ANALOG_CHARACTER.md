@@ -234,8 +234,7 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 
 - P1/P2 level mapping: OFF, 20, 40, 60, 80, 100 internal strength.
 - P3 level mapping: OFF; then harmonic budget / maximum residual reduction = 40/10, 32/15, 26/20, 22/25, 18/30.
-- Tube Warm profile automatically loads P1=2, P2=2, P3=1.
-- British Natural profile automatically loads P1=3, P2=3, P3=2.
+- Tube Warm and British Natural profiles now default P1/P2/P3 to OFF. Per-preset saved experimental values remain independently restorable.
 - Selecting Tube/British applies the matching V8 configuration. On page load, the saved Character profile also initializes the runtime-only V8 configuration after reboot.
 - Manually changing any P1/P2/P3 level changes the Character profile label to Custom. The P3 Meter remains independent and does not change the selected profile.
 - The percentage fields in `/api/dsp/character_v8` are retained for compatibility with the DSP engine; the UI translates the five-level controls into those internal values.
@@ -284,7 +283,7 @@ This section supersedes earlier V8 draft statements about P1/P2/P3 profile defau
 
 - **P1/P2/P3 factory defaults are OFF** for both Tube and British. They remain individually switchable and continue to persist per preset through the V8 NVS blob. Explicitly saved user values are not overwritten by this default change.
 - P3 Meter remains OFF unless explicitly enabled for measurement. The controller must show meaningful intervention on real music and pass listening A/B before it earns default CPU time.
-- The Character generated-residual filter is now a **4th-order Butterworth HPF at 80 Hz**, implemented as two biquads using the Butterworth pole Q values. It targets low-frequency intermodulation residuals such as the 60 Hz difference product from 110 Hz + 170 Hz, while preserving H2 products at 180 Hz and above. It does not filter the original dry bass.
+- The Character generated-residual filter is now an **80 Hz LR4 high-pass**, implemented as two cascaded 2nd-order sections with Q=0.7071. This gives approximately 12.4 dB attenuation at the simulated 60 Hz difference product and about 0.34 dB at 180 Hz, matching the user's host simulation. It does not filter the original dry bass.
 - The Character nonlinear core defaults to the direct polynomial residual path. The direct path receives a provisional +4.5% harmonic-coefficient compensation based on offline simulation. First-order ADAA remains available through `CONFIG_DSP_CHARACTER_USE_ADAA=y` for device A/B; it is not the default.
 - Neither the residual HPF nor direct-polynomial voicing has yet passed ESP32-S3 listening or cycle validation.
 
@@ -310,5 +309,5 @@ This section supersedes earlier V8 draft statements about P1/P2/P3 profile defau
 - Source integration only. No ESP-IDF build, firmware flash, on-device CPU measurement, or listening A/B has been performed for V8.1 by this change.
 - Before enabling ABL-lite, run host tests in `components/abl_lite/test_abl_lite.c` using the documented GCC command, then build with ESP-IDF and verify no XSMT startup/pop, underrun, click, or output-level regression.
 - Compare Character direct polynomial against ADAA using the same input, volume, preset, and level-matched listening. Measure `character_diag`, `dsp_avg`, `dsp_max`, and output underruns.
-- Verify the 80 Hz residual HPF using bass intermodulation tests and listening for loss of bass body. Do not combine this evaluation with the ADAA A/B.
+- Verify the 80 Hz residual LR4 HPF using bass intermodulation tests and listening for loss of bass body. Do not combine this evaluation with the ADAA A/B.
 - `components/esp-raop-receiver/src/audio_buffer.c` remains untouched from the V8 parent; RTP prebuffer, ring-buffer, drift, and output scheduling behavior are outside this change.

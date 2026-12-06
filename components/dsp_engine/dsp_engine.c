@@ -233,7 +233,7 @@ typedef struct {
 typedef struct {
     character_stage_filter_t stage[CHARACTER_STAGE_COUNT];
     /* The identical residual HPF is shared after summing both stage outputs. */
-    biquad_coef_t residual_hpf[2]; /* 80 Hz, 4th-order Butterworth */
+    biquad_coef_t residual_hpf[2]; /* 80 Hz, 4th-order Linkwitz-Riley */
     /* HF source bands for transient A/B and the separate gated H2 Air path. */
     biquad_coef_t hf_band_a; /* 2–5 kHz, centered at 3.16 kHz */
     biquad_coef_t hf_band_b; /* 5–10 kHz, centered at 7.07 kHz */
@@ -1142,11 +1142,13 @@ static void rebuild_character_filters(void)
         next.stage[stage].slow_level_release_alpha = envelope_alpha(90.0f);
     }
 
-    /* Reject sub-80 Hz intermodulation products from generated residual. */
+    /* LR4 residual high-pass: two identical 2nd-order sections (Q=1/sqrt(2)).
+     * This is not a 4th-order Butterworth alignment; it matches the 60/180 Hz
+     * intermodulation attenuation validated in the host-side simulation. */
     calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 80.0f,
-                           DSP_SUBSONIC_HPF_Q1, &next.residual_hpf[0]);
+                           0.70710678118f, &next.residual_hpf[0]);
     calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 80.0f,
-                           DSP_SUBSONIC_HPF_Q2, &next.residual_hpf[1]);
+                           0.70710678118f, &next.residual_hpf[1]);
 
     /* HF refinement: transient A/B plus a separate gated H2 Air path; no static treble shelf. */
     calc_bandpass(DSP_SAMPLE_RATE_HZ, 3162.2777f, 1.054f, &next.hf_band_a);
@@ -3698,10 +3700,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                  * Direct reads remove the temporary snapshot array and its copy
                  * pass while preserving the same per-sample, order-independent P2
                  * decision. */
-                float p2_upper_dominance[2] = {0.0f, 0.0f};
-                float p2_lower_dominance[2] = {0.0f, 0.0f};
+                float p2_upper_dominance[2];
+                float p2_lower_dominance[2];
                 if (v8_p2_active) {
                     for (unsigned ch = 0; ch < 2; ++ch) {
+                        p2_upper_dominance[ch] = 0.0f;
+                        p2_lower_dominance[ch] = 0.0f;
                         const float lower_raw =
                             cs->stage[0].mean_square[ch] * 48.0f;
                         const float upper_raw =
@@ -3777,41 +3781,40 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         float even_gain = current_h2_gain[stage];
                         float odd_gain = current_h3_gain[stage];
 
-                        /* P1 and P2 are complementary controls, but both touch the
-                         * same generated H2/H3 coefficients. Combine their cuts once
-                         * and enforce a shared attenuation ceiling so simultaneous
-                         * activation cannot multiply two full-strength reductions. */
-                        float p1_h2_cut = 0.0f;
-                        float p1_h3_cut = 0.0f;
-                        if (v8_p1_active && transient_control > 0.0f) {
-                            const float transient_amount =
-                                current_v8_p1_amount * transient_control;
-                            p1_h2_cut = transient_amount * 0.10f;
-                            p1_h3_cut = transient_amount * 0.25f;
-                        }
-
-                        float p2_h2_cut = 0.0f;
-                        float p2_h3_cut = 0.0f;
-                        if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
-                            if (stage == 0U) {
-                                p2_h2_cut =
-                                    (current_v8_p2_amount * 0.12f) *
-                                    p2_upper_dominance[ch];
-                            } else {
-                                const float lower_weight =
-                                    current_v8_p2_amount * p2_lower_dominance[ch];
-                                p2_h2_cut = 0.08f * lower_weight;
-                                p2_h3_cut = 0.25f * lower_weight;
+                        /* P1/P2 are experimental reducers. Avoid all cut math in
+                         * the sample loop when both controls are bypassed. */
+                        if (v8_p1_active || v8_p2_active) {
+                            float p1_h2_cut = 0.0f;
+                            float p1_h3_cut = 0.0f;
+                            if (v8_p1_active && transient_control > 0.0f) {
+                                const float transient_amount =
+                                    current_v8_p1_amount * transient_control;
+                                p1_h2_cut = transient_amount * 0.10f;
+                                p1_h3_cut = transient_amount * 0.25f;
                             }
-                        }
 
-                        /* Shared P1+P2 limits: H2 <=20%, H3 <=30% reduction. */
-                        const float combined_h2_cut = clampf_local(
-                            p1_h2_cut + p2_h2_cut, 0.0f, 0.20f);
-                        const float combined_h3_cut = clampf_local(
-                            p1_h3_cut + p2_h3_cut, 0.0f, 0.30f);
-                        even_gain *= 1.0f - combined_h2_cut;
-                        odd_gain *= 1.0f - combined_h3_cut;
+                            float p2_h2_cut = 0.0f;
+                            float p2_h3_cut = 0.0f;
+                            if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
+                                if (stage == 0U) {
+                                    p2_h2_cut = (current_v8_p2_amount * 0.12f) *
+                                        p2_upper_dominance[ch];
+                                } else {
+                                    const float lower_weight =
+                                        current_v8_p2_amount * p2_lower_dominance[ch];
+                                    p2_h2_cut = 0.08f * lower_weight;
+                                    p2_h3_cut = 0.25f * lower_weight;
+                                }
+                            }
+
+                            /* Shared P1+P2 limits: H2 <=20%, H3 <=30% reduction. */
+                            const float combined_h2_cut = clampf_local(
+                                p1_h2_cut + p2_h2_cut, 0.0f, 0.20f);
+                            const float combined_h3_cut = clampf_local(
+                                p1_h3_cut + p2_h3_cut, 0.0f, 0.30f);
+                            even_gain *= 1.0f - combined_h2_cut;
+                            odd_gain *= 1.0f - combined_h3_cut;
+                        }
 
                         const float level_raw = mean_square * 32.0f;
                         const float level_norm = (level_raw < 1.0f)

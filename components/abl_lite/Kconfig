@@ -12,9 +12,9 @@ config ABL_LITE_THRESHOLD_DBFS
     range -40 0
     default -12
     help
-        Measure it by ear: play a 0 dBFS 50 Hz sine and raise the AirPlay
-        volume until the sub or amplifier distorts. The AirPlay volume maps to
-        30*(v-1) dB, so that setting in dB minus ~1.5 dB is a good start.
+        Calibrate at the actual I2S output level using the same preset and DSP
+        master/PEQ settings. RAOP volume maps to 30*(v-1) dB, but DSP gain also
+        changes the DAC level. Start below the measured onset of distortion.
 
 config ABL_LITE_SPLIT_HZ
     int "Bass band upper edge (Hz)"

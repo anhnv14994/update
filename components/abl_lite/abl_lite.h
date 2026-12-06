@@ -22,9 +22,9 @@
  * the bass in the "high" band because of the lowpass phase shift.
  *
  * g comes from a stereo-linked peak detector on `low`, a sliding-window
- * minimum + box average over the look-ahead window (no overshoot), then a
- * hold + one-pole release. Latency = lookahead - 1 frames (~2 ms at 44.1 kHz)
- * only while enabled.
+ * minimum over the look-ahead window (safe attack bound), then a hold +
+ * one-pole release that never exceeds the active minimum. Latency is
+ * lookahead - 1 frames (~2 ms at 44.1 kHz), only while enabled.
  */
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -95,7 +95,7 @@ void abl_lite_default_config(abl_lite_config_t *cfg);
 void abl_lite_init(abl_lite_t *s, float sample_rate);
 void abl_lite_reset(abl_lite_t *s);
 
-/* Any task. Values are clamped to the ranges above. */
+/* Task context only (not ISR). Values are clamped to the ranges above. */
 void abl_lite_set_config(abl_lite_t *s, const abl_lite_config_t *cfg);
 
 /* Audio task only. In-place, interleaved stereo float, normalised +-1.0.
