@@ -2795,7 +2795,7 @@ esp_err_t dsp_engine_get_character_hf_v2(dsp_character_hf_v2_t *out)
 
 
 /* ============================================================
- * Per-preset A/B masks; processing-time counters remain runtime-only
+ * Legacy A/B mask compatibility; all stages/features are fixed ON, timing is runtime-only
  * ============================================================ */
 
 esp_err_t dsp_engine_set_character_diagnostics(uint8_t stage_mask,
