@@ -9,6 +9,8 @@
 #include "freertos/task.h"
 #include <inttypes.h>
 #include <ctype.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 
 static const char *TAG = "web_log";
 
@@ -35,6 +37,8 @@ static char *s_http_snapshot = s_http_snapshot_fallback;
 static size_t s_http_snapshot_capacity = LOG_HTTP_FALLBACK_SIZE;
 
 static vprintf_like_t s_prev_vprintf = NULL;
+/* The hook is installed only while the user explicitly enables web capture. */
+static _Atomic bool s_capture_enabled = false;
 
 static void ring_write(const char *data, size_t len)
 {
@@ -90,7 +94,7 @@ static void ring_clear(void)
 }
 
 // vprintf hook: forward to the original output (serial console) unchanged,
-// AND append a formatted copy into the ring buffer.
+// and only format/copy a second time while capture is enabled.
 static int log_capture_vprintf(const char *fmt, va_list args)
 {
     va_list args_copy;
@@ -98,15 +102,36 @@ static int log_capture_vprintf(const char *fmt, va_list args)
 
     int ret = s_prev_vprintf ? s_prev_vprintf(fmt, args) : vprintf(fmt, args);
 
-    char line[256];
-    int n = vsnprintf(line, sizeof(line), fmt, args_copy);
-    va_end(args_copy);
-    if (n > 0) {
-        if ((size_t)n >= sizeof(line)) n = sizeof(line) - 1;
-        ring_write(line, (size_t)n);
+    if (atomic_load_explicit(&s_capture_enabled, memory_order_relaxed)) {
+        char line[256];
+        int n = vsnprintf(line, sizeof(line), fmt, args_copy);
+        if (n > 0) {
+            if ((size_t)n >= sizeof(line)) n = sizeof(line) - 1;
+            ring_write(line, (size_t)n);
+        }
     }
-
+    va_end(args_copy);
     return ret;
+}
+
+static void log_capture_set_enabled(bool enabled)
+{
+    const bool current = atomic_load_explicit(
+        &s_capture_enabled, memory_order_acquire);
+    if (current == enabled)
+        return;
+
+    if (enabled) {
+        /* Preserve any logger installed by another component while capture was OFF. */
+        vprintf_like_t previous = esp_log_set_vprintf(log_capture_vprintf);
+        if (previous && previous != log_capture_vprintf)
+            s_prev_vprintf = previous;
+        atomic_store_explicit(&s_capture_enabled, true, memory_order_release);
+    } else {
+        /* Stop copying immediately, then restore the original console logger. */
+        atomic_store_explicit(&s_capture_enabled, false, memory_order_release);
+        (void)esp_log_set_vprintf(s_prev_vprintf ? s_prev_vprintf : vprintf);
+    }
 }
 
 esp_err_t web_log_init(void)
@@ -136,8 +161,14 @@ esp_err_t web_log_init(void)
 
     s_write_pos = 0;
     s_filled = false;
-    s_prev_vprintf = esp_log_set_vprintf(log_capture_vprintf);
-    ESP_LOGI(TAG, "Web log capture active: ring=%u KB, HTTP snapshot=%u KB",
+
+    /* Discover and preserve the original console logger, but leave capture OFF. */
+    vprintf_like_t previous = esp_log_set_vprintf(log_capture_vprintf);
+    s_prev_vprintf = previous;
+    (void)esp_log_set_vprintf(s_prev_vprintf ? s_prev_vprintf : vprintf);
+    atomic_store_explicit(&s_capture_enabled, false, memory_order_release);
+
+    ESP_LOGI(TAG, "Web log ready: capture OFF (ring=%u KB, HTTP snapshot=%u KB)",
              (unsigned)(s_ring_capacity / 1024U),
              (unsigned)(s_http_snapshot_capacity / 1024U));
     return ESP_OK;
@@ -427,6 +458,76 @@ static esp_err_t api_log_clear_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t api_log_capture_send_state(httpd_req_t *req)
+{
+    char body[96];
+    const bool enabled = atomic_load_explicit(
+        &s_capture_enabled, memory_order_acquire);
+    const int n = snprintf(body, sizeof(body),
+        "{\"enabled\":%s,\"capacity_kb\":%u}",
+        enabled ? "true" : "false",
+        (unsigned)(s_ring_capacity / 1024U));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body,
+        (n > 0 && (size_t)n < sizeof(body)) ? n : HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t api_log_capture_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET)
+        return api_log_capture_send_state(req);
+    if (req->method != HTTP_POST)
+        return httpd_resp_send_err(req, HTTPD_405_METHOD_NOT_ALLOWED,
+                                   "GET or POST required");
+
+    char body[64] = {0};
+    if (req->content_len <= 0 || (size_t)req->content_len >= sizeof(body))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "JSON body with enabled boolean required");
+
+    int received = 0;
+    while (received < req->content_len) {
+        const int n = httpd_req_recv(
+            req, body + received, req->content_len - received);
+        if (n <= 0)
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                       "Could not read request body");
+        received += n;
+    }
+    body[received] = '\0';
+
+    char *value = strstr(body, "\"enabled\"");
+    if (!value || !(value = strchr(value, ':')))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "enabled boolean missing");
+    ++value;
+    while (*value && isspace((unsigned char)*value))
+        ++value;
+
+    bool enabled;
+    size_t value_len;
+    if (strncmp(value, "true", 4U) == 0) {
+        enabled = true;
+        value_len = 4U;
+    } else if (strncmp(value, "false", 5U) == 0) {
+        enabled = false;
+        value_len = 5U;
+    } else {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "enabled must be true or false");
+    }
+    if (value[value_len] != '\0' &&
+        value[value_len] != '}' &&
+        value[value_len] != ',' &&
+        !isspace((unsigned char)value[value_len]))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "invalid enabled value");
+
+    log_capture_set_enabled(enabled);
+    return api_log_capture_send_state(req);
+}
+
 static const char LOG_PAGE_HTML[] =
 "<!DOCTYPE html><html lang=\"vi\"><head><meta charset=\"UTF-8\">"
 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -447,6 +548,8 @@ static const char LOG_PAGE_HTML[] =
 "</style></head><body>"
 "<div class=\"bar\">"
 "<b>DEVICE LOG</b>"
+"<label><input type=\"checkbox\" id=\"capture\"> Ghi log vào RAM (OFF = tiết kiệm CPU)</label>"
+"<span id=\"captureState\">Capture OFF</span>"
 "<label><input type=\"checkbox\" id=\"auto\" checked> Tự cuộn</label>"
 
 "<label><input type=\"checkbox\" id=\"poll\"> Tự làm mới (bật khi cần theo dõi live)</label>"
@@ -462,6 +565,35 @@ static const char LOG_PAGE_HTML[] =
 "const logEl=document.getElementById('log');"
 "const autoEl=document.getElementById('auto');"
 "const pollEl=document.getElementById('poll');"
+"const captureEl=document.getElementById('capture');"
+"const captureStateEl=document.getElementById('captureState');"
+"function renderCaptureState(enabled){"
+"  captureEl.checked=!!enabled;"
+"  captureStateEl.textContent=enabled?'Capture ON · đang ghi log':'Capture OFF · chỉ còn console';"
+"}"
+"async function refreshCaptureState(){"
+"  try{"
+"    const res=await fetch('/api/log/capture',{cache:'no-store'});"
+"    const data=await res.json();"
+"    if(!res.ok) throw new Error(data.message||('HTTP '+res.status));"
+"    renderCaptureState(data.enabled);"
+"  }catch(e){captureStateEl.textContent='Không đọc được trạng thái capture';}"
+"}"
+"async function updateCaptureState(){"
+"  const requested=captureEl.checked;"
+"  captureEl.disabled=true;"
+"  try{"
+"    const res=await fetch('/api/log/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:requested})});"
+"    const data=await res.json();"
+"    if(!res.ok) throw new Error(data.message||('HTTP '+res.status));"
+"    renderCaptureState(data.enabled);"
+"    if(data.enabled) fetchLog();"
+"  }catch(e){"
+"    captureEl.checked=!requested;"
+"    captureStateEl.textContent='Không đổi được trạng thái capture';"
+"  }finally{captureEl.disabled=false;}"
+"}"
+"captureEl.addEventListener('change',updateCaptureState);"
 "function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;');}"
 "function colorize(text){"
 "  return text.split('\\n').map(line=>{"
@@ -528,6 +660,7 @@ static const char LOG_PAGE_HTML[] =
 "  lines.push('IDLE task share không phải CPU idle vật lý: thời gian ISR có thể được tính vào task đang bị ngắt. Runtime stats hữu ích để so sánh task, không thay thế ISR/cycle tracing.');"
 "  box.textContent=lines.join('\\n');"
 "}"
+"refreshCaptureState();"
 "fetchLog();"
 "setInterval(()=>{ if(pollEl.checked) fetchLog(); }, 3000);"
 "</script></body></html>";
@@ -547,6 +680,8 @@ esp_err_t web_log_register(httpd_handle_t server)
     static const httpd_uri_t routes[] = {
         { .uri = "/log",             .method = HTTP_GET,  .handler = log_page_handler },
         { .uri = "/api/log",         .method = HTTP_GET,  .handler = api_log_get_handler },
+        { .uri = "/api/log/capture", .method = HTTP_GET,  .handler = api_log_capture_handler },
+        { .uri = "/api/log/capture", .method = HTTP_POST, .handler = api_log_capture_handler },
         { .uri = "/api/task_usage",  .method = HTTP_GET,  .handler = api_task_usage_get_handler },
         { .uri = "/api/log/clear",   .method = HTTP_POST, .handler = api_log_clear_handler },
     };
