@@ -160,7 +160,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="peq-title">Analog Character <span style="font-size:12px;opacity:.65;">V5.1 Lite + V6.9 HF</span></div>
 
     <div class="peq-subtitle">
-      Hai tầng harmonic hoạt động trên 80–450 Hz và 250 Hz–1.4 kHz. Density cố định 4× cho toàn bộ H2/H3 Character (Warmth + Drive, H3 theo Detail); Harmonic Interaction được nâng 4×. Các thay đổi áp dụng realtime; nhấn <strong>Save preset</strong> để lưu cấu hình preset.
+      Hai tầng harmonic hoạt động trên 80–450 Hz và 250 Hz–1.4 kHz. H2/H3 Density cố định 4×, tích hợp trực tiếp vào Warmth, Detail và Drive. Harmonic Interaction cũng được nhân 4× nhưng là nhánh điều tiết Stage 2 theo năng lượng Stage 1, không phải bộ tạo harmonic. Các thay đổi áp dụng realtime; nhấn <strong>Save preset</strong> để lưu cấu hình preset.
     </div>
 
     <div class="section-head">
@@ -178,7 +178,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="profile-note">Chọn Tube hoặc British sẽ nạp đồng bộ Analog Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Chỉnh tay các mức Character/HF hoặc Volume-adaptive sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu. PEQ, Master và Stereo Spatial không bị thay đổi.</div>
+    <div class="profile-note">H2/H3 Density cố định 4× đã tích hợp vào Warmth (H2), Detail (H3) và Drive; không còn cụm chỉnh Density A/B riêng. Stage 1, Stage 2 và các đường Warmth/Detail/Drive luôn hoạt động, không có công tắc bypass. Tube/British nạp đồng bộ Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Chỉnh tay sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -192,14 +192,14 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
 
     <div class="band">
-      <div class="row-label"><span>Warmth — H2 / Vocal Body</span><b id="characterWarmthVal">OFF</b></div>
+      <div class="row-label"><span>Warmth — H2 / Vocal Body · 4×</span><b id="characterWarmthVal">OFF</b></div>
       <input class="exciter-range" type="range" id="characterWarmth" min="0" max="5" step="1" value="0">
       <div class="peq-subtitle">Tăng H2 để vocal/low-mid dày và ấm hơn. Hạ khi vùng 250–450 Hz bị phình hoặc đục; giữ OFF nếu tiếng đã đủ body.</div>
       <div class="level-hint" id="characterWarmthHint">OFF · Không thêm H2.</div>
     </div>
 
     <div class="band">
-      <div class="row-label"><span>Detail — H3 Texture</span><b id="characterDetailVal">OFF</b></div>
+      <div class="row-label"><span>Detail — H3 Texture · 4×</span><b id="characterDetailVal">OFF</b></div>
       <input class="exciter-range" type="range" id="characterDetail" min="0" max="5" step="1" value="0">
       <div class="peq-subtitle">Tăng H3 để lời hát và nhạc cụ nổi texture hơn. Hạ nếu giọng bị khô, sạn hoặc nghe lâu mệt; nếu tiếng đã rõ thì không cần tăng.</div>
       <div class="level-hint" id="characterDetailHint">OFF · Giữ texture gốc.</div>
@@ -214,7 +214,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 
     <div class="feature">
       <div class="feature-text">
-        <div class="feature-name">Harmonic Interaction</div>
+        <div class="feature-name">Harmonic Interaction · 4×</div>
         <div class="feature-info">Stage 1 (body) tương tác với Stage 2 (vocal core), tạo chuyển tiếp harmonic liền mạch hơn.</div>
       </div>
       <label class="switch">
@@ -223,9 +223,9 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </label>
     </div>
     <div class="band">
-      <div class="row-label"><span>Harmonic Interaction amount</span><b id="characterInteractionVal">OFF</b></div>
+      <div class="row-label"><span>Harmonic Interaction amount · 4×</span><b id="characterInteractionVal">OFF</b></div>
       <input class="exciter-range" type="range" id="characterInteraction" min="0" max="5" step="1" value="0">
-      <div class="peq-subtitle">Tác động tương tác Stage 1 → Stage 2 đã tăng hệ số 4×; giới hạn harmonic nội bộ vẫn giữ biên an toàn. Chỉ hoạt động khi switch ON.</div>
+      <div class="peq-subtitle">Amount được nhân 4× và giới hạn ở 100%. Đây là nhánh điều tiết Stage 2 theo năng lượng Stage 1, có thể giảm residual Stage 2 khi low-mid mạnh; không trực tiếp tạo H2/H3. Chỉ hoạt động khi switch ON.</div>
       <div class="level-hint" id="characterInteractionHint">OFF · Hai Stage hoạt động độc lập.</div>
     </div>
 
@@ -266,7 +266,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="band">
         <div class="band-head"><span class="freq-role">HF A STRENGTH</span><span class="gain-val" id="characterHfAStrengthVal">OFF</span></div>
         <input type="range" min="0" max="5" step="1" value="0" id="characterHfAStrength">
-        <div class="peq-subtitle">5 nấc điều chỉnh transient với hệ số đầu ra 4× so với bản cũ. Đây là transient lift, không tạo H2/H3 và không làm H/D tăng tương ứng; hạ strength nếu presence cứng hoặc giọng bị gắt.</div>
+        <div class="peq-subtitle">5 nấc điều chỉnh transient với hệ số xử lý 4×. Chỉ làm nổi attack trong dải 2–5 kHz; không tạo H2/H3 và không làm H/D tăng. Hạ strength nếu presence cứng hoặc giọng gắt.</div>
         <div class="level-hint" id="characterHfAStrengthHint">OFF · Không thêm articulation lift.</div>
       </div>
       <div class="feature">
@@ -276,7 +276,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="band">
         <div class="band-head"><span class="freq-role">HF B STRENGTH</span><span class="gain-val" id="characterHfBStrengthVal">OFF</span></div>
         <input type="range" min="0" max="5" step="1" value="0" id="characterHfBStrength">
-        <div class="peq-subtitle">5 nấc điều chỉnh micro-transient với hệ số đầu ra 4× so với bản cũ. Đây là transient lift, không tạo H2/H3 và không làm H/D tăng tương ứng; hạ strength nếu treble sắc, splashy hoặc xì.</div>
+        <div class="peq-subtitle">5 nấc điều chỉnh micro-transient với hệ số xử lý 4×. Chỉ làm nổi attack trong dải 5–10 kHz; không tạo H2/H3 và không làm H/D tăng. Hạ strength nếu treble sắc, splashy hoặc xì.</div>
         <div class="level-hint" id="characterHfBStrengthHint">OFF · Không thêm micro-transient lift.</div>
       </div>
       <div class="peq-subtitle">HF A/B giữ nguyên detector và dải lọc; chỉ hệ số transient được tăng 4×. Không phải treble shelf và không phải bộ tạo harmonic.</div>
@@ -1417,7 +1417,7 @@ const characterLevelSpecs = {
       "5/5 · Mật độ cao nhất; giảm nếu tiếng nén hoặc mất chi tiết."]
   },
   characterInteraction: {
-    values:[0,5,10,20,30,40],
+    values:[0,5,10,15,20,25],
     valueId:"characterInteractionVal", hintId:"characterInteractionHint",
     hints:["OFF · Hai Stage hoạt động độc lập.",
       "1/5 · Liên kết body/vocal rất nhẹ.",
@@ -1444,7 +1444,7 @@ const characterLevelSpecs = {
       "2/5 · Vocal/guitar/piano rõ cạnh hơn chút.",
       "3/5 · Articulation vừa, rõ nhưng không nâng treble liên tục.",
       "4/5 · Presence nổi; hạ nếu vocal cứng/gắt.",
-      "5/5 · Chạm trần +0.8 dB transient; chỉ tăng nếu bản thu thiếu nét."]
+      "5/5 · Mức transient tối đa ở hệ số ×4; phụ thuộc detector, không phải boost treble liên tục."]
   },
   characterHfBStrength: {
     values:[0,10,25,50,75,100],
@@ -1454,7 +1454,7 @@ const characterLevelSpecs = {
       "2/5 · Cymbal/tiếng gõ rõ hơn chút.",
       "3/5 · Micro-transient vừa, vẫn tự nhiên.",
       "4/5 · Attack nổi; hạ nếu cymbal splashy.",
-      "5/5 · Chạm trần +0.5 dB transient; hạ nếu treble sắc hoặc xì."]
+      "5/5 · Mức micro-transient tối đa ở hệ số ×4; hạ nếu cymbal splashy hoặc âm xì."]
   },
   characterAir: {
     values:[0,3,6,10,15,20],
