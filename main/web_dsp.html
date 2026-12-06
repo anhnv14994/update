@@ -372,7 +372,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <!-- V8 ANALOG CHARACTER CONTROLS -->
     <div class="character-diag" id="characterV8">
       <div class="character-diag-title">V8 · Adaptive Harmonic Control</div>
-      <div class="peq-subtitle">P1–P3 dùng 5 nấc OFF–5, đồng bộ tự động theo Tube · British. Chọn profile để nạp cấu hình; chỉnh tay V8 sẽ chuyển Character sang Custom. Các mức V8 chỉ tồn tại trong phiên chạy.</div>
+      <div class="peq-subtitle">P1–P3 mặc định đều bật theo Tube · British. Chỉnh tay V8 sẽ chuyển Character sang Custom. Nhấn Save preset để lưu cấu hình V8 riêng cho preset đang dùng; đổi preset hoặc reboot sẽ nạp lại đúng cấu hình đã lưu.</div>
 
       <div class="band">
         <div class="row-label"><span>P1 · Dynamic Harmonic Control</span><b id="v8P1StrengthVal">OFF</b></div>
@@ -1565,7 +1565,7 @@ function renderCharacter(){
 async function selectCharacterProfile(mode){
   try{
     state = await api("/api/dsp/character", {profile:mode});
-    characterV8State = await api("/api/dsp/character_v8", v8ProfilePatch(mode));
+    characterV8State = await api("/api/dsp/character_v8");
     renderCharacter();
     renderCharacterV8();
     setStatus(mode === 1
@@ -2240,18 +2240,6 @@ function nearestV8Level(value, levels){
   return best;
 }
 
-function v8ProfilePatch(mode){
-  return mode === 1
-    ? {p1_enabled:true, p1_strength_pct:40, p2_enabled:true, p2_strength_pct:40,
-       p3_enabled:true, p3_budget_pct:40, p3_max_reduction_pct:10}
-    : {p1_enabled:true, p1_strength_pct:60, p2_enabled:true, p2_strength_pct:60,
-       p3_enabled:true, p3_budget_pct:32, p3_max_reduction_pct:15};
-}
-
-function v8ProfileMatches(current, profile){
-  return Object.keys(profile).every(key => current && current[key] === profile[key]);
-}
-
 function nearestP3Level(budget, reduction){
   let best = 1;
   let bestDistance = Infinity;
@@ -2309,13 +2297,6 @@ function syncCharacterV8MeterPolling(){
 async function refreshCharacterV8(){
   try{
     characterV8State = await api("/api/dsp/character_v8");
-    const mode = Number(state && state.character && state.character.mode || 0);
-    if(mode === 1 || mode === 2){
-      const profile = v8ProfilePatch(mode);
-      if(!v8ProfileMatches(characterV8State, profile)){
-        characterV8State = await api("/api/dsp/character_v8", profile);
-      }
-    }
     renderCharacterV8();
     syncCharacterV8MeterPolling();
   }catch(err){
