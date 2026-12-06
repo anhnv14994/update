@@ -373,9 +373,7 @@ static dsp_output_state_t s_output_state = {
 
 /* Third diagnostic slot measures the optional HF refinement path. */
 #define DSP_CHARACTER_DIAG_SLOTS 3U
-/* A/B diagnostic masks are persisted per preset; timing counters remain runtime-only. */
-static _Atomic uint32_t s_character_diag_stage_mask = DSP_CHARACTER_STAGE_MASK_ALL;
-static _Atomic uint32_t s_character_diag_feature_mask = DSP_CHARACTER_FEATURE_MASK_ALL;
+/* Legacy A/B masks are compile-time fixed ON; timing counters remain runtime-only. */
 static _Atomic uint32_t s_character_diag_blocks = 0;
 static _Atomic uint32_t s_character_diag_stage_total_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
 static _Atomic uint32_t s_character_diag_stage_max_us[DSP_CHARACTER_DIAG_SLOTS] = {0};
@@ -2803,16 +2801,12 @@ esp_err_t dsp_engine_get_character_hf_v2(dsp_character_hf_v2_t *out)
 esp_err_t dsp_engine_set_character_diagnostics(uint8_t stage_mask,
                                                uint8_t feature_mask)
 {
-    /* Stable Character path: all stages and features stay ON.
-     * Ignore any legacy per-preset A/B bypass values when loading old NVS. */
+    /* Compatibility only: bypass masks are retired and can never disable
+     * a Character stage or Warmth/Detail/Drive feature. */
     (void)stage_mask;
     (void)feature_mask;
-    atomic_store_explicit(
-        &s_character_diag_stage_mask, DSP_CHARACTER_STAGE_MASK_ALL, memory_order_release);
-    atomic_store_explicit(
-        &s_character_diag_feature_mask, DSP_CHARACTER_FEATURE_MASK_ALL, memory_order_release);
 
-    /* Start a fresh measurement window after every A/B change. */
+    /* Preserve the legacy API's clean measurement-window behavior. */
     atomic_store_explicit(&s_character_diag_blocks, 0, memory_order_relaxed);
     for (unsigned stage = 0; stage < DSP_CHARACTER_DIAG_SLOTS; ++stage) {
         atomic_store_explicit(
@@ -2865,10 +2859,8 @@ esp_err_t dsp_engine_get_character_diagnostic_masks(uint8_t *stage_mask,
     if (!stage_mask || !feature_mask)
         return ESP_ERR_INVALID_ARG;
 
-    *stage_mask = (uint8_t)atomic_load_explicit(
-        &s_character_diag_stage_mask, memory_order_acquire);
-    *feature_mask = (uint8_t)atomic_load_explicit(
-        &s_character_diag_feature_mask, memory_order_acquire);
+    *stage_mask = (uint8_t)DSP_CHARACTER_STAGE_MASK_ALL;
+    *feature_mask = (uint8_t)DSP_CHARACTER_FEATURE_MASK_ALL;
     return ESP_OK;
 }
 
@@ -3047,10 +3039,8 @@ esp_err_t dsp_engine_get_character_diagnostics(dsp_character_diagnostics_t *out)
         return ESP_ERR_INVALID_ARG;
 
     memset(out, 0, sizeof(*out));
-    out->stage_mask = (uint8_t)atomic_load_explicit(
-        &s_character_diag_stage_mask, memory_order_acquire);
-    out->feature_mask = (uint8_t)atomic_load_explicit(
-        &s_character_diag_feature_mask, memory_order_acquire);
+    out->stage_mask = (uint8_t)DSP_CHARACTER_STAGE_MASK_ALL;
+    out->feature_mask = (uint8_t)DSP_CHARACTER_FEATURE_MASK_ALL;
     out->blocks = atomic_exchange_explicit(
         &s_character_diag_blocks, 0, memory_order_acq_rel);
     out->cpu_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
@@ -3337,16 +3327,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     }
 
 
-    const uint32_t diag_stage_mask =
-        atomic_load_explicit(&s_character_diag_stage_mask, memory_order_relaxed) &
-        DSP_CHARACTER_STAGE_MASK_ALL;
-    const uint32_t diag_feature_mask =
-        atomic_load_explicit(&s_character_diag_feature_mask, memory_order_relaxed) &
-        DSP_CHARACTER_FEATURE_MASK_ALL;
-
-    const bool diag_warmth = (diag_feature_mask & DSP_CHARACTER_FEATURE_WARMTH) != 0;
-    const bool diag_detail = (diag_feature_mask & DSP_CHARACTER_FEATURE_DETAIL) != 0;
-    const bool diag_drive = (diag_feature_mask & DSP_CHARACTER_FEATURE_DRIVE) != 0;
+    /* Stages and core Character parameters are permanently enabled.
+     * Compile-time constants avoid per-frame atomic mask reads and branches. */
+    const uint32_t diag_stage_mask = DSP_CHARACTER_STAGE_MASK_ALL;
+    const bool diag_warmth = true;
+    const bool diag_detail = true;
+    const bool diag_drive = true;
 
     const size_t frames =
         len_bytes / 4;
