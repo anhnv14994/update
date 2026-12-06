@@ -162,11 +162,8 @@ esp_err_t web_log_init(void)
     s_write_pos = 0;
     s_filled = false;
 
-    /* Discover and preserve the original console logger, but leave capture OFF. */
-    vprintf_like_t previous = esp_log_set_vprintf(log_capture_vprintf);
-    if (previous != log_capture_vprintf)
-        s_prev_vprintf = previous;
-    (void)esp_log_set_vprintf(s_prev_vprintf ? s_prev_vprintf : vprintf);
+    /* Leave the active ESP-IDF console logger untouched until capture is enabled. */
+    s_prev_vprintf = NULL;
     atomic_store_explicit(&s_capture_enabled, false, memory_order_release);
 
     ESP_LOGI(TAG, "Web log ready: capture OFF (ring=%u KB, HTTP snapshot=%u KB)",
