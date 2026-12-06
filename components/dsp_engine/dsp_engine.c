@@ -4186,8 +4186,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     : 1.0f;
 
                 /* Common per-frame gains: both channels share mix and flux gates. */
-                const float hf_a_mix_gain = hf->mix_a * 0.09648f * flux_gate_a;
-                const float hf_b_mix_gain = hf->mix_b * 0.05925f * flux_gate_b;
+                const float hf_a_mix_gain = a_active
+                    ? hf->mix_a * 0.09648f * flux_gate_a : 0.0f;
+                const float hf_b_mix_gain = b_active
+                    ? hf->mix_b * 0.05925f * flux_gate_b : 0.0f;
 
                 if (hf_v2_spectral_flux) {
                     hf_block_power_a +=
