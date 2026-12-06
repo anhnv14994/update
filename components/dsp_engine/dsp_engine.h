@@ -95,6 +95,14 @@ typedef struct {
     float dry_rms;              /* Smoothed post-PEQ programme reference, linear full scale. */
     float harmonic_rms;         /* Smoothed core residual after 80 Hz LR4 HPF/sag plus HF Air H2. */
     float harmonic_to_dry_pct;  /* Smoothed generated-residual RMS / dry RMS * 100; not THD. */
+    float stage1_harmonic_rms;  /* Stage 1 residual RMS after the 80 Hz HPF and sag. */
+    float stage1_to_band_pct;   /* Stage 1 residual RMS / its 80-450 Hz source-band RMS. */
+    float stage2_harmonic_rms;  /* Stage 2 residual RMS after the 80 Hz HPF and sag. */
+    float stage2_to_band_pct;   /* Stage 2 residual RMS / its 250-1400 Hz source-band RMS. */
+    float hf_air_harmonic_rms;  /* Separate HF Air H2 residual RMS; HF A/B transients excluded. */
+    float inband_dry_rms;       /* Post-PEQ dry RMS filtered to 80-1400 Hz. */
+    float inband_harmonic_rms;  /* Character core residual RMS in the 80-1400 Hz band. */
+    float inband_harmonic_to_dry_pct; /* Core residual / 80-1400 Hz dry RMS * 100. */
     float p1_activity_pct;      /* Average normalized transient detector activity, latest block. */
     float p2_activity_pct;      /* Average normalized cross-band dominance, latest block. */
     float p12_h2_reduction_pct; /* Actual combined P1/P2 H2 reduction after safety clamp. */
@@ -112,11 +120,22 @@ typedef struct {
     uint8_t p3_max_reduction_pct;   /* 0..50: maximum harmonic-only gain reduction. */
 } dsp_character_v8_config_t;
 
+typedef struct {
+    uint16_t h2_density_x100; /* 100, 200, 300 or 400 => 1x..4x H2 gain. */
+    uint16_t h3_density_x100; /* 100, 200, 300 or 400 => 1x..4x H3 gain. */
+} dsp_character_density_t;
+
 /* Runtime controls; per-preset NVS persistence is owned by dsp_api. */
 esp_err_t dsp_engine_set_character_v8_config(
     const dsp_character_v8_config_t *config);
 esp_err_t dsp_engine_get_character_v8_config(
     dsp_character_v8_config_t *out);
+
+/* Independent H2/H3 generator multipliers; values are 100, 200, 300 or 400. */
+esp_err_t dsp_engine_set_character_density(
+    const dsp_character_density_t *config);
+esp_err_t dsp_engine_get_character_density(
+    dsp_character_density_t *out);
 
 /* P3 meter is observational only and independent of the P3 controller. */
 esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled);
