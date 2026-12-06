@@ -63,7 +63,7 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .character-diag .feature{padding:10px 0}
 .character-diag .feature:first-of-type{margin-top:3px}
 .character-diag .band{padding:2px 0 7px}
-.diag-stats{margin-top:10px;padding:11px 12px;border-radius:12px;background:var(--surface-2);color:var(--text);font:10px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+.diag-stats{margin-top:10px;padding:11px 12px;border-radius:12px;background:var(--surface-2);color:var(--text);font:10px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-line}
 .spatial-desc{display:none!important}
 .switch{position:relative;width:48px;height:28px;flex:none;display:inline-block}
 .switch input{position:absolute;opacity:0;width:1px;height:1px}
@@ -392,19 +392,32 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <div class="level-hint">Giới hạn harmonic residual tổng; chỉ tác động harmonic được tạo thêm, không giảm dry signal hoặc HF A/B.</div>
       </div>
 
+      <div class="character-diag-title">Character · Harmonic Density A/B</div>
+      <div class="peq-subtitle">H2 Density nhân hệ số H2 của cả Stage 1 và Stage 2. H3 Density chỉ nhân H3 của Stage 2. 1.0× là âm thanh gốc; đổi 2×/3×/4× để A/B trực tiếp. Các hệ số được ramp mượt, P1/P2, IM Guard và P3 vẫn hoạt động bình thường. Mức cao cần headroom và phải kiểm tra clipping.</div>
+      <div class="band">
+        <div class="row-label"><span>H2 Density · Body / Vocal</span><b id="v8H2DensityVal">1.0×</b></div>
+        <input class="exciter-range" type="range" id="v8H2Density" min="1" max="4" step="1" value="1">
+        <div class="level-hint">1× reference · 2× / 3× / 4× tăng hệ số tạo H2; không thay đổi cấu trúc lọc hoặc thêm stage.</div>
+      </div>
+      <div class="band">
+        <div class="row-label"><span>H3 Density · Vocal Texture</span><b id="v8H3DensityVal">1.0×</b></div>
+        <input class="exciter-range" type="range" id="v8H3Density" min="1" max="4" step="1" value="1">
+        <div class="level-hint">1× reference · 2× / 3× / 4× tăng H3 Stage 2; hạ nếu vocal khô, sạn hoặc treble mệt.</div>
+      </div>
+
       <div class="diag-stats" id="v8AhcMetrics">AHC telemetry đang chờ audio...</div>
       <div class="peq-subtitle">Activity/dominance là tín hiệu detector; H2/H3 reduction là mức giảm gain harmonic P1+P2 thực tế sau giới hạn an toàn. P3 applied là mức giảm gain trên harmonic residual, không phải THD.</div>
 
-      <div class="character-diag-title">P3 Meter · measurement only</div>
+      <div class="character-diag-title">Character Harmonic Meter · measurement only</div>
       <div class="feature">
         <div class="feature-text">
           <div class="feature-name">Enable harmonic meter</div>
-          <div class="feature-info">Đo RMS dry và harmonic residual; không kích hoạt bộ điều khiển P3.</div>
+          <div class="feature-info">Đo riêng Stage 1, Stage 2, HF Air và H/D trong dải 80–1400 Hz. Chỉ bật thêm telemetry; không kích hoạt hay thay đổi thuật toán điều khiển P3.</div>
         </div>
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
-      <div class="peq-subtitle">H/D là tỷ lệ RMS harmonic residual/dry trong miền thời gian, không phải phép đo THD/THD+N chuẩn.</div>
+      <div class="peq-subtitle">Full H/D vẫn là residual tổng (core + HF Air) / dry full-band như bản trước, giữ nguyên công thức P3. Stage H/D dùng RMS residual riêng so với dry trong dải nguồn tương ứng; In-band H/D dùng 80–1400 Hz. HF A/B transient không tính vào harmonic.</div>
     </div>
 
   </div>
@@ -2279,17 +2292,31 @@ function renderCharacterV8(){
   ahcMetrics.textContent =
     `P1 activity ${fmtPct(v.p1_activity_pct)} · P2 dominance ${fmtPct(v.p2_activity_pct)} · H2 reduction ${fmtPct(v.p12_h2_reduction_pct)} · H3 reduction ${fmtPct(v.p12_h3_reduction_pct)} · P3 applied ${fmtPct(v.p3_applied_reduction_pct)}`;
 
+  const densityValue = value => {
+    const n = Number(value ?? 100);
+    return [100,200,300,400].includes(n) ? n : 100;
+  };
+  const h2Density = densityValue(v.h2_density_x100);
+  const h3Density = densityValue(v.h3_density_x100);
+  document.getElementById("v8H2Density").value = h2Density / 100;
+  document.getElementById("v8H3Density").value = h3Density / 100;
+  document.getElementById("v8H2DensityVal").textContent = (h2Density / 100).toFixed(1) + "×";
+  document.getElementById("v8H3DensityVal").textContent = (h3Density / 100).toFixed(1) + "×";
+
   document.getElementById("v8P3MeterEnabled").checked = !!v.p3_meter_enabled;
   const metrics = document.getElementById("v8P3Metrics");
   if(!v.p3_meter_enabled){
-    metrics.textContent = "Meter OFF · Bật để đo harmonic baseline.";
+    metrics.textContent = "Meter OFF · Bật để đo baseline harmonic.";
   }else{
     const blocks = Number(v.p3_meter_blocks ?? 0);
-    const dry = Number(v.dry_rms ?? 0);
-    const harmonic = Number(v.harmonic_rms ?? 0);
-    const ratio = Number(v.harmonic_to_dry_pct ?? 0);
+    const fmtRms = value => Number(value ?? 0).toFixed(5);
+    const fmtPct = value => Number(value ?? 0).toFixed(2) + "%";
     metrics.textContent =
-      `Blocks ${blocks} · Dry RMS ${dry.toFixed(5)} · Harmonic RMS ${harmonic.toFixed(5)} · H/D ${ratio.toFixed(2)}%`;
+      `Blocks ${blocks} · Full-band dry ${fmtRms(v.dry_rms)} · Residual ${fmtRms(v.harmonic_rms)} · H/D ${fmtPct(v.harmonic_to_dry_pct)}\n` +
+      `Stage 1 (80–450 Hz): residual ${fmtRms(v.stage1_harmonic_rms)} · H/D band ${fmtPct(v.stage1_to_band_pct)}\n` +
+      `Stage 2 (250–1400 Hz): residual ${fmtRms(v.stage2_harmonic_rms)} · H/D band ${fmtPct(v.stage2_to_band_pct)}\n` +
+      `HF Air H2 residual RMS ${fmtRms(v.hf_air_harmonic_rms)}\n` +
+      `In-band 80–1400 Hz: dry ${fmtRms(v.inband_dry_rms)} · residual ${fmtRms(v.inband_harmonic_rms)} · H/D ${fmtPct(v.inband_harmonic_to_dry_pct)}`;
   }
 }
 
@@ -2362,8 +2389,22 @@ function initCharacterV8Controls(){
     p3_max_reduction_pct:v8P3Levels[level].reduction
   }), "P3 level updated");
 
+  const bindDensity = (id, field, label, message) => {
+    const input = document.getElementById(id);
+    const output = document.getElementById(label);
+    input.addEventListener("input", () => {
+      output.textContent = Number(input.value).toFixed(1) + "×";
+    });
+    input.addEventListener("change", async () => {
+      const multiplier = Math.max(1, Math.min(4, Number(input.value)));
+      await updateCharacterV8({[field]:multiplier * 100}, message, true);
+    });
+  };
+  bindDensity("v8H2Density", "h2_density_x100", "v8H2DensityVal", "H2 Density updated");
+  bindDensity("v8H3Density", "h3_density_x100", "v8H3DensityVal", "H3 Density updated");
+
   document.getElementById("v8P3MeterEnabled").addEventListener("change", e => {
-    updateCharacterV8({p3_meter_enabled:e.target.checked}, "P3 meter updated");
+    updateCharacterV8({p3_meter_enabled:e.target.checked}, "Character harmonic meter updated");
   });
 }
 
