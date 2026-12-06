@@ -80,7 +80,7 @@ typedef struct {
     bool timing_enabled;
 } dsp_character_diagnostics_t;
 
-/* Diagnostic masks are restored and saved with each preset; timing counters are runtime-only. */
+/* Character stages/features are permanently ON; timing counters are runtime-only. */
 esp_err_t dsp_engine_set_character_diagnostics(uint8_t stage_mask,
                                                uint8_t feature_mask);
 esp_err_t dsp_engine_get_character_diagnostics(dsp_character_diagnostics_t *out);
@@ -126,8 +126,8 @@ typedef struct {
 } dsp_character_v8_config_t;
 
 typedef struct {
-    uint16_t h2_density_x100; /* 100, 200, 300 or 400 => 1x..4x H2 gain. */
-    uint16_t h3_density_x100; /* 100, 200, 300 or 400 => 1x..4x H3 gain. */
+    uint16_t h2_density_x100; /* Fixed at 400 (4x) for Character H2 output. */
+    uint16_t h3_density_x100; /* Fixed at 400 (4x) for Character H3 output. */
 } dsp_character_density_t;
 
 /* Runtime controls; per-preset NVS persistence is owned by dsp_api. */
@@ -136,7 +136,7 @@ esp_err_t dsp_engine_set_character_v8_config(
 esp_err_t dsp_engine_get_character_v8_config(
     dsp_character_v8_config_t *out);
 
-/* Independent H2/H3 generator multipliers; values are 100, 200, 300 or 400. */
+/* Compatibility API: density is immutable at 4x; setter accepts only 400/400. */
 esp_err_t dsp_engine_set_character_density(
     const dsp_character_density_t *config);
 esp_err_t dsp_engine_get_character_density(
