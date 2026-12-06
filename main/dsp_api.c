@@ -2028,10 +2028,8 @@ static bool v8_read_optional_density(cJSON *body, const char *name,
     cJSON *item = cJSON_GetObjectItemCaseSensitive(body, name);
     if (!item)
         return true;
-    if (!cJSON_IsNumber(item) || item->valuedouble < 100.0 ||
-        item->valuedouble > 400.0 ||
-        item->valuedouble != (double)item->valueint ||
-        !character_density_value_valid((uint16_t)item->valueint))
+    if (!cJSON_IsNumber(item) || item->valueint != 400 ||
+        item->valuedouble != (double)item->valueint)
         return false;
     *value = (uint16_t)item->valueint;
     *changed = true;
