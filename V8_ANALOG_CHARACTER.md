@@ -332,6 +332,7 @@ This section supersedes earlier V8 draft statements about P1/P2/P3 profile defau
 ### P2 correction
 
 - Computes relative cross-band dominance as `abs(upper - lower) / (upper + lower + 0.02)` using the same bounded reciprocal helper.
+- Uses stereo-averaged band energies and one shared allocation for L/R, avoiding independent P2 gain movement between channels.
 - The 0.02 activity floor suppresses decisions close to silence while preventing ordinary low-volume programme material from collapsing P2 sensitivity.
 - Retains the two existing source bands and their overlap. The maximum allocation coefficients are raised moderately: Stage 1 H2 16%, Stage 2 H2 12%, Stage 2 H3 30% at full strength and full dominance. The existing combined H2/H3 safety clamps (20% / 30%) remain authoritative.
 - P2 is still an allocation controller, not an EQ or a new harmonic generator.
