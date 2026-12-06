@@ -99,7 +99,9 @@ typedef struct {
     float stage1_to_band_pct;   /* Stage 1 residual RMS / its 80-450 Hz source-band RMS. */
     float stage2_harmonic_rms;  /* Stage 2 residual RMS after the 80 Hz HPF and sag. */
     float stage2_to_band_pct;   /* Stage 2 residual RMS / its 250-1400 Hz source-band RMS. */
+    float hf_air_source_rms;    /* Input energy in the HF Air 2-5 kHz source band. */
     float hf_air_harmonic_rms;  /* Separate HF Air H2 residual RMS; HF A/B transients excluded. */
+    float hf_air_to_band_pct;   /* HF Air residual RMS / its 2-5 kHz source-band RMS. */
     float inband_dry_rms;       /* Post-PEQ dry RMS filtered to 80-1400 Hz. */
     float inband_harmonic_rms;  /* Character core residual RMS in the 80-1400 Hz band. */
     float inband_harmonic_to_dry_pct; /* Core residual / 80-1400 Hz dry RMS * 100. */
