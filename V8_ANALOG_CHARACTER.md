@@ -311,3 +311,46 @@ This section supersedes earlier V8 draft statements about P1/P2/P3 profile defau
 - Compare Character direct polynomial against ADAA using the same input, volume, preset, and level-matched listening. Measure `character_diag`, `dsp_avg`, `dsp_max`, and output underruns.
 - Verify the 80 Hz residual LR4 HPF using bass intermodulation tests and listening for loss of bass body. Do not combine this evaluation with the ADAA A/B.
 - `components/esp-raop-receiver/src/audio_buffer.c` remains untouched from the V8 parent; RTP prebuffer, ring-buffer, drift, and output scheduling behavior are outside this change.
+
+
+## 16. V8.2 — Adaptive Harmonic Control response correction
+
+### Root causes found in the V8.1 sample path
+
+- **P1 sensitivity collapsed at normal listening levels.** The old transient detector multiplied an absolute envelope difference by 4.0. The same transient at a lower signal level therefore produced proportionally less control, even though its relative attack shape was unchanged.
+- **P2 sensitivity collapsed with programme level.** The old controller used the absolute difference between fixed-scale band-energy values. When the listener reduced volume, both values and their difference shrank, so P2 became nearly inactive.
+- **P3 was not proven ineffective or effective.** Its controller is a true generated-residual RMS ceiling, so it correctly does nothing below its budget. The current 18–40% UI budgets must not be retuned without the device's measured pre-budget harmonic-to-dry baseline.
+
+### P1 correction
+
+- Reuses the existing 1.5 ms fast / 12 ms slow envelope followers.
+- The attack excess is now normalized by the current fast envelope using the existing bounded positive reciprocal helper:
+  `max(fast - 1.25 * slow - 0.0006, 0) / (fast + 0.0012)`.
+- This removes the previous absolute-level dependency and aligns the detector's scale with the proven HF transient detector approach.
+- Existing P1 H2/H3 reduction ceilings (10% / 25% at full strength and full transient activity) are retained. No new stage, filter, allocation, FFT, or per-sample division is added.
+
+### P2 correction
+
+- Computes relative cross-band dominance as `abs(upper - lower) / (upper + lower + 0.02)` using the same bounded reciprocal helper.
+- The 0.02 activity floor suppresses decisions close to silence while preventing ordinary low-volume programme material from collapsing P2 sensitivity.
+- Retains the two existing source bands and their overlap. The maximum allocation coefficients are raised moderately: Stage 1 H2 16%, Stage 2 H2 12%, Stage 2 H3 30% at full strength and full dominance. The existing combined H2/H3 safety clamps (20% / 30%) remain authoritative.
+- P2 is still an allocation controller, not an EQ or a new harmonic generator.
+
+### New runtime diagnostics
+
+`GET /api/dsp/character_v8` now additionally reports latest-block values:
+
+- `p1_activity_pct`: mean normalized P1 transient activity.
+- `p2_activity_pct`: mean normalized P2 cross-band dominance.
+- `p12_h2_reduction_pct` / `p12_h3_reduction_pct`: actual combined P1+P2 gain reductions after the shared safety clamps.
+- `p3_applied_reduction_pct`: current linked P3 harmonic-only gain reduction.
+
+These values are runtime diagnostics only; they are not stored in NVS. P1/P2 statistics are calculated only when the corresponding control is active, accumulated locally, and published once per audio block. They do not add per-sample atomics or logging.
+
+### Preset and validation policy
+
+- Factory Character Profile defaults remain OFF for P1/P2/P3. This correction does not silently activate AHC or change existing user preset values.
+- NVS blob layouts and per-preset persistence are unchanged.
+- P3's budget mapping remains untouched pending real-device meter capture.
+- Required device validation: build/flash; compare P1-only, P2-only, P1+P2 at matched programme level; inspect the new activity/reduction metrics; confirm no audible thinning, transient dulling, image movement, or underrun regression. Capture P3 meter baseline separately before changing its budgets.
+- No ESP-IDF build, device cycle benchmark, or listening A/B has yet been run for this V8.2 branch. Source-level formula correction is not a claim of measured audio improvement.
