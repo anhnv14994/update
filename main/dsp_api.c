@@ -1834,6 +1834,7 @@ static esp_err_t send_character_diag_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "feature_mask", diag.feature_mask);
     cJSON_AddNumberToObject(root, "blocks", diag.blocks);
     cJSON_AddNumberToObject(root, "cpu_mhz", diag.cpu_mhz);
+    cJSON_AddBoolToObject(root, "timing_enabled", diag.timing_enabled);
 
     cJSON *avg = cJSON_CreateArray();
     cJSON *max = cJSON_CreateArray();
@@ -2134,22 +2135,38 @@ static esp_err_t api_character_diag_handler(httpd_req_t *req)
 
     cJSON *stage = cJSON_GetObjectItem(body, "stage_mask");
     cJSON *feature = cJSON_GetObjectItem(body, "feature_mask");
-    if (!cJSON_IsNumber(stage) || !cJSON_IsNumber(feature) ||
-        stage->valueint < 0 || stage->valueint > (int)DSP_CHARACTER_STAGE_MASK_ALL ||
-        feature->valueint < 0 || feature->valueint > (int)DSP_CHARACTER_FEATURE_MASK_ALL) {
+    cJSON *timing = cJSON_GetObjectItem(body, "timing_enabled");
+    const bool masks_changed = (stage != NULL) || (feature != NULL);
+    const bool timing_changed = (timing != NULL);
+
+    if (((stage == NULL) != (feature == NULL)) ||
+        (masks_changed &&
+         (!cJSON_IsNumber(stage) || !cJSON_IsNumber(feature) ||
+          stage->valueint < 0 ||
+          stage->valueint > (int)DSP_CHARACTER_STAGE_MASK_ALL ||
+          feature->valueint < 0 ||
+          feature->valueint > (int)DSP_CHARACTER_FEATURE_MASK_ALL)) ||
+        (timing_changed && !cJSON_IsBool(timing)) ||
+        (!masks_changed && !timing_changed)) {
         cJSON_Delete(body);
         return send_error_json(req, 400,
-                               "stage_mask 0..3 and feature_mask 0..7 required, or reset=true");
+            "provide valid stage_mask + feature_mask, or timing_enabled boolean, or reset=true");
     }
 
     begin_audio_config_transition();
-    esp_err_t err = dsp_engine_set_character_diagnostics(
-        (uint8_t)stage->valueint, (uint8_t)feature->valueint);
+    esp_err_t err = ESP_OK;
+    if (masks_changed) {
+        err = dsp_engine_set_character_diagnostics(
+            (uint8_t)stage->valueint, (uint8_t)feature->valueint);
+    }
+    if (err == ESP_OK && timing_changed) {
+        err = dsp_engine_set_character_timing_enabled(cJSON_IsTrue(timing));
+    }
     end_audio_config_transition();
     cJSON_Delete(body);
 
     if (err != ESP_OK)
-        return send_error_json(req, 400, "invalid Character diagnostic masks");
+        return send_error_json(req, 400, "cannot update Character diagnostics");
 
     return send_character_diag_state(req);
 }
