@@ -164,7 +164,8 @@ esp_err_t web_log_init(void)
 
     /* Discover and preserve the original console logger, but leave capture OFF. */
     vprintf_like_t previous = esp_log_set_vprintf(log_capture_vprintf);
-    s_prev_vprintf = previous;
+    if (previous != log_capture_vprintf)
+        s_prev_vprintf = previous;
     (void)esp_log_set_vprintf(s_prev_vprintf ? s_prev_vprintf : vprintf);
     atomic_store_explicit(&s_capture_enabled, false, memory_order_release);
 
@@ -482,18 +483,18 @@ static esp_err_t api_log_capture_handler(httpd_req_t *req)
                                    "GET or POST required");
 
     char body[64] = {0};
-    if (req->content_len <= 0 || (size_t)req->content_len >= sizeof(body))
+    const size_t expected = req->content_len;
+    if (expected == 0U || expected >= sizeof(body))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "JSON body with enabled boolean required");
 
-    int received = 0;
-    while (received < req->content_len) {
-        const int n = httpd_req_recv(
-            req, body + received, req->content_len - received);
+    size_t received = 0U;
+    while (received < expected) {
+        const int n = httpd_req_recv(req, body + received, expected - received);
         if (n <= 0)
             return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                        "Could not read request body");
-        received += n;
+        received += (size_t)n;
     }
     body[received] = '\0';
 
