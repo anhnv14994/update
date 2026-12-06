@@ -358,6 +358,13 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="peq-subtitle">Khi bật, DSP ước lượng mức nghe từ AirPlay volume × master preset so với điểm SPL đã hiệu chuẩn. Đường bù bass quanh 110 Hz chỉ tăng, tối đa theo thanh kéo; treble quanh 11 kHz tăng khi nghe nhỏ và dịu xuống khi nghe lớn. Mô hình dựa trên contour ISO 226:2023 cho tone thuần, được giới hạn cho nhạc thực tế; không thay thế đo đáp tuyến loa/phòng. ON/OFF, bass limit và điểm hiệu chuẩn được lưu riêng theo từng preset.</div>
 
       <div class="character-diag-title">Processing time · µs per 352-sample frame</div>
+      <div class="feature">
+        <div class="feature-text">
+          <div class="feature-name">Enable processing-time measurement</div>
+          <div class="feature-info">Mặc định OFF để giảm tải. Chỉ bật khi cần kiểm tra DSP; OFF sẽ bỏ cycle-counter sampling và dừng polling diagnostics. Không lưu NVS, khởi động lại luôn OFF.</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="characterTimingEnabled"><span class="slider-toggle"></span></label>
+      </div>
       <div class="peq-subtitle">Cycle-counter elapsed time; may include scheduler preemption. The total is the sum of measured Character stages and HF work, excluding small shared loop/control overhead.</div>
       <div class="exciter-note">
         Character Stage 1: <strong id="charStage1Stats">0 / 0 µs</strong><br>
@@ -1810,6 +1817,20 @@ function renderCharacterDiagnostics(d){
     document.getElementById(id).checked = (d.feature_mask & bit) !== 0;
   });
 
+  const timingEnabled = !!d.timing_enabled;
+  document.getElementById("characterTimingEnabled").checked = timingEnabled;
+  syncCharacterDiagnosticsPolling(timingEnabled);
+
+  if (!timingEnabled) {
+    document.getElementById("charStage1Stats").textContent = "OFF";
+    document.getElementById("charStage2Stats").textContent = "OFF";
+    document.getElementById("charHfStats").textContent = "OFF";
+    document.getElementById("charTotalStats").textContent = "OFF";
+    document.getElementById("charDiagBlocks").textContent =
+      "Measurement disabled · no cycle-counter sampling";
+    return;
+  }
+
   const avg = d.stage_avg_us || [];
   const max = d.stage_max_us || [];
   document.getElementById("charStage1Stats").textContent =
@@ -1825,6 +1846,17 @@ function renderCharacterDiagnostics(d){
   document.getElementById("charDiagBlocks").textContent =
     `${Number(d.blocks || 0)} measured audio blocks · ${Number(d.cpu_mhz || 0)} MHz`;
 
+}
+
+let characterDiagnosticsPollTimer = null;
+
+function syncCharacterDiagnosticsPolling(enabled) {
+  if (enabled && characterDiagnosticsPollTimer === null) {
+    characterDiagnosticsPollTimer = setInterval(refreshCharacterDiagnostics, 2500);
+  } else if (!enabled && characterDiagnosticsPollTimer !== null) {
+    clearInterval(characterDiagnosticsPollTimer);
+    characterDiagnosticsPollTimer = null;
+  }
 }
 
 async function refreshCharacterDiagnostics(){
@@ -1856,8 +1888,26 @@ async function updateCharacterDiagnostics(){
   document.getElementById(id).addEventListener("change", updateCharacterDiagnostics);
 });
 
+async function updateCharacterTimingEnabled() {
+  const enabled = document.getElementById("characterTimingEnabled").checked;
+  try {
+    const d = await api("/api/dsp/character_diag", {timing_enabled: enabled});
+    renderCharacterDiagnostics(d);
+    setStatus(enabled
+      ? "Processing-time measurement ON"
+      : "Processing-time measurement OFF · profiling stopped");
+  } catch (err) {
+    console.error(err);
+    setStatus("Không thể cập nhật Processing time");
+    await refreshCharacterDiagnostics();
+  }
+}
+
+document.getElementById("characterTimingEnabled")
+  .addEventListener("change", updateCharacterTimingEnabled);
+
+/* One initial GET restores the UI state. Recurring polling starts only while measurement is ON. */
 refreshCharacterDiagnostics();
-setInterval(refreshCharacterDiagnostics, 2500);
 
 
 /* =========================================================
