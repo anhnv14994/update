@@ -248,13 +248,10 @@ void abl_lite_process(abl_lite_t *s, float *buf, size_t frames)
         if (!isfinite(x[1])) x[1] = 0.0f;
 
         if (!s->primed) {
-            /* Start with the delay line holding the current frame (no gap/click). */
-            for (uint32_t i = 0; i < N; ++i) {
-                s->dl_h[0][i] = x[0];
-                s->dl_h[1][i] = x[1];
-                s->dl_l[0][i] = 0.0f;
-                s->dl_l[1][i] = 0.0f;
-            }
+            /* Prime with silence, not a repeated first sample. This provides
+             * the full N-1-frame look-ahead delay without a startup hold/click. */
+            memset(s->dl_h, 0, sizeof(s->dl_h));
+            memset(s->dl_l, 0, sizeof(s->dl_l));
             s->primed = true;
         }
 
