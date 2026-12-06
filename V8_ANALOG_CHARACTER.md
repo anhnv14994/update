@@ -248,3 +248,14 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - P2 Stage 2 reuses the shared lower-band weight for its H2 and H3 cuts, removing one repeated multiply per channel. The expression is algebraically equivalent; only normal last-bit floating-point rounding may differ.
 - No filter coefficients, ADAA transfer functions, Character voicing, HF path, PEQ, output path, RTP, ring buffers, drift correction, presets, or NVS structures were changed.
 - This is a source-level optimization only. Firmware build, device benchmark, underrun validation, and listening A/B are still required before claiming a measured millisecond improvement.
+
+
+
+## 13. Character/HF inner-loop performance pass
+
+- **HF V2 stereo-link path:** in steady stereo-linked mode, per-channel A-fast and B-fast/slow followers are not consumed by the linked transient controls. Their per-sample updates are skipped. Per-channel A-slow remains active because the independent HF Air gate still reads it.
+- On stereo-link topology changes, follower state is seeded across linked/unlinked representations to avoid a control discontinuity. The channel followers receive one transition update before switching into linked mode.
+- **Character Stage 2 ADAA:** factor the cubic residual as `(x + x_prev) * (0.25 * (x2 + x2_prev) - 0.375 * (mean_square + mean_square_prev))`. This is algebraically equivalent to the previous `aa3 - 1.5 * ms * mid` expression, with fewer intermediate multiplies. Floating-point rounding order changes slightly; listening/null validation is required.
+- No Character/HF filter coefficients, detector time constants, voicing gains, HF A/B levels, Air gate, spatial processing, RTP, ring buffers, output scheduling, or drift handling were intentionally changed.
+- Per-stage cycle profiling remains available when `CONFIG_DSP_CHARACTER_PROFILE=y` (Kconfig default is `y`). The endpoint `GET /api/dsp/character_diag` reports `stage_avg_us=[Stage1, Stage2, HF]` and matching `stage_max_us`. These figures isolate DSP sections more usefully than task CPU percentages.
+- Build, runtime cycle measurements, underrun validation and listening A/B on the ESP32-S3 remain mandatory; source-level operation reduction is not a measured millisecond claim.
