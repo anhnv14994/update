@@ -3716,6 +3716,9 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     if (active_stage_mask != s_character_active_stage_mask) {
         memset(s_character_residual_hpf, 0,
                sizeof(s_character_residual_hpf));
+        /* Meter-only stage filters must restart with the same source topology. */
+        memset(s_character_v8_stage_residual_hpf, 0,
+               sizeof(s_character_v8_stage_residual_hpf));
     }
 
     for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
