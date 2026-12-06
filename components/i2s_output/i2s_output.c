@@ -9,6 +9,8 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
+#include "abl_lite.h"
 
 static const char *TAG = "i2s_output";
 
@@ -60,6 +62,10 @@ static _Atomic uint32_t target_transition_q = 1000000U;
 static _Atomic bool transition_restart_requested = false;
 static float current_transition_gain = 1.0f;      /* Owned by the I2S output task. */
 static int32_t volume_buffer[I2S_VOLUME_BUFFER_SAMPLES];
+#if defined(CONFIG_ABL_LITE_ENABLE) && CONFIG_ABL_LITE_ENABLE
+static abl_lite_t s_abl;
+static float abl_buffer[I2S_VOLUME_BUFFER_SAMPLES];
+#endif
 static uint32_t dither_rng = 0x6D2B79F5U;
 
 static i2s_chan_handle_t tx_handle = NULL;
@@ -159,6 +165,22 @@ void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
     atomic_store_explicit(&target_volume_q, 50000U, memory_order_relaxed);
     atomic_store_explicit(&target_transition_q, 1000000U, memory_order_relaxed);
     atomic_store_explicit(&transition_restart_requested, false, memory_order_relaxed);
+#if defined(CONFIG_ABL_LITE_ENABLE) && CONFIG_ABL_LITE_ENABLE
+    abl_lite_init(&s_abl, 44100.0f);
+    {
+        abl_lite_config_t abl_cfg;
+        abl_lite_default_config(&abl_cfg);
+        abl_cfg.enabled = true;
+        abl_cfg.threshold_dbfs = (float)CONFIG_ABL_LITE_THRESHOLD_DBFS;
+        abl_cfg.split_hz = (float)CONFIG_ABL_LITE_SPLIT_HZ;
+        abl_cfg.release_ms = (float)CONFIG_ABL_LITE_RELEASE_MS;
+        abl_cfg.rms_limit_enabled = (CONFIG_ABL_LITE_RMS_LIMIT_DBFS < 0);
+        abl_cfg.rms_limit_dbfs = (float)CONFIG_ABL_LITE_RMS_LIMIT_DBFS;
+        abl_lite_set_config(&s_abl, &abl_cfg);
+    }
+    ESP_LOGW(TAG, "ABL-lite ENABLED: split=%d Hz, threshold=%d dBFS, look-ahead=2 ms",
+             CONFIG_ABL_LITE_SPLIT_HZ, CONFIG_ABL_LITE_THRESHOLD_DBFS);
+#endif
 
     ESP_LOGI(TAG, "Initializing I2S with pins - BCK: %d, WS: %d, DOUT: %d",
              bck_pin, ws_pin, dout_pin);
@@ -242,6 +264,31 @@ void i2s_output_write_f32(const float *samples, size_t frame_count)
         if (chunk_frames > chunk_frames_max)
             chunk_frames = chunk_frames_max;
 
+#if defined(CONFIG_ABL_LITE_ENABLE) && CONFIG_ABL_LITE_ENABLE
+        for (size_t frame = 0; frame < chunk_frames; ++frame) {
+            current_volume += I2S_VOLUME_RAMP_ALPHA * (target_volume - current_volume);
+            if (target_volume <= 0.0f && current_volume < 0.0001f) current_volume = 0.0f;
+            if (current_transition_gain < target_transition) {
+                current_transition_gain += 1.0f / (float)I2S_TRANSITION_RAMP_SAMPLES;
+                if (current_transition_gain > target_transition) current_transition_gain = target_transition;
+            } else if (current_transition_gain > target_transition) {
+                current_transition_gain -= 1.0f / (float)I2S_TRANSITION_RAMP_SAMPLES;
+                if (current_transition_gain < target_transition) current_transition_gain = target_transition;
+            }
+            const float output_gain = current_volume * current_transition_gain;
+            const size_t sample = (frame_offset + frame) * 2U;
+            abl_buffer[frame * 2U] = samples[sample] * output_gain;
+            abl_buffer[frame * 2U + 1U] = samples[sample + 1U] * output_gain;
+        }
+        abl_lite_process(&s_abl, abl_buffer, chunk_frames);
+        for (size_t frame = 0; frame < chunk_frames; ++frame) {
+            float left = abl_buffer[frame * 2U];
+            float right = abl_buffer[frame * 2U + 1U];
+            apply_stereo_soft_limiter(&left, &right);
+            volume_buffer[frame * 2U] = float_to_pcm24_slot(left);
+            volume_buffer[frame * 2U + 1U] = float_to_pcm24_slot(right);
+        }
+#else
         for (size_t frame = 0; frame < chunk_frames; ++frame) {
             /* Update AirPlay and transition gains once per stereo frame. */
             current_volume += I2S_VOLUME_RAMP_ALPHA *
@@ -270,6 +317,7 @@ void i2s_output_write_f32(const float *samples, size_t frame_count)
             volume_buffer[frame * 2U] = float_to_pcm24_slot(left);
             volume_buffer[frame * 2U + 1U] = float_to_pcm24_slot(right);
         }
+#endif
 
         if (fabsf(target_volume - current_volume) < 1.0e-7f)
             current_volume = target_volume;
@@ -326,6 +374,25 @@ void i2s_output_write(const uint8_t *data, size_t len)
         i2s_output_write_f32(conversion_buffer, count);
         offset += count;
     }
+}
+
+void i2s_output_abl_configure(const abl_lite_config_t *cfg)
+{
+#if defined(CONFIG_ABL_LITE_ENABLE) && CONFIG_ABL_LITE_ENABLE
+    if (cfg) abl_lite_set_config(&s_abl, cfg);
+#else
+    (void)cfg;
+#endif
+}
+
+void i2s_output_abl_get_stats(float *bass_gr_db, float *rms_gr_db)
+{
+#if defined(CONFIG_ABL_LITE_ENABLE) && CONFIG_ABL_LITE_ENABLE
+    abl_lite_get_stats(&s_abl, bass_gr_db, rms_gr_db);
+#else
+    if (bass_gr_db) *bass_gr_db = 0.0f;
+    if (rms_gr_db) *rms_gr_db = 0.0f;
+#endif
 }
 
 void i2s_output_deinit(void)

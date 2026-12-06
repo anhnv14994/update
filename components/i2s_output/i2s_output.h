@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include "abl_lite.h"
+
 /**
  * @brief Initialize I2S output with the given pin assignments.
  *        Pin values should come from config_manager_load().
@@ -37,5 +39,9 @@ void i2s_output_set_volume(float volume);
 void i2s_output_transition_begin(void);
 void i2s_output_transition_end(void);
 void i2s_output_request_fade_in(void);
+
+/* Optional bass-band look-ahead limiter (only active when CONFIG_ABL_LITE_ENABLE=y). */
+void i2s_output_abl_configure(const abl_lite_config_t *cfg);
+void i2s_output_abl_get_stats(float *bass_gr_db, float *rms_gr_db);
 
 #endif // I2S_OUTPUT_H

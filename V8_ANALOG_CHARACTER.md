@@ -274,3 +274,41 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - The shared per-frame A/B mix and spectral-flux gains are calculated once and reused for left/right output, rather than repeating those common multiplications in both channel paths.
 - No HF filter coefficients, detector/envelope state, attack/release constants, transient thresholds, soft-decision curve, sibling guard, Air H2 path, or programmed A/B strength were intentionally changed. Gain factorization may change only last-bit float rounding.
 - This is a source-level operation reduction, not a measured timing result. Build on ESP-IDF, compare `character_diag` and `dsp_avg` on the same track/configuration, then level-match and listen for transient/sibilance/image changes before keeping the pass.
+
+
+## 15. V8.1 — current implementation update
+
+This section supersedes earlier V8 draft statements about P1/P2/P3 profile defaults and the ADAA-only Character path.
+
+### Decisions from the 2026-12-06 offline review
+
+- **P1/P2/P3 factory defaults are OFF** for both Tube and British. They remain individually switchable and continue to persist per preset through the V8 NVS blob. Explicitly saved user values are not overwritten by this default change.
+- P3 Meter remains OFF unless explicitly enabled for measurement. The controller must show meaningful intervention on real music and pass listening A/B before it earns default CPU time.
+- The Character generated-residual filter is now a **4th-order Butterworth HPF at 80 Hz**, implemented as two biquads using the Butterworth pole Q values. It targets low-frequency intermodulation residuals such as the 60 Hz difference product from 110 Hz + 170 Hz, while preserving H2 products at 180 Hz and above. It does not filter the original dry bass.
+- The Character nonlinear core defaults to the direct polynomial residual path. The direct path receives a provisional +4.5% harmonic-coefficient compensation based on offline simulation. First-order ADAA remains available through `CONFIG_DSP_CHARACTER_USE_ADAA=y` for device A/B; it is not the default.
+- Neither the residual HPF nor direct-polynomial voicing has yet passed ESP32-S3 listening or cycle validation.
+
+### ABL-lite integration
+
+- Integrated the supplied module under `components/abl_lite`.
+- It processes interleaved float output **after AirPlay volume/fade and before the existing stereo soft limiter and PCM24 quantizer**, so its threshold is referenced to the I2S output level.
+- It uses an LR4 low/high split, stereo-linked bass peak detection, approximately 2 ms look-ahead, and gain control on the low branch only. The existing XSMT GPIO12 sequence is unchanged.
+- `CONFIG_ABL_LITE_ENABLE` defaults to **n**. When disabled, the original I2S conversion loop is compiled unchanged and no ABL float scratch buffer is allocated. Enabling it adds about 2 ms latency.
+- The optional full-band RMS limiter remains disabled by default (`CONFIG_ABL_LITE_RMS_LIMIT_DBFS=0`). Do not enable it as part of bass protection without a separate thermal/long-term level requirement.
+- The imported patch's box-average smoothing of the sliding minimum was removed. Averaging can raise gain above the required value for the delayed sample, contradicting the claimed no-overshoot guarantee. The implementation applies the sliding minimum directly on attack and uses bounded release toward that minimum.
+- Config hand-off uses atomic payload fields and a serialized writer, avoiding the non-atomic struct data race in the original seqlock draft.
+
+### ABL-lite calibration and safety
+
+- Keep ABL-lite disabled until calibrated on the actual amplifier/subwoofer/crossover chain.
+- Use a short 50 Hz sine test at a controlled level and stop immediately at first audible distortion or abnormal driver excursion. Set the threshold below the observed onset with headroom. Do not treat nominal RAOP volume conversion alone as the DAC-level measurement because DSP master/PEQ gain also affects the signal reaching I2S.
+- The nominal RAOP mapping in `raop.c` is `dB = 30 * (v - 1)` for normalized volume `v`. With the same DSP preset and signal path used for calibration, account for additional DSP gain before translating that point into an I2S dBFS threshold.
+- ABL-lite is a signal limiter, not a physical excursion/thermal model. Select split frequency with the confirmed analog crossover in mind.
+
+### Validation status
+
+- Source integration only. No ESP-IDF build, firmware flash, on-device CPU measurement, or listening A/B has been performed for V8.1 by this change.
+- Before enabling ABL-lite, run host tests in `components/abl_lite/test_abl_lite.c` using the documented GCC command, then build with ESP-IDF and verify no XSMT startup/pop, underrun, click, or output-level regression.
+- Compare Character direct polynomial against ADAA using the same input, volume, preset, and level-matched listening. Measure `character_diag`, `dsp_avg`, `dsp_max`, and output underruns.
+- Verify the 80 Hz residual HPF using bass intermodulation tests and listening for loss of bass body. Do not combine this evaluation with the ADAA A/B.
+- `components/esp-raop-receiver/src/audio_buffer.c` remains untouched from the V8 parent; RTP prebuffer, ring-buffer, drift, and output scheduling behavior are outside this change.

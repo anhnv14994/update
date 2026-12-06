@@ -213,6 +213,12 @@ static dsp_character_t s_character = {
 };
 
 #define CHARACTER_STAGE_COUNT 2
+#if defined(CONFIG_DSP_CHARACTER_USE_ADAA) && CONFIG_DSP_CHARACTER_USE_ADAA
+#define CHARACTER_HARMONIC_GAIN_COMP 1.000f
+#else
+/* Offline float32 comparison indicated +4-5% gain compensation for direct polynomial. */
+#define CHARACTER_HARMONIC_GAIN_COMP 1.045f
+#endif
 
 typedef struct {
     biquad_coef_t input_hpf;
@@ -227,7 +233,7 @@ typedef struct {
 typedef struct {
     character_stage_filter_t stage[CHARACTER_STAGE_COUNT];
     /* The identical residual HPF is shared after summing both stage outputs. */
-    biquad_coef_t residual_hpf;
+    biquad_coef_t residual_hpf[2]; /* 80 Hz, 4th-order Butterworth */
     /* HF source bands for transient A/B and the separate gated H2 Air path. */
     biquad_coef_t hf_band_a; /* 2–5 kHz, centered at 3.16 kHz */
     biquad_coef_t hf_band_b; /* 5–10 kHz, centered at 7.07 kHz */
@@ -252,12 +258,14 @@ typedef struct {
     float fast_level[2];
     float slow_level[2];
     bool p1_level_valid[2];
+#if defined(CONFIG_DSP_CHARACTER_USE_ADAA) && CONFIG_DSP_CHARACTER_USE_ADAA
     float prev_x[2];
     float prev_band_power[2];
     float prev_even_gain[2];
     float prev_odd_gain[2];
     float prev_mean_square[2];
     bool adaa_valid[2];
+#endif
 } character_stage_state_t;
 
 typedef struct {
@@ -292,7 +300,7 @@ static character_state_t s_character_state = {
     .sag_gain = 1.0f,
     .v8_p3_gain = 1.0f,
 };
-static biquad_state_t s_character_residual_hpf[2];
+static biquad_state_t s_character_residual_hpf[2][2]; /* [L/R][section] */
 
 /* Audio-task-owned state; no allocation, locks, or NVS writes in the PCM path. */
 typedef struct {
@@ -599,8 +607,8 @@ static inline void character_calculate_gain_coeffs(
     const float asymmetry_1 = clampf_local(
         0.62f + 1.35f * stage_bias_1, 0.35f, 0.95f);
 
-    out->h2_gain[0] = 0.190f * warmth * drive * asymmetry_0;
-    out->h2_gain[1] = 0.105f * warmth * drive * asymmetry_1;
+    out->h2_gain[0] = 0.190f * warmth * drive * asymmetry_0 * CHARACTER_HARMONIC_GAIN_COMP;
+    out->h2_gain[1] = 0.105f * warmth * drive * asymmetry_1 * CHARACTER_HARMONIC_GAIN_COMP;
     out->h3_gain[0] = 0.0f;
     /*
      * Keep H3 referenced to Stage-2 H2 rather than using a fixed absolute gain.
@@ -1043,6 +1051,7 @@ static inline float subsonic_hpf_process_sample(float x, unsigned channel)
  *   AA2 = (x^2 + x*p + p^2) / 3
  *   AA3 = (x^3 + x^2*p + x*p^2 + p^3) / 4
  */
+#if defined(CONFIG_DSP_CHARACTER_USE_ADAA) && CONFIG_DSP_CHARACTER_USE_ADAA
 static inline float character_adaa_even_residual(
     float x, float x2, float x_prev, float x2_prev,
     float mean_square, float mean_square_prev,
@@ -1086,6 +1095,8 @@ static inline float character_adaa_poly_residual(
 
     return residual;
 }
+
+#endif /* CONFIG_DSP_CHARACTER_USE_ADAA */
 
 static void calc_bandpass(float fs, float center_hz, float q, biquad_coef_t *out)
 {
@@ -1131,8 +1142,11 @@ static void rebuild_character_filters(void)
         next.stage[stage].slow_level_release_alpha = envelope_alpha(90.0f);
     }
 
-    calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 15.0f,
-                           0.70710678118f, &next.residual_hpf);
+    /* Reject sub-80 Hz intermodulation products from generated residual. */
+    calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 80.0f,
+                           DSP_SUBSONIC_HPF_Q1, &next.residual_hpf[0]);
+    calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 80.0f,
+                           DSP_SUBSONIC_HPF_Q2, &next.residual_hpf[1]);
 
     /* HF refinement: transient A/B plus a separate gated H2 Air path; no static treble shelf. */
     calc_bandpass(DSP_SAMPLE_RATE_HZ, 3162.2777f, 1.054f, &next.hf_band_a);
@@ -3828,42 +3842,34 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         odd_gain *= harmonic_scale;
 
                         float residual;
+#if defined(CONFIG_DSP_CHARACTER_USE_ADAA) && CONFIG_DSP_CHARACTER_USE_ADAA
                         if (ss->adaa_valid[ch]) {
-                            const float aa_even_gain =
-                                0.5f * (even_gain + ss->prev_even_gain[ch]);
-                            const float aa_odd_gain =
-                                0.5f * (odd_gain + ss->prev_odd_gain[ch]);
+                            const float aa_even_gain = 0.5f * (even_gain + ss->prev_even_gain[ch]);
+                            const float aa_odd_gain = 0.5f * (odd_gain + ss->prev_odd_gain[ch]);
                             if (stage == 0 || aa_odd_gain == 0.0f) {
                                 residual = character_adaa_even_residual(
-                                    band, band_power, ss->prev_x[ch],
-                                    ss->prev_band_power[ch],
-                                    mean_square, ss->prev_mean_square[ch],
-                                    aa_even_gain);
+                                    band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
+                                    mean_square, ss->prev_mean_square[ch], aa_even_gain);
                             } else {
                                 residual = character_adaa_poly_residual(
-                                    band, band_power, ss->prev_x[ch],
-                                    ss->prev_band_power[ch],
-                                    mean_square, ss->prev_mean_square[ch],
-                                    aa_even_gain, aa_odd_gain);
+                                    band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
+                                    mean_square, ss->prev_mean_square[ch], aa_even_gain, aa_odd_gain);
                             }
                         } else {
-                            residual = 0.0f;
-                            if (even_gain != 0.0f) {
-                                residual += even_gain *
-                                    (band_power - mean_square);
-                            }
-                            if (odd_gain != 0.0f) {
-                                residual += odd_gain *
-                                    (band_power * band - 1.5f * mean_square * band);
-                            }
+                            residual = even_gain * (band_power - mean_square) +
+                                odd_gain * (band_power * band - 1.5f * mean_square * band);
                             ss->adaa_valid[ch] = true;
                         }
-
                         ss->prev_x[ch] = band;
                         ss->prev_band_power[ch] = band_power;
                         ss->prev_even_gain[ch] = even_gain;
                         ss->prev_odd_gain[ch] = odd_gain;
                         ss->prev_mean_square[ch] = mean_square;
+#else
+                        /* Direct polynomial: lower CPU; negligible alias delta in offline tests. */
+                        residual = even_gain * (band_power - mean_square) +
+                            odd_gain * (band_power * band - 1.5f * mean_square * band);
+#endif
 
                         residual_sum[ch] += residual;
                     }
@@ -3874,15 +3880,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 #endif
                 }
 
-                /* Both stages use identical 15 Hz HPFs. By linearity,
+                /* Both stages share one 80 Hz 4th-order HPF cascade. By linearity,
                  * H(r1) + H(r2) == H(r1 + r2), so filter the sum once. */
 #if CONFIG_DSP_CHARACTER_PROFILE
                 const uint32_t residual_filter_start = esp_cpu_get_cycle_count();
 #endif
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     residual_sum[ch] = biquad_process_sample(
-                        residual_sum[ch], &character_filters.residual_hpf,
-                        &s_character_residual_hpf[ch]);
+                        residual_sum[ch], &character_filters.residual_hpf[0],
+                        &s_character_residual_hpf[ch][0]);
+                    residual_sum[ch] = biquad_process_sample(
+                        residual_sum[ch], &character_filters.residual_hpf[1],
+                        &s_character_residual_hpf[ch][1]);
                 }
 #if CONFIG_DSP_CHARACTER_PROFILE
                 const uint32_t residual_filter_cycles =
@@ -3893,7 +3902,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     (active_stage_mask & DSP_CHARACTER_STAGE_2) != 0U;
                 if (stage1_profile_active && stage2_profile_active) {
                     /*
-                     * The 15 Hz residual HPF processes the sum of both
+                     * The 80 Hz residual HPF processes the sum of both
                      * stages. Split its measured cost evenly so the per-stage
                      * diagnostics do not falsely charge all shared work to
                      * Stage 1 and under-report Stage 2.

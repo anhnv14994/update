@@ -1,0 +1,37 @@
+menu "ABL-lite bass limiter"
+
+config ABL_LITE_ENABLE
+    bool "Enable ABL-lite at boot"
+    default n
+    help
+        Look-ahead limiter on the bass band only, applied after AirPlay volume.
+        Adds about 2 ms of latency while enabled.
+
+config ABL_LITE_THRESHOLD_DBFS
+    int "Bass-band peak ceiling at the DAC (dBFS)"
+    range -40 0
+    default -12
+    help
+        Measure it by ear: play a 0 dBFS 50 Hz sine and raise the AirPlay
+        volume until the sub or amplifier distorts. The AirPlay volume maps to
+        30*(v-1) dB, so that setting in dB minus ~1.5 dB is a good start.
+
+config ABL_LITE_SPLIT_HZ
+    int "Bass band upper edge (Hz)"
+    range 80 300
+    default 150
+
+config ABL_LITE_RELEASE_MS
+    int "Release time (ms)"
+    range 50 2000
+    default 300
+
+config ABL_LITE_RMS_LIMIT_DBFS
+    int "Sustained full-band RMS limit (dBFS, 0 = off)"
+    range -40 0
+    default 0
+    help
+        Slow thermal-style limit for the whole signal (2 s average).
+        0 disables it.
+
+endmenu

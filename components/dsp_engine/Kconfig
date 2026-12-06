@@ -1,5 +1,14 @@
 menu "DSP Engine"
 
+config DSP_CHARACTER_USE_ADAA
+    bool "Use first-order ADAA in Analog Character (A/B)"
+    default n
+    help
+        Enable first-order antiderivative antialiasing in the Character
+        harmonic core. The default direct-polynomial path is lighter and
+        showed only a very small aliasing difference in offline tests.
+        Enable this option to compare the original ADAA voicing on-device.
+
 config DSP_CHARACTER_PROFILE
     bool "Enable Analog Character per-stage cycle profiling"
     default y

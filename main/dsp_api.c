@@ -59,27 +59,23 @@ static void character_v8_defaults_for_mode(
         return;
 
     memset(config, 0, sizeof(*config));
-    config->p1_strength_pct = 40U;
-    config->p2_strength_pct = 40U;
+    /* Experimental harmonic-reduction controls stay OFF in factory profiles
+     * until on-device A/B demonstrates a worthwhile audible benefit. */
     config->p3_budget_pct = 80U;
     config->p3_max_reduction_pct = 0U;
-
     if (mode == DSP_CHARACTER_TUBE) {
-        config->p1_enabled = true;
         config->p1_strength_pct = 40U;
-        config->p2_enabled = true;
         config->p2_strength_pct = 40U;
-        config->p3_enabled = true;
         config->p3_budget_pct = 40U;
         config->p3_max_reduction_pct = 10U;
     } else if (mode == DSP_CHARACTER_BRITISH) {
-        config->p1_enabled = true;
         config->p1_strength_pct = 60U;
-        config->p2_enabled = true;
         config->p2_strength_pct = 60U;
-        config->p3_enabled = true;
         config->p3_budget_pct = 32U;
         config->p3_max_reduction_pct = 15U;
+    } else {
+        config->p1_strength_pct = 40U;
+        config->p2_strength_pct = 40U;
     }
 }
 
