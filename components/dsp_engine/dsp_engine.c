@@ -3967,6 +3967,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 const float x[2] = {yl, yr};
                 float band_a[2];
                 float abs_a[2];
+                /* Reuse A-band power for both spectral-flux metering and Air H2. */
+                float band_a_square[2] = {0.0f, 0.0f};
                 float band_b[2] = {0.0f, 0.0f};
                 float abs_b[2] = {0.0f, 0.0f};
 
@@ -3984,6 +3986,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     band_a[ch] = biquad_process_sample(
                         x[ch], &character_filters.hf_band_a, &hf->band_a[ch]);
                     abs_a[ch] = fabsf(band_a[ch]);
+                    if (air_active || hf_v2_spectral_flux)
+                        band_a_square[ch] = band_a[ch] * band_a[ch];
 
                     if (hf_update_channel_followers) {
                         float alpha = (abs_a[ch] > hf->fast_env_a[ch])
@@ -4161,8 +4165,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     : 1.0f;
 
                 if (hf_v2_spectral_flux) {
-                    hf_block_power_a += band_a[0] * band_a[0] +
-                                        band_a[1] * band_a[1];
+                    hf_block_power_a +=
+                        band_a_square[0] + band_a_square[1];
                     if (b_active) {
                         hf_block_power_b += band_b[0] * band_b[0] +
                                             band_b[1] * band_b[1];
@@ -4177,7 +4181,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     }
 
                     if (air_active) {
-                        const float band_a_power = band_a[ch] * band_a[ch];
+                        const float band_a_power = band_a_square[ch];
                         hf->air_mean_square[ch] += character_filters.hf_air_alpha *
                             (band_a_power - hf->air_mean_square[ch]);
                         const float h2_residual = biquad_process_sample(
