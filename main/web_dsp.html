@@ -178,7 +178,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="profile-note">H2/H3 Density cố định 4× đã tích hợp vào Warmth (H2), Detail (H3) và Drive; không còn cụm chỉnh Density A/B riêng. Stage 1, Stage 2 và các đường Warmth/Detail/Drive luôn hoạt động, không có công tắc bypass. Tube/British nạp đồng bộ Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Chỉnh tay sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu.</div>
+    <div class="profile-note">H2/H3 Density cố định 4× đã tích hợp vào Warmth (H2), Detail (H3) và Drive; không còn cụm chỉnh Density A/B riêng. Stage 1, Stage 2 và các đường Warmth/Detail/Drive luôn hoạt động, không có công tắc bypass. HF A/B dùng transient coefficient ×4 nhưng không tạo H2/H3 và không làm tăng H/D. Tube/British nạp đồng bộ Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Chỉnh tay sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -1420,11 +1420,11 @@ const characterLevelSpecs = {
     values:[0,5,10,15,20,25],
     valueId:"characterInteractionVal", hintId:"characterInteractionHint",
     hints:["OFF · Hai Stage hoạt động độc lập.",
-      "1/5 · Liên kết body/vocal rất nhẹ.",
-      "2/5 · Stage 1 và 2 hòa quyện nhẹ.",
-      "3/5 · Chuyển tiếp harmonic liền mạch hơn.",
-      "4/5 · Body/vocal gắn kết rõ; hạ nếu low-mid dồn.",
-      "5/5 · Tương tác mạnh nhất; hạ nếu vocal kém thoáng."]
+      "1/5 · Điều tiết Stage 2 rất nhẹ theo năng lượng Stage 1.",
+      "2/5 · Giảm dồn harmonic khi low-mid bắt đầu mạnh.",
+      "3/5 · Stage 2 được điều tiết rõ hơn theo Stage 1.",
+      "4/5 · Điều tiết mạnh; hạ nếu vocal lùi hoặc thiếu body.",
+      "5/5 · Mức điều tiết tối đa ×4; hạ nếu Stage 2 mất độ nổi."]
   },
   characterDynamic: {
     values:[0,5,10,16,22,28],
@@ -1444,7 +1444,7 @@ const characterLevelSpecs = {
       "2/5 · Vocal/guitar/piano rõ cạnh hơn chút.",
       "3/5 · Articulation vừa, rõ nhưng không nâng treble liên tục.",
       "4/5 · Presence nổi; hạ nếu vocal cứng/gắt.",
-      "5/5 · Mức transient tối đa ở hệ số ×4; phụ thuộc detector, không phải boost treble liên tục."]
+      "5/5 · Transient ×4 tối đa; phụ thuộc detector, không tạo H2/H3 hay tăng H/D."]
   },
   characterHfBStrength: {
     values:[0,10,25,50,75,100],
@@ -1454,7 +1454,7 @@ const characterLevelSpecs = {
       "2/5 · Cymbal/tiếng gõ rõ hơn chút.",
       "3/5 · Micro-transient vừa, vẫn tự nhiên.",
       "4/5 · Attack nổi; hạ nếu cymbal splashy.",
-      "5/5 · Mức micro-transient tối đa ở hệ số ×4; hạ nếu cymbal splashy hoặc âm xì."]
+      "5/5 · Micro-transient ×4 tối đa; không tạo H2/H3 hay tăng H/D; hạ nếu âm xì."]
   },
   characterAir: {
     values:[0,3,6,10,15,20],
