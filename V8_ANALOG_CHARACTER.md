@@ -122,7 +122,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 
 ### Runtime controls and compatibility
 
-- P1, P2, P3 processing switches default OFF.
+- Initial V8 prototype: P1/P2/P3 default OFF. V8.2 now binds P1/P2 defaults to Tube/British Character profiles; see section 16.
 - P1/P2 strengths default to 50%; P3 budget defaults to 25% and maximum residual reduction to 30%. These are **provisional experiment defaults**, not tuned voicing values.
 - The DSP engine uses process-local atomics for the active V8 controls. The DSP API persists the configuration in a companion, versioned `v8_<preset>` blob under `dsp_opts`; the legacy Character NVS blob and base preset blob layouts remain unchanged.
 - Existing V7.6 Character presets, filter coefficients, ADAA functions, two source bands, overlap, PEQ and output pipeline are unchanged.
@@ -142,14 +142,14 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 - The metric is a time-domain generated-residual RMS ratio, not standards-based THD/THD+N.
 - Budget default 25% and reduction cap 30% are merely safe test starting points. Capture the meter data before deciding final values.
 
-### P1 — Dynamic Harmonic Control (implemented, default OFF)
+### P1 — Dynamic Harmonic Control (implemented; V8.2 profile-bound)
 
 - Reuses the existing two stage source filters and slow mean-square detectors.
 - Adds fast/slow absolute-level followers per existing stage to identify fast attacks.
 - During transient-heavy portions, proportionally reduces generated H2 slightly and H3 more strongly; it does not add a new nonlinear stage or filter.
 - P1 strength is runtime configurable from 0–100%. Its reduction is coordinated with P2 by the shared H2/H3 attenuation ceiling described above.
 
-### P2 — Frequency-dependent Saturation (implemented, default OFF)
+### P2 — Frequency-dependent Saturation (implemented; V8.2 profile-bound)
 
 - Reuses the existing Stage 1 (80–450 Hz) and Stage 2 (250 Hz–1.4 kHz) mean-square envelopes.
 - Applies relative cross-band allocation: only the less-active source band yields in proportion to the difference between normalized Stage 1 and Stage 2 activity. When both bands are similarly active, P2 does not cut both stages.
@@ -275,13 +275,13 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - This is a source-level operation reduction, not a measured timing result. Build on ESP-IDF, compare `character_diag` and `dsp_avg` on the same track/configuration, then level-match and listen for transient/sibilance/image changes before keeping the pass.
 
 
-## 15. V8.1 — current implementation update
+## 15. V8.1 — baseline implementation
 
-This section supersedes earlier V8 draft statements about P1/P2/P3 profile defaults and the ADAA-only Character path.
+This section records the V8.1 baseline. Its P1/P2/P3 factory-default policy is superseded by V8.2 in section 16; its ADAA and Character-path notes remain applicable.
 
 ### Decisions from the 2026-12-06 offline review
 
-- **P1/P2/P3 factory defaults are OFF** for both Tube and British. The migration recognizes and converts only the exact V8.0 factory-default ON tuples to OFF; non-default saved values are preserved as user A/B choices. Controls remain individually switchable and per-preset persistent.
+- At the V8.1 baseline, **P1/P2/P3 factory defaults were OFF** for both Tube and British. V8.2 changes only the profile-managed defaults and adds a versioned migration; see section 16.
 - P3 Meter remains OFF unless explicitly enabled for measurement. The controller must show meaningful intervention on real music and pass listening A/B before it earns default CPU time.
 - The Character generated-residual filter is now an **80 Hz LR4 high-pass**, implemented as two cascaded 2nd-order sections with Q=0.7071. This gives approximately 12.4 dB attenuation at the simulated 60 Hz difference product and about 0.34 dB at 180 Hz, matching the user's host simulation. It does not filter the original dry bass.
 - The Character nonlinear core defaults to the direct polynomial residual path. The direct path receives a provisional +4.5% harmonic-coefficient compensation based on offline simulation. First-order ADAA remains available through `CONFIG_DSP_CHARACTER_USE_ADAA=y` for device A/B; it is not the default.
@@ -350,8 +350,10 @@ These values are runtime diagnostics only; they are not stored in NVS. P1/P2 sta
 
 ### Preset and validation policy
 
-- Factory Character Profile defaults remain OFF for P1/P2/P3. This correction does not silently activate AHC or change existing user preset values.
-- NVS blob layouts and per-preset persistence are unchanged.
+- **Tube profile:** P1 ON at 40%, P2 ON at 40%, P3 OFF. **British profile:** P1 ON at 60%, P2 ON at 60%, P3 OFF. Custom profile defaults all three controls OFF. The P3 threshold and maximum-reduction values remain stored as profile starting values, but the controller is not enabled until its baseline is measured.
+- Profile selection applies these settings immediately at runtime. Manual P1/P2/P3 edits move Character to Custom; **Save preset** persists the resulting AHC values in the selected preset's companion NVS blob. Preset switching and reboot restore that saved state.
+- The companion \`v8_<preset>\` blob keeps the same field layout but advances from version 1 to version 2. On load, only exact legacy Tube/British factory tuples (V8.0 all-ON or V8.1 all-OFF) migrate to the V8.2 profile defaults. Other version-1 A/B values are preserved and rewritten as version 2.
+- The API reports detector activity and actual combined P1/P2 H2/H3 reductions after shared safety clamps. The /dsp page polls and displays those metrics while any AHC controller is active. P3 Meter remains independently switchable and diagnostic only.
 - P3's budget mapping remains untouched pending real-device meter capture.
-- Required device validation: build/flash; compare P1-only, P2-only, P1+P2 at matched programme level; inspect the new activity/reduction metrics; confirm no audible thinning, transient dulling, image movement, or underrun regression. Capture P3 meter baseline separately before changing its budgets.
-- No ESP-IDF build, device cycle benchmark, or listening A/B has yet been run for this V8.2 branch. Source-level formula correction is not a claim of measured audio improvement.
+- Required device validation: build/flash; compare P1-only, P2-only and P1+P2 at matched programme level; inspect activity/reduction metrics; confirm no audible thinning, transient dulling, image movement or underrun regression. Capture P3 meter baseline separately before enabling or retuning its controller.
+- Source-level changes are committed, but no ESP-IDF build, device cycle benchmark, firmware flash or listening A/B has yet been run for this V8.2 update. Do not treat source completion as hardware/audio validation.
