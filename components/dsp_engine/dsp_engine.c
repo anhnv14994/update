@@ -373,6 +373,12 @@ static _Atomic uint32_t s_character_v8_p3_meter_blocks = 0;
 static _Atomic uint32_t s_character_v8_p3_dry_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_harmonic_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_ratio_q = 0;
+/* Latest-block AHC activity diagnostics; q = average fraction * 1000. */
+static _Atomic uint32_t s_character_v8_p1_activity_q = 0;
+static _Atomic uint32_t s_character_v8_p2_activity_q = 0;
+static _Atomic uint32_t s_character_v8_p12_h2_cut_q = 0;
+static _Atomic uint32_t s_character_v8_p12_h3_cut_q = 0;
+static _Atomic uint32_t s_character_v8_p3_reduction_q = 0;
 #define CHARACTER_V8_METRIC_SCALE 1000000.0f
 
 /* V8 P1-P3 controls: process-local only; deliberately excluded from NVS blobs. */
@@ -2896,6 +2902,16 @@ esp_err_t dsp_engine_get_character_v8_p3_metrics(
     out->harmonic_to_dry_pct = (float)atomic_load_explicit(
         &s_character_v8_p3_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
+    out->p1_activity_pct = (float)atomic_load_explicit(
+        &s_character_v8_p1_activity_q, memory_order_relaxed) * 0.1f;
+    out->p2_activity_pct = (float)atomic_load_explicit(
+        &s_character_v8_p2_activity_q, memory_order_relaxed) * 0.1f;
+    out->p12_h2_reduction_pct = (float)atomic_load_explicit(
+        &s_character_v8_p12_h2_cut_q, memory_order_relaxed) * 0.1f;
+    out->p12_h3_reduction_pct = (float)atomic_load_explicit(
+        &s_character_v8_p12_h3_cut_q, memory_order_relaxed) * 0.1f;
+    out->p3_applied_reduction_pct = (float)atomic_load_explicit(
+        &s_character_v8_p3_reduction_q, memory_order_relaxed) * 0.1f;
     return ESP_OK;
 }
 
@@ -3398,6 +3414,15 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     float v8_p3_dry_energy = 0.0f;
     float v8_p3_harmonic_energy = 0.0f;
 
+    /* Block-local activity statistics; published once after the sample loop. */
+    float v8_p1_activity_sum = 0.0f;
+    float v8_p2_activity_sum = 0.0f;
+    float v8_p12_h2_cut_sum = 0.0f;
+    float v8_p12_h3_cut_sum = 0.0f;
+    uint32_t v8_p1_activity_count = 0U;
+    uint32_t v8_p2_activity_count = 0U;
+    uint32_t v8_p12_cut_count = 0U;
+
     /* P1/P2 settings ramp with the existing block control smoothing. */
     const float v8_p1_start = cs->v8_p1_amount;
     const float v8_p2_start = cs->v8_p2_amount;
@@ -3715,12 +3740,19 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         const float upper_norm =
                             upper_raw < 1.0f ? upper_raw : 1.0f;
 
-                        /* Only the less active source band yields; when both are
-                         * similarly active, P2 does not suppress both stages. */
+                        /* Relative dominance keeps P2 effective at quiet listening
+                         * levels. The 0.02 floor prevents unstable decisions near silence. */
+                        const float dominance_recip =
+                            reciprocal_positive_approx(upper_norm + lower_norm + 0.02f);
                         if (upper_norm > lower_norm)
-                            p2_upper_dominance[ch] = upper_norm - lower_norm;
+                            p2_upper_dominance[ch] =
+                                (upper_norm - lower_norm) * dominance_recip;
                         else if (lower_norm > upper_norm)
-                            p2_lower_dominance[ch] = lower_norm - upper_norm;
+                            p2_lower_dominance[ch] =
+                                (lower_norm - upper_norm) * dominance_recip;
+                        v8_p2_activity_sum +=
+                            p2_upper_dominance[ch] + p2_lower_dominance[ch];
+                        v8_p2_activity_count++;
                     }
                 }
 
@@ -3769,10 +3801,20 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 ss->slow_level[ch] += slow_alpha *
                                     (band_level - ss->slow_level[ch]);
                             }
+                            /* Normalize attack excess to the current band level.
+                             * The old absolute-difference * 4 curve collapsed toward
+                             * zero on ordinary/quiet music, making P1 almost inert. */
                             const float transient_excess =
-                                ss->fast_level[ch] - 1.25f * ss->slow_level[ch] - 0.0015f;
-                            transient_control = clampf_local(
-                                transient_excess * 4.0f, 0.0f, 1.0f);
+                                ss->fast_level[ch] -
+                                1.25f * ss->slow_level[ch] - 0.0006f;
+                            if (transient_excess > 0.0f) {
+                                transient_control = clampf_local(
+                                    transient_excess *
+                                        reciprocal_positive_approx(ss->fast_level[ch] + 0.0012f),
+                                    0.0f, 1.0f);
+                            }
+                            v8_p1_activity_sum += transient_control;
+                            v8_p1_activity_count++;
                         }
                         /* The power follower is a convex average of nonnegative
                          * samples, so it cannot become negative in normal operation. */
@@ -3797,13 +3839,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             float p2_h3_cut = 0.0f;
                             if (v8_p2_active && current_v8_p2_amount > 0.0001f) {
                                 if (stage == 0U) {
-                                    p2_h2_cut = (current_v8_p2_amount * 0.12f) *
+                                    p2_h2_cut = (current_v8_p2_amount * 0.16f) *
                                         p2_upper_dominance[ch];
                                 } else {
                                     const float lower_weight =
                                         current_v8_p2_amount * p2_lower_dominance[ch];
-                                    p2_h2_cut = 0.08f * lower_weight;
-                                    p2_h3_cut = 0.25f * lower_weight;
+                                    p2_h2_cut = 0.12f * lower_weight;
+                                    p2_h3_cut = 0.30f * lower_weight;
                                 }
                             }
 
@@ -3812,6 +3854,11 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 p1_h2_cut + p2_h2_cut, 0.0f, 0.20f);
                             const float combined_h3_cut = clampf_local(
                                 p1_h3_cut + p2_h3_cut, 0.0f, 0.30f);
+                            /* Report the effective combined cuts actually applied
+                             * after the shared safety ceilings, not requested cuts. */
+                            v8_p12_h2_cut_sum += combined_h2_cut;
+                            v8_p12_h3_cut_sum += combined_h3_cut;
+                            v8_p12_cut_count++;
                             even_gain *= 1.0f - combined_h2_cut;
                             odd_gain *= 1.0f - combined_h3_cut;
                         }
@@ -4348,6 +4395,28 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             out[i * 2U + 1U] = float_to_pcm16_rounded(yr);
         }
     }
+
+    /* Publish compact latest-block AHC diagnostics without per-sample atomics. */
+    const float v8_p1_activity_avg = v8_p1_activity_count
+        ? v8_p1_activity_sum / (float)v8_p1_activity_count : 0.0f;
+    const float v8_p2_activity_avg = v8_p2_activity_count
+        ? v8_p2_activity_sum / (float)v8_p2_activity_count : 0.0f;
+    const float v8_p12_h2_cut_avg = v8_p12_cut_count
+        ? v8_p12_h2_cut_sum / (float)v8_p12_cut_count : 0.0f;
+    const float v8_p12_h3_cut_avg = v8_p12_cut_count
+        ? v8_p12_h3_cut_sum / (float)v8_p12_cut_count : 0.0f;
+    atomic_store_explicit(&s_character_v8_p1_activity_q,
+        (uint32_t)(v8_p1_activity_avg * 1000.0f + 0.5f), memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p2_activity_q,
+        (uint32_t)(v8_p2_activity_avg * 1000.0f + 0.5f), memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p12_h2_cut_q,
+        (uint32_t)(v8_p12_h2_cut_avg * 1000.0f + 0.5f), memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_p12_h3_cut_q,
+        (uint32_t)(v8_p12_h3_cut_avg * 1000.0f + 0.5f), memory_order_relaxed);
+    const float p3_applied_reduction = clampf_local(
+        1.0f - cs->v8_p3_gain, 0.0f, 0.50f);
+    atomic_store_explicit(&s_character_v8_p3_reduction_q,
+        (uint32_t)(p3_applied_reduction * 1000.0f + 0.5f), memory_order_relaxed);
 
     /* P3 baseline/control statistics are block-rate, never calculated per sample. */
     if (v8_p3_measure_active && frames > 0U) {
