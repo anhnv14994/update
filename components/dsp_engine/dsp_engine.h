@@ -107,7 +107,7 @@ typedef struct {
     uint8_t p3_max_reduction_pct;   /* 0..50: maximum harmonic-only gain reduction. */
 } dsp_character_v8_config_t;
 
-/* Runtime-only, default-OFF controls; never persisted to NVS. */
+/* Runtime controls; per-preset NVS persistence is owned by dsp_api. */
 esp_err_t dsp_engine_set_character_v8_config(
     const dsp_character_v8_config_t *config);
 esp_err_t dsp_engine_get_character_v8_config(
