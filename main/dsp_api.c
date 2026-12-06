@@ -22,6 +22,21 @@ static const char *TAG = "dsp_api";
 #define DSP_HF_V2_MAGIC      0x48465632U /* "HFV2" */
 #define DSP_HF_V2_VERSION    1U
 
+#define DSP_CHARACTER_V8_MAGIC   0x56384338U /* "V8C8" */
+#define DSP_CHARACTER_V8_VERSION 1U
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t p1_enabled;
+    uint8_t p1_strength_pct;
+    uint8_t p2_enabled;
+    uint8_t p2_strength_pct;
+    uint8_t p3_enabled;
+    uint8_t p3_budget_pct;
+    uint8_t p3_max_reduction_pct;
+} dsp_character_v8_options_blob_t;
+
 typedef struct {
     uint32_t magic;
     uint16_t version;
@@ -35,6 +50,171 @@ static const dsp_character_hf_v2_t DSP_HF_V2_DEFAULTS = {
     .stereo_link_enabled = false,
     .spectral_flux_enabled = false
 };
+
+static void character_v8_defaults_for_mode(
+    dsp_character_mode_t mode,
+    dsp_character_v8_config_t *config)
+{
+    if (!config)
+        return;
+
+    memset(config, 0, sizeof(*config));
+    config->p1_strength_pct = 40U;
+    config->p2_strength_pct = 40U;
+    config->p3_budget_pct = 80U;
+    config->p3_max_reduction_pct = 0U;
+
+    if (mode == DSP_CHARACTER_TUBE) {
+        config->p1_enabled = true;
+        config->p1_strength_pct = 40U;
+        config->p2_enabled = true;
+        config->p2_strength_pct = 40U;
+        config->p3_enabled = true;
+        config->p3_budget_pct = 40U;
+        config->p3_max_reduction_pct = 10U;
+    } else if (mode == DSP_CHARACTER_BRITISH) {
+        config->p1_enabled = true;
+        config->p1_strength_pct = 60U;
+        config->p2_enabled = true;
+        config->p2_strength_pct = 60U;
+        config->p3_enabled = true;
+        config->p3_budget_pct = 32U;
+        config->p3_max_reduction_pct = 15U;
+    }
+}
+
+static bool character_v8_options_valid(
+    const dsp_character_v8_options_blob_t *blob)
+{
+    return blob &&
+        blob->magic == DSP_CHARACTER_V8_MAGIC &&
+        blob->version == DSP_CHARACTER_V8_VERSION &&
+        blob->p1_enabled <= 1U &&
+        blob->p1_strength_pct <= 100U &&
+        blob->p2_enabled <= 1U &&
+        blob->p2_strength_pct <= 100U &&
+        blob->p3_enabled <= 1U &&
+        blob->p3_budget_pct >= 5U &&
+        blob->p3_budget_pct <= 80U &&
+        blob->p3_max_reduction_pct <= 50U;
+}
+
+static esp_err_t save_character_v8_options_for(
+    dsp_preset_id_t id,
+    const dsp_character_v8_config_t *config)
+{
+    if (id < 0 || id >= DSP_NUM_PRESETS || !config ||
+        config->p1_strength_pct > 100U ||
+        config->p2_strength_pct > 100U ||
+        config->p3_budget_pct < 5U || config->p3_budget_pct > 80U ||
+        config->p3_max_reduction_pct > 50U)
+        return ESP_ERR_INVALID_ARG;
+
+    dsp_character_v8_options_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = DSP_CHARACTER_V8_MAGIC;
+    blob.version = DSP_CHARACTER_V8_VERSION;
+    blob.p1_enabled = config->p1_enabled ? 1U : 0U;
+    blob.p1_strength_pct = config->p1_strength_pct;
+    blob.p2_enabled = config->p2_enabled ? 1U : 0U;
+    blob.p2_strength_pct = config->p2_strength_pct;
+    blob.p3_enabled = config->p3_enabled ? 1U : 0U;
+    blob.p3_budget_pct = config->p3_budget_pct;
+    blob.p3_max_reduction_pct = config->p3_max_reduction_pct;
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK)
+        return err;
+
+    char key[8];
+    snprintf(key, sizeof(key), "v8_%d", (int)id);
+    err = nvs_set_blob(nvs, key, &blob, sizeof(blob));
+    if (err == ESP_OK)
+        err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+static esp_err_t save_character_v8_options(dsp_preset_id_t id)
+{
+    dsp_character_v8_config_t config;
+    esp_err_t err = dsp_engine_get_character_v8_config(&config);
+    return (err == ESP_OK)
+        ? save_character_v8_options_for(id, &config) : err;
+}
+
+static esp_err_t load_character_v8_options(dsp_preset_id_t id)
+{
+    if (id < 0 || id >= DSP_NUM_PRESETS)
+        return ESP_ERR_INVALID_ARG;
+
+    char key[8];
+    snprintf(key, sizeof(key), "v8_%d", (int)id);
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
+    size_t len = 0U;
+    if (err == ESP_OK) {
+        err = nvs_get_blob(nvs, key, NULL, &len);
+        if (err == ESP_OK && len == sizeof(dsp_character_v8_options_blob_t)) {
+            dsp_character_v8_options_blob_t blob;
+            size_t read_len = sizeof(blob);
+            err = nvs_get_blob(nvs, key, &blob, &read_len);
+            nvs_close(nvs);
+            if (err == ESP_OK && read_len == sizeof(blob) &&
+                character_v8_options_valid(&blob)) {
+                const dsp_character_v8_config_t config = {
+                    .p1_enabled = blob.p1_enabled != 0U,
+                    .p1_strength_pct = blob.p1_strength_pct,
+                    .p2_enabled = blob.p2_enabled != 0U,
+                    .p2_strength_pct = blob.p2_strength_pct,
+                    .p3_enabled = blob.p3_enabled != 0U,
+                    .p3_budget_pct = blob.p3_budget_pct,
+                    .p3_max_reduction_pct = blob.p3_max_reduction_pct
+                };
+                return dsp_engine_set_character_v8_config(&config);
+            }
+            ESP_LOGW(TAG, "Preset %d V8 options invalid; using mode defaults",
+                     (int)id);
+        } else {
+            nvs_close(nvs);
+            if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) {
+                ESP_LOGW(TAG, "Preset %d V8 options read failed: %s",
+                         (int)id, esp_err_to_name(err));
+                return err;
+            }
+            if (err == ESP_OK && len != sizeof(dsp_character_v8_options_blob_t))
+                ESP_LOGW(TAG, "Preset %d V8 options size invalid; using mode defaults",
+                         (int)id);
+        }
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        return err;
+    }
+
+    dsp_character_t character = { .mode = DSP_CHARACTER_CUSTOM };
+    (void)dsp_engine_get_character(&character);
+    dsp_character_v8_config_t defaults;
+    character_v8_defaults_for_mode(character.mode, &defaults);
+    err = dsp_engine_set_character_v8_config(&defaults);
+    if (err != ESP_OK)
+        return err;
+
+    /* First V8 boot for this preset: materialize profile defaults in NVS. */
+    const esp_err_t save_err = save_character_v8_options_for(id, &defaults);
+    if (save_err != ESP_OK) {
+        ESP_LOGW(TAG, "Preset %d V8 defaults active but not persisted: %s",
+                 (int)id, esp_err_to_name(save_err));
+    } else {
+        ESP_LOGI(TAG,
+                 "Preset %d V8 defaults loaded for Character mode %d: P1=%u P2=%u P3=%u",
+                 (int)id, (int)character.mode,
+                 defaults.p1_enabled ? defaults.p1_strength_pct : 0U,
+                 defaults.p2_enabled ? defaults.p2_strength_pct : 0U,
+                 defaults.p3_enabled ? 1U : 0U);
+    }
+    return ESP_OK;
+}
 
 static esp_err_t save_hf_v2_options_for(
     dsp_preset_id_t id, const dsp_character_hf_v2_t *config)
@@ -300,7 +480,7 @@ static esp_err_t apply_legacy_preset_options(
     if (!preset_options_v1_valid(old)) {
         ESP_LOGW(TAG, "Preset %d legacy options invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     apply_legacy_character();
@@ -337,6 +517,9 @@ static esp_err_t apply_legacy_preset_options(
 
     ESP_LOGI(TAG, "Preset %d V1 options migrated to complete per-preset settings",
              (int)id);
+    err = load_character_v8_options(id);
+    if (err != ESP_OK)
+        return err;
     err = save_preset_options(id);
     if (err != ESP_OK)
         ESP_LOGW(TAG, "Preset %d V1 migration save failed: %s",
@@ -368,7 +551,7 @@ static esp_err_t apply_v2_preset_options(
     if (!preset_options_v2_valid(old)) {
         ESP_LOGW(TAG, "Preset %d V2 options invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     dsp_character_t migrated_character = old->character;
@@ -377,7 +560,7 @@ static esp_err_t apply_v2_preset_options(
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d V2 Character invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     err = dsp_engine_set_character_hf(
@@ -413,6 +596,9 @@ static esp_err_t apply_v2_preset_options(
     }
 
     ESP_LOGI(TAG, "Preset %d V2 options migrated to V6 complete snapshot", (int)id);
+    err = load_character_v8_options(id);
+    if (err != ESP_OK)
+        return err;
     err = save_preset_options(id);
     if (err != ESP_OK)
         ESP_LOGW(TAG, "Preset %d V2 migration save failed: %s",
@@ -446,7 +632,7 @@ static esp_err_t apply_v3_preset_options(
     if (!preset_options_v3_valid(old)) {
         ESP_LOGW(TAG, "Preset %d V3 options invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     dsp_character_t migrated_character = old->character;
@@ -455,7 +641,7 @@ static esp_err_t apply_v3_preset_options(
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d V3 Character invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     err = dsp_engine_set_character_hf(
@@ -502,6 +688,9 @@ static esp_err_t apply_v3_preset_options(
 
     ESP_LOGW(TAG, "Preset %d V%u -> V6 options migration",
              (int)id, old->version);
+    err = load_character_v8_options(id);
+    if (err != ESP_OK)
+        return err;
     err = save_preset_options(id);
     if (err != ESP_OK)
         ESP_LOGW(TAG, "Preset %d V5 migration save failed: %s",
@@ -536,7 +725,7 @@ static esp_err_t apply_v5_preset_options(
     if (!preset_options_v5_valid(old)) {
         ESP_LOGW(TAG, "Preset %d V5 options invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     dsp_character_t migrated_character = old->character;
@@ -545,7 +734,7 @@ static esp_err_t apply_v5_preset_options(
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d V5 Character invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     err = dsp_engine_set_character_hf(
@@ -588,6 +777,9 @@ static esp_err_t apply_v5_preset_options(
 
     ESP_LOGW(TAG, "Preset %d V5 -> V6 migration: SPL calibration not yet set",
              (int)id);
+    err = load_character_v8_options(id);
+    if (err != ESP_OK)
+        return err;
     err = save_preset_options(id);
     if (err != ESP_OK)
         ESP_LOGW(TAG, "Preset %d V6 migration save failed: %s",
@@ -606,7 +798,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     if (err != ESP_OK) {
         if (err == ESP_ERR_NVS_NOT_FOUND) {
             apply_default_preset_options();
-            return ESP_OK;
+            return load_character_v8_options(id);
         }
         return err;
     }
@@ -619,7 +811,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         nvs_close(nvs);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
     if (err != ESP_OK) {
         nvs_close(nvs);
@@ -633,7 +825,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         nvs_close(nvs);
         if (err != ESP_OK || read_len != sizeof(old)) {
             apply_default_preset_options();
-            return ESP_OK;
+            return load_character_v8_options(id);
         }
         return apply_legacy_preset_options(id, &old);
     }
@@ -645,7 +837,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         nvs_close(nvs);
         if (err != ESP_OK || read_len != sizeof(old)) {
             apply_default_preset_options();
-            return ESP_OK;
+            return load_character_v8_options(id);
         }
         return apply_v2_preset_options(id, &old);
     }
@@ -658,7 +850,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         nvs_close(nvs);
         if (err != ESP_OK || read_len != sizeof(old)) {
             apply_default_preset_options();
-            return ESP_OK;
+            return load_character_v8_options(id);
         }
         if (old.magic == DSP_OPTIONS_MAGIC &&
             (old.version == 3U || old.version == 4U))
@@ -667,7 +859,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         ESP_LOGW(TAG, "Preset %d legacy options version unsupported; using defaults",
                  (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     if (len == sizeof(dsp_preset_options_v5_blob_t)) {
@@ -677,7 +869,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         nvs_close(nvs);
         if (err != ESP_OK || read_len != sizeof(old)) {
             apply_default_preset_options();
-            return ESP_OK;
+            return load_character_v8_options(id);
         }
         return apply_v5_preset_options(id, &old);
     }
@@ -686,7 +878,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         nvs_close(nvs);
         ESP_LOGW(TAG, "Preset %d options size unsupported; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     dsp_preset_options_blob_t blob;
@@ -695,14 +887,14 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     nvs_close(nvs);
     if (err != ESP_OK || read_len != sizeof(blob)) {
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     if (blob.magic != DSP_OPTIONS_MAGIC || blob.version != DSP_OPTIONS_VERSION) {
         ESP_LOGW(TAG, "Preset %d options version unsupported; preserved, defaults applied",
                  (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     if (blob.dsp_enabled > 1U ||
@@ -720,7 +912,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
         (blob.character_feature_mask & (uint8_t)~DSP_CHARACTER_FEATURE_MASK_ALL) != 0U) {
         ESP_LOGW(TAG, "Preset %d options invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     if (blob.character_stage_mask != DSP_CHARACTER_STAGE_MASK_ALL ||
@@ -734,7 +926,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d Character data invalid; using defaults", (int)id);
         apply_default_preset_options();
-        return ESP_OK;
+        return load_character_v8_options(id);
     }
 
     err = dsp_engine_set_character_hf(
@@ -784,7 +976,10 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
              blob.hf_a_enabled, blob.hf_b_enabled,
              blob.dynamic_loudness_enabled, blob.spatial_mode,
              blob.character_stage_mask, blob.character_feature_mask);
-    return load_hf_v2_options(id);
+    err = load_hf_v2_options(id);
+    if (err != ESP_OK)
+        return err;
+    return load_character_v8_options(id);
 }
 
 static esp_err_t save_preset_options(dsp_preset_id_t id)
@@ -853,6 +1048,9 @@ static esp_err_t save_preset_options(dsp_preset_id_t id)
         err = save_hf_v2_options(id);
     }
     if (err == ESP_OK) {
+        err = save_character_v8_options(id);
+    }
+    if (err == ESP_OK) {
         ESP_LOGI(TAG,
                  "Preset %d saved: DSP=%u Character=%u HF=%u/%u Loudness=%u Spatial=%u A/B=%u/%u",
                  (int)id, blob.dsp_enabled, blob.character.enabled ? 1U : 0U,
@@ -894,6 +1092,11 @@ static esp_err_t reset_preset_options(dsp_preset_id_t id)
 
     if (err == ESP_OK)
         err = save_hf_v2_options_for(id, &DSP_HF_V2_DEFAULTS);
+    if (err == ESP_OK) {
+        dsp_character_v8_config_t v8_defaults;
+        character_v8_defaults_for_mode(DSP_CHARACTER_CUSTOM, &v8_defaults);
+        err = save_character_v8_options_for(id, &v8_defaults);
+    }
     if (err == ESP_OK && id == dsp_engine_get_active_preset())
         err = apply_preset_options(id);
     return err;
@@ -1811,6 +2014,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     const dsp_character_t previous = current;
 
     bool apply_voicing_profile = false;
+    bool v8_profile_selected = false;
     bool voicing_hf_a_enabled = false;
     bool voicing_hf_b_enabled = false;
     uint8_t voicing_hf_a_strength = 0U;
@@ -1832,6 +2036,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         }
 
         apply_voicing_profile = true;
+        v8_profile_selected = true;
         memset(&current, 0, sizeof(current));
         current.enabled = true;
         current.mode = (dsp_character_mode_t)profile->valueint;
@@ -1869,12 +2074,14 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (mode && cJSON_IsNumber(mode)) {
         int m = mode->valueint;
         if (m == DSP_CHARACTER_TUBE) {
+            v8_profile_selected = true;
             current.enabled = true;
             current.mode = DSP_CHARACTER_TUBE;
             current.warmth_pct = 62.0f;
             current.detail_pct = 10.0f;
             current.drive_pct = 32.0f;
         } else if (m == DSP_CHARACTER_BRITISH) {
+            v8_profile_selected = true;
             current.enabled = true;
             current.mode = DSP_CHARACTER_BRITISH;
             current.warmth_pct = 34.0f;
@@ -1988,7 +2195,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         hf_v2_current.stereo_link_enabled != hf_v2_previous.stereo_link_enabled ||
         hf_v2_current.spectral_flux_enabled != hf_v2_previous.spectral_flux_enabled;
     const bool needs_transition =
-        apply_voicing_profile ||
+        apply_voicing_profile || v8_profile_selected ||
         current.enabled != previous.enabled ||
         current.mode != previous.mode ||
         hf_switch_changed || hf_v2_changed;
@@ -1997,6 +2204,11 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         begin_audio_config_transition();
 
     esp_err_t err = dsp_engine_set_character(&current);
+    if (err == ESP_OK && v8_profile_selected) {
+        dsp_character_v8_config_t v8_profile;
+        character_v8_defaults_for_mode(current.mode, &v8_profile);
+        err = dsp_engine_set_character_v8_config(&v8_profile);
+    }
     if (err == ESP_OK &&
         (update_hf_a || update_hf_b || update_hf_a_strength || update_hf_b_strength)) {
         err = dsp_engine_set_character_hf(
@@ -2438,7 +2650,8 @@ static esp_err_t api_master_handler(
 // SAVE
 //
 // Save DSP bypass, PEQ, master gain, Analog Character, HF A/B,
-// Dynamic Loudness, Stereo Spatial and Character A/B masks as one snapshot.
+// Dynamic Loudness, Stereo Spatial, Character A/B masks and V8 controls
+// as a per-preset snapshot.
 // ---------------------------------------------------------------------------
 
 static esp_err_t api_save_handler(
