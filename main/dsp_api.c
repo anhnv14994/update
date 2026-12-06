@@ -1882,7 +1882,9 @@ static esp_err_t send_character_v8_p3_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
     cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
     cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
+    cJSON_AddNumberToObject(root, "hf_air_source_rms", metrics.hf_air_source_rms);
     cJSON_AddNumberToObject(root, "hf_air_harmonic_rms", metrics.hf_air_harmonic_rms);
+    cJSON_AddNumberToObject(root, "hf_air_to_band_pct", metrics.hf_air_to_band_pct);
     cJSON_AddNumberToObject(root, "inband_dry_rms", metrics.inband_dry_rms);
     cJSON_AddNumberToObject(root, "inband_harmonic_rms", metrics.inband_harmonic_rms);
     cJSON_AddNumberToObject(root, "inband_harmonic_to_dry_pct",
