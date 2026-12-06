@@ -21,7 +21,7 @@ P4 (level compensation) is explicitly out of scope. Character is expected to rem
 - Do not change the existing V7.6 preset values, Character parameters, NVS layout, NVS version, or default enabled/disabled states as part of V8 algorithm work.
 - Do not silently migrate or rewrite user presets.
 - All V8 features must initially be **neutral/bypassed**. With V8 features disabled, output must be bit-identical where practical, or otherwise demonstrably null-equivalent within floating-point rounding.
-- A/B controls must be runtime-only during experimentation. Do not persist experimental flags in the existing Character NVS blob.
+- Experimental controls change at runtime for A/B. Persist them only through the companion per-preset V8 blob in `dsp_opts`; do not add fields to the legacy Character NVS blob or base preset blob.
 - Keep a clean way to disable each V8 feature independently and disable all V8 features immediately.
 - Do not merge V8 into the stable branch until listening A/B and performance validation show a clear improvement.
 
@@ -124,7 +124,7 @@ Do not accept a feature solely because it increases harmonic energy or sounds lo
 
 - P1, P2, P3 processing switches default OFF.
 - P1/P2 strengths default to 50%; P3 budget defaults to 25% and maximum residual reduction to 30%. These are **provisional experiment defaults**, not tuned voicing values.
-- All V8 settings are process-local atomics. They are not added to the Character NVS blob, preset schema, or NVS version.
+- The DSP engine uses process-local atomics for the active V8 controls. The DSP API persists the configuration in a companion, versioned `v8_<preset>` blob under `dsp_opts`; the legacy Character NVS blob and base preset blob layouts remain unchanged.
 - Existing V7.6 Character presets, filter coefficients, ADAA functions, two source bands, overlap, PEQ and output pipeline are unchanged.
 - P1/P2 control amounts ramp using existing block smoothing. Their H2/H3 cuts are combined additively and capped together at 20% (H2) / 30% (H3), rather than multiplying two attenuation factors.
 - P2 snapshots both stage mean-square envelopes before either stage is updated for the current sample, avoiding a control result that depends on the order of the stage loop. It calculates the cross-band dominance difference once per channel and only attenuates the less-active side.
@@ -177,7 +177,7 @@ Update any subset of the following fields with POST JSON (omitted fields remain 
 }
 ```
 
-Validation ranges: P1/P2 strength 0–100; P3 budget 5–80; maximum harmonic reduction 0–50. All values are runtime-only and reset to defaults after reboot.
+Validation ranges: P1/P2 strength 0–100; P3 budget 5–80; maximum harmonic reduction 0–50. API changes apply immediately; use **Save preset** to persist P1/P2/P3 values in that preset's V8 NVS blob. The P3 Meter enable and counters remain runtime diagnostics and reset after reboot.
 
 Suggested first device pass (P1/P2/P3 processing remains OFF):
 1. Read `GET /api/dsp/character_v8` and confirm all three processing switches are `false`.
@@ -235,7 +235,7 @@ The web UI exposes P1, P2 and P3 as six positions: **OFF, 1, 2, 3, 4, 5**, match
 - P1/P2 level mapping: OFF, 20, 40, 60, 80, 100 internal strength.
 - P3 level mapping: OFF; then harmonic budget / maximum residual reduction = 40/10, 32/15, 26/20, 22/25, 18/30.
 - Tube Warm and British Natural profiles now default P1/P2/P3 to OFF. Per-preset saved experimental values remain independently restorable.
-- Selecting Tube/British applies the matching V8 configuration. On page load, the saved Character profile also initializes the runtime-only V8 configuration after reboot.
+- Selecting Tube/British applies its factory V8 defaults when no saved custom state overrides them. On reboot/preset load, the API restores the saved per-preset V8 blob; exact V8.0 factory-default ON tuples are migrated OFF once.
 - Manually changing any P1/P2/P3 level changes the Character profile label to Custom. The P3 Meter remains independent and does not change the selected profile.
 - The percentage fields in `/api/dsp/character_v8` are retained for compatibility with the DSP engine; the UI translates the five-level controls into those internal values.
 
