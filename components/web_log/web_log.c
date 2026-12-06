@@ -124,7 +124,7 @@ static void log_capture_set_enabled(bool enabled)
     if (enabled) {
         /* Preserve any logger installed by another component while capture was OFF. */
         vprintf_like_t previous = esp_log_set_vprintf(log_capture_vprintf);
-        if (previous && previous != log_capture_vprintf)
+        if (previous != log_capture_vprintf)
             s_prev_vprintf = previous;
         atomic_store_explicit(&s_capture_enabled, true, memory_order_release);
     } else {
