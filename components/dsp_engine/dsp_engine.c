@@ -3962,23 +3962,29 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 float band_b[2] = {0.0f, 0.0f};
                 float abs_b[2] = {0.0f, 0.0f};
 
+                /* Keep per-channel A slow envelopes live because the Air gate
+                 * uses them in both detector topologies. In stereo-linked mode,
+                 * A-fast and B-fast/slow channel followers are redundant: their
+                 * linked counterparts below are the active control signals. */
                 for (unsigned ch = 0; ch < 2; ++ch) {
                     band_a[ch] = biquad_process_sample(
                         x[ch], &character_filters.hf_band_a, &hf->band_a[ch]);
                     abs_a[ch] = fabsf(band_a[ch]);
 
-                    float alpha = (abs_a[ch] > hf->fast_env_a[ch])
-                        ? character_filters.hf_fast_attack_alpha
-                        : character_filters.hf_fast_release_alpha;
-                    if (a_active) {
-                        hf->fast_env_a[ch] += alpha *
-                            (abs_a[ch] - hf->fast_env_a[ch]);
-                    } else {
-                        /* B-only mode keeps only the slow A sibling reference. */
-                        hf->fast_env_a[ch] = 0.0f;
+                    if (!hf_v2_stereo_link) {
+                        float alpha = (abs_a[ch] > hf->fast_env_a[ch])
+                            ? character_filters.hf_fast_attack_alpha
+                            : character_filters.hf_fast_release_alpha;
+                        if (a_active) {
+                            hf->fast_env_a[ch] += alpha *
+                                (abs_a[ch] - hf->fast_env_a[ch]);
+                        } else {
+                            /* B-only mode keeps only the slow A sibling reference. */
+                            hf->fast_env_a[ch] = 0.0f;
+                        }
                     }
 
-                    alpha = (abs_a[ch] > hf->slow_env_a[ch])
+                    float alpha = (abs_a[ch] > hf->slow_env_a[ch])
                         ? character_filters.hf_slow_attack_alpha
                         : character_filters.hf_slow_release_alpha;
                     hf->slow_env_a[ch] += alpha *
@@ -3988,25 +3994,35 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         band_b[ch] = biquad_process_sample(
                             x[ch], &character_filters.hf_band_b, &hf->band_b[ch]);
                         abs_b[ch] = fabsf(band_b[ch]);
-                        alpha = (abs_b[ch] > hf->fast_env_b[ch])
-                            ? character_filters.hf_fast_attack_alpha
-                            : character_filters.hf_fast_release_alpha;
-                        hf->fast_env_b[ch] += alpha *
-                            (abs_b[ch] - hf->fast_env_b[ch]);
-                        alpha = (abs_b[ch] > hf->slow_env_b[ch])
-                            ? character_filters.hf_slow_attack_alpha
-                            : character_filters.hf_slow_release_alpha;
-                        hf->slow_env_b[ch] += alpha *
-                            (abs_b[ch] - hf->slow_env_b[ch]);
+                        if (!hf_v2_stereo_link) {
+                            alpha = (abs_b[ch] > hf->fast_env_b[ch])
+                                ? character_filters.hf_fast_attack_alpha
+                                : character_filters.hf_fast_release_alpha;
+                            hf->fast_env_b[ch] += alpha *
+                                (abs_b[ch] - hf->fast_env_b[ch]);
+                            alpha = (abs_b[ch] > hf->slow_env_b[ch])
+                                ? character_filters.hf_slow_attack_alpha
+                                : character_filters.hf_slow_release_alpha;
+                            hf->slow_env_b[ch] += alpha *
+                                (abs_b[ch] - hf->slow_env_b[ch]);
+                        }
                     }
                 }
 
                 if (hf->stereo_link_state != hf_v2_stereo_link) {
-                    /* Seed the new topology from live channel envelopes to avoid a detector jump. */
-                    hf->fast_env_a_link = fmaxf(hf->fast_env_a[0], hf->fast_env_a[1]);
-                    hf->slow_env_a_link = fmaxf(hf->slow_env_a[0], hf->slow_env_a[1]);
-                    hf->fast_env_b_link = fmaxf(hf->fast_env_b[0], hf->fast_env_b[1]);
-                    hf->slow_env_b_link = fmaxf(hf->slow_env_b[0], hf->slow_env_b[1]);
+                    if (hf_v2_stereo_link) {
+                        /* Entering linked mode: seed shared followers from live L/R state. */
+                        hf->fast_env_a_link = fmaxf(hf->fast_env_a[0], hf->fast_env_a[1]);
+                        hf->slow_env_a_link = fmaxf(hf->slow_env_a[0], hf->slow_env_a[1]);
+                        hf->fast_env_b_link = fmaxf(hf->fast_env_b[0], hf->fast_env_b[1]);
+                        hf->slow_env_b_link = fmaxf(hf->slow_env_b[0], hf->slow_env_b[1]);
+                    } else {
+                        /* Leaving linked mode: seed independent followers from the
+                         * live shared values so the first unlinked block has no jump. */
+                        hf->fast_env_a[0] = hf->fast_env_a[1] = hf->fast_env_a_link;
+                        hf->fast_env_b[0] = hf->fast_env_b[1] = hf->fast_env_b_link;
+                        hf->slow_env_b[0] = hf->slow_env_b[1] = hf->slow_env_b_link;
+                    }
                     hf->stereo_link_state = hf_v2_stereo_link;
                 }
 
