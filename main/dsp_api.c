@@ -1397,13 +1397,6 @@ static cJSON *build_state_json(void)
                           dsp_engine_get_dynamic_loudness());
     cJSON_AddNumberToObject(root, "dynamic_bass_max_db",
                             dsp_engine_get_dynamic_bass_max_db());
-    uint8_t dynamic_reference_spl = 0U;
-    dsp_engine_get_dynamic_loudness_calibration(
-        &dynamic_reference_spl, NULL);
-    cJSON_AddBoolToObject(root, "dynamic_calibrated",
-                          dynamic_reference_spl >= 35U && dynamic_reference_spl <= 80U);
-    cJSON_AddNumberToObject(root, "dynamic_reference_spl_db",
-                            dynamic_reference_spl);
 
 
     // ---------------------------------------------------------
@@ -2106,7 +2099,7 @@ static esp_err_t api_character_diag_handler(httpd_req_t *req)
 
 
 /* ============================================================
- * Adaptive Sub Bass handler (legacy API/NVS names retained for compatibility)
+ * Adaptive Sub Bass handler (legacy NVS fields retained for compatibility)
  * ============================================================ */
 
 static esp_err_t api_loudness_handler(httpd_req_t *req)
@@ -2118,47 +2111,19 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
 
     cJSON *enabled = cJSON_GetObjectItem(body, "enabled");
     cJSON *bass_max = cJSON_GetObjectItem(body, "bass_max_db");
-    cJSON *calibrate = cJSON_GetObjectItem(body, "calibrate");
-    cJSON *reference_spl = cJSON_GetObjectItem(body, "reference_spl_db");
-
     if ((enabled && !cJSON_IsBool(enabled)) ||
         (bass_max && (!cJSON_IsNumber(bass_max) ||
          bass_max->valuedouble < 0.0 || bass_max->valuedouble > 5.0 ||
-         (double)bass_max->valueint != bass_max->valuedouble)) ||
-        (calibrate && !cJSON_IsBool(calibrate)) ||
-        (reference_spl && (!cJSON_IsNumber(reference_spl) ||
-         reference_spl->valuedouble < 35.0 || reference_spl->valuedouble > 80.0 ||
-         (double)reference_spl->valueint != reference_spl->valuedouble))) {
+         (double)bass_max->valueint != bass_max->valuedouble))) {
         cJSON_Delete(body);
-        return send_error_json(req, 400, "invalid loudness setting or SPL calibration value");
+        return send_error_json(req, 400, "invalid Adaptive Sub Bass setting");
     }
 
     const bool has_enabled = enabled != NULL;
     const bool enabled_value = has_enabled && cJSON_IsTrue(enabled);
     const bool has_bass_max = bass_max != NULL;
     const uint8_t bass_max_value = has_bass_max ? (uint8_t)bass_max->valueint : 0U;
-    const bool calibrate_now = cJSON_IsTrue(calibrate);
-    const bool has_reference_spl = reference_spl != NULL;
-    const uint8_t reference_spl_value =
-        has_reference_spl ? (uint8_t)reference_spl->valueint : 0U;
     cJSON_Delete(body);
-
-    /*
-     * SPL calibration must measure the intended PEQ/master path, not a bypass
-     * or a tone altered by Character/Adaptive Sub Bass.
-     */
-    if (calibrate_now) {
-        dsp_character_t calibration_character;
-        const bool character_read_ok =
-            dsp_engine_get_character(&calibration_character) == ESP_OK;
-        const bool loudness_will_be_off =
-            has_enabled ? !enabled_value : !dsp_engine_get_dynamic_loudness();
-        if (!dsp_engine_get_enabled() || !loudness_will_be_off ||
-            !character_read_ok || calibration_character.enabled) {
-            return send_error_json(req, 400,
-                "reference calibration requires DSP ON, Character OFF and Adaptive Sub Bass OFF");
-        }
-    }
 
     begin_audio_config_transition();
     esp_err_t err = ESP_OK;
@@ -2166,29 +2131,10 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
         err = dsp_engine_set_dynamic_loudness(enabled_value);
     if (err == ESP_OK && has_bass_max)
         err = dsp_engine_set_dynamic_bass_max_db(bass_max_value);
-
-    if (err == ESP_OK && calibrate_now) {
-        if (!has_reference_spl) {
-            err = ESP_ERR_INVALID_ARG;
-        } else {
-            dsp_preset_t preset;
-            err = dsp_engine_get_preset(
-                dsp_engine_get_active_preset(), &preset);
-            if (err == ESP_OK) {
-                const float master_gain = powf(10.0f, preset.master_gain_db / 20.0f);
-                const float calibration_gain =
-                    dsp_engine_get_output_volume() * master_gain;
-                err = dsp_engine_set_dynamic_loudness_calibration(
-                    reference_spl_value, calibration_gain);
-            }
-        }
-    }
     end_audio_config_transition();
 
     if (err != ESP_OK)
-        return send_error_json(req, 400,
-            "cannot update loudness settings; check calibration state and AirPlay volume");
-
+        return send_error_json(req, 400, "cannot update Adaptive Sub Bass settings");
     return send_state(req);
 }
 
@@ -2197,7 +2143,7 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
  * Analog Character handler
  * ============================================================ */
 
-static esp_err_t api_character_handler(httpd_req_t *req)
+(httpd_req_t *req)
 {
     char buf[512];
     cJSON *body = parse_request_json(req, buf, sizeof(buf));
