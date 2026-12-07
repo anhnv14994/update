@@ -2106,7 +2106,7 @@ static esp_err_t api_character_diag_handler(httpd_req_t *req)
 
 
 /* ============================================================
- * Dynamic Loudness handler (saved with the active preset on Save)
+ * Adaptive Sub Bass handler (legacy API/NVS names retained for compatibility)
  * ============================================================ */
 
 static esp_err_t api_loudness_handler(httpd_req_t *req)
@@ -2145,7 +2145,7 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
 
     /*
      * SPL calibration must measure the intended PEQ/master path, not a bypass
-     * or a tone altered by Character/Dynamic Loudness.
+     * or a tone altered by Character/Adaptive Sub Bass.
      */
     if (calibrate_now) {
         dsp_character_t calibration_character;
@@ -2156,7 +2156,7 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
         if (!dsp_engine_get_enabled() || !loudness_will_be_off ||
             !character_read_ok || calibration_character.enabled) {
             return send_error_json(req, 400,
-                "calibration requires DSP ON, Character OFF and Dynamic Loudness OFF");
+                "reference calibration requires DSP ON, Character OFF and Adaptive Sub Bass OFF");
         }
     }
 
@@ -2848,7 +2848,7 @@ static esp_err_t api_master_handler(
 // SAVE
 //
 // Save DSP bypass, PEQ, master gain, Analog Character, HF A/B,
-// Dynamic Loudness, Stereo Spatial, Character A/B masks and V8 controls
+// Adaptive Sub Bass, Stereo Spatial, legacy Character masks and V8 controls
 // as a per-preset snapshot.
 // ---------------------------------------------------------------------------
 
