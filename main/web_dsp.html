@@ -123,7 +123,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 .peq-chart-legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted-2);font-size:9px;margin-top:4px}
 .peq-chart-legend span{display:inline-flex;align-items:center;gap:5px}
 .peq-chart-legend i{display:inline-block;width:15px;height:3px;border-radius:4px}
-.legend-total{background:#42c7b4}.legend-zero{background:#8793a5}.legend-shelf{background:#f2bd62}
+.legend-total{background:#42c7b4}.legend-zero{background:#8793a5}.legend-band{background:#0a84ff}.legend-shelf{background:#f2bd62}
 .peq-chart-note{margin-top:9px;color:var(--muted-2);font-size:9px;line-height:1.5}
 #spatialModes{grid-template-columns:repeat(3,minmax(0,1fr))!important}
 #spatialModes .preset-btn{justify-content:center;padding:10px 7px}
@@ -434,6 +434,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="peq-chart-legend">
         <span><i class="legend-total"></i> Tổng PEQ + Shelf</span>
         <span><i class="legend-zero"></i> 0 dB</span>
+        <span><i class="legend-band"></i> Band 1–10</span>
         <span><i class="legend-shelf"></i> High Shelf</span>
       </div>
       <div id="peqSelectedControl" class="peq-selected-control"></div>
@@ -1357,6 +1358,14 @@ function onBandGainInput(e){
   if(label){
     label.textContent =
       fmtDb(value);
+  }
+
+  const p = activePreset();
+  if(p && p.bands[idx]){
+    selectedPeqControl = "band";
+    selectedPeqBand = Number(idx);
+    p.bands[idx].gain_db = value;
+    renderPeqGraph();
   }
 }
 
