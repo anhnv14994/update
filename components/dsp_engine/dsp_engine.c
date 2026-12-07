@@ -248,7 +248,6 @@ typedef struct {
     float hf_mix_alpha;
     float loudness_gain_alpha;
     float loudness_low_alpha;
-    float loudness_high_alpha;
 } character_filter_coef_t;
 
 typedef struct {
@@ -358,16 +357,13 @@ static _Atomic uint32_t s_dynamic_reference_gain_q = 500000U; /* 0.5x effective 
 
 typedef struct {
     float low_lp[2];
-    float high_lp[2];
     float bass_gain;
-    float treble_gain;
     float master_gain;
     bool filter_initialized[2];
 } dsp_output_state_t;
 
 static dsp_output_state_t s_output_state = {
     .bass_gain = 1.0f,
-    .treble_gain = 1.0f,
     .master_gain = 1.0f,
 };
 
@@ -1205,8 +1201,6 @@ static void rebuild_character_filters(void)
         -1.0f / (0.050f * DSP_SAMPLE_RATE_HZ));
     next.loudness_low_alpha = 1.0f - expf(
         -2.0f * (float)M_PI * 110.0f / DSP_SAMPLE_RATE_HZ);
-    next.loudness_high_alpha = 1.0f - expf(
-        -2.0f * (float)M_PI * 11000.0f / DSP_SAMPLE_RATE_HZ);
 
     if (s_lock)
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -1248,7 +1242,6 @@ static void reset_stream_processing_state(void)
     reset_character_states();
     memset(&s_output_state, 0, sizeof(s_output_state));
     s_output_state.bass_gain = 1.0f;
-    s_output_state.treble_gain = 1.0f;
     s_output_state.master_gain = 1.0f;
 }
 
@@ -1885,7 +1878,6 @@ esp_err_t dsp_engine_init(void)
     reset_character_states();
     memset(&s_output_state, 0, sizeof(s_output_state));
     s_output_state.bass_gain = 1.0f;
-    s_output_state.treble_gain = 1.0f;
 
 
     ESP_LOGI(
@@ -3165,9 +3157,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             &s_output_volume_q, memory_order_acquire) * 0.000001f
         : 1.0f;
 
-    /* Estimate current 1 kHz phon from the measured calibration point. */
+    /* Estimate current listening level from the stored 1 kHz SPL reference. */
     float target_loudness_bass = 1.0f;
-    float target_loudness_treble = 1.0f;
     if (dynamic_loudness_requested && target_output_volume > 0.0001f) {
         const float current_effective_gain = fmaxf(
             target_output_volume * master_linear, 0.001f);
@@ -3194,15 +3185,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         const float bass_compensation_db = clampf_local(
             bass_iso_delta_db, 0.0f, bass_max_db);
 
-        /* ISO 226:2023 contour around 11 kHz (interpolated 10–12.5 kHz). */
-        const float treble_compensation_db = clampf_local(
-            iso226_relative_compensation_db(
-                current_phon, reference_phon,
-                0.3362370f, -7.73975f, 13.2166f),
-            -2.0f, 1.5f);
-
+        /* Sub-bass compensation is boost-only and returns to unity as level rises. */
         target_loudness_bass = db_to_linear(bass_compensation_db);
-        target_loudness_treble = db_to_linear(treble_compensation_db);
     }
 
 
@@ -3235,16 +3219,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         const size_t bypass_frames = len_bytes / 4U;
         const bool loudness_active =
             fabsf(target_loudness_bass - 1.0f) > 0.0001f ||
-            fabsf(target_loudness_treble - 1.0f) > 0.0001f ||
-            fabsf(s_output_state.bass_gain - 1.0f) > 0.0001f ||
-            fabsf(s_output_state.treble_gain - 1.0f) > 0.0001f;
+            fabsf(s_output_state.bass_gain - 1.0f) > 0.0001f;
 
         for (size_t frame = 0; frame < bypass_frames; ++frame) {
             if (loudness_active) {
                 s_output_state.bass_gain += character_filters.loudness_gain_alpha *
                     (target_loudness_bass - s_output_state.bass_gain);
-                s_output_state.treble_gain += character_filters.loudness_gain_alpha *
-                    (target_loudness_treble - s_output_state.treble_gain);
             }
 
             float left = (float)bypass_in[frame * 2U] * (1.0f / 32768.0f);
@@ -3256,12 +3236,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             if (loudness_active) {
                 if (!s_output_state.filter_initialized[0]) {
                     s_output_state.low_lp[0] = left;
-                    s_output_state.high_lp[0] = left;
                     s_output_state.filter_initialized[0] = true;
                 }
                 if (!s_output_state.filter_initialized[1]) {
                     s_output_state.low_lp[1] = right;
-                    s_output_state.high_lp[1] = right;
                     s_output_state.filter_initialized[1] = true;
                 }
 
@@ -3269,15 +3247,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     (left - s_output_state.low_lp[0]);
                 s_output_state.low_lp[1] += character_filters.loudness_low_alpha *
                     (right - s_output_state.low_lp[1]);
-                s_output_state.high_lp[0] += character_filters.loudness_high_alpha *
-                    (left - s_output_state.high_lp[0]);
-                s_output_state.high_lp[1] += character_filters.loudness_high_alpha *
-                    (right - s_output_state.high_lp[1]);
-
-                left += s_output_state.low_lp[0] * (s_output_state.bass_gain - 1.0f) +
-                    (left - s_output_state.high_lp[0]) * (s_output_state.treble_gain - 1.0f);
-                right += s_output_state.low_lp[1] * (s_output_state.bass_gain - 1.0f) +
-                    (right - s_output_state.high_lp[1]) * (s_output_state.treble_gain - 1.0f);
+                left += s_output_state.low_lp[0] * (s_output_state.bass_gain - 1.0f);
+                right += s_output_state.low_lp[1] * (s_output_state.bass_gain - 1.0f);
             }
 
             /* Bypass omits PEQ/Character but retains smoothed preset master. */
@@ -3311,11 +3282,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         }
 
         if (fabsf(target_loudness_bass - 1.0f) < 0.0001f &&
-            fabsf(target_loudness_treble - 1.0f) < 0.0001f &&
-            fabsf(s_output_state.bass_gain - 1.0f) < 0.0002f &&
-            fabsf(s_output_state.treble_gain - 1.0f) < 0.0002f) {
+            fabsf(s_output_state.bass_gain - 1.0f) < 0.0002f) {
             s_output_state.bass_gain = 1.0f;
-            s_output_state.treble_gain = 1.0f;
             s_output_state.filter_initialized[0] = false;
             s_output_state.filter_initialized[1] = false;
         }
@@ -3495,9 +3463,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
     const bool loudness_active =
         fabsf(target_loudness_bass - 1.0f) > 0.0001f ||
-        fabsf(target_loudness_treble - 1.0f) > 0.0001f ||
-        fabsf(s_output_state.bass_gain - 1.0f) > 0.0001f ||
-        fabsf(s_output_state.treble_gain - 1.0f) > 0.0001f;
+        fabsf(s_output_state.bass_gain - 1.0f) > 0.0001f;
 
     character_state_t *cs = &s_character_state;
 
@@ -3799,8 +3765,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         if (loudness_active) {
             s_output_state.bass_gain += character_filters.loudness_gain_alpha *
                 (target_loudness_bass - s_output_state.bass_gain);
-            s_output_state.treble_gain += character_filters.loudness_gain_alpha *
-                (target_loudness_treble - s_output_state.treble_gain);
         }
 
 #if CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
@@ -4561,12 +4525,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         if (loudness_active) {
             if (!s_output_state.filter_initialized[0]) {
                 s_output_state.low_lp[0] = yl;
-                s_output_state.high_lp[0] = yl;
                 s_output_state.filter_initialized[0] = true;
             }
             if (!s_output_state.filter_initialized[1]) {
                 s_output_state.low_lp[1] = yr;
-                s_output_state.high_lp[1] = yr;
                 s_output_state.filter_initialized[1] = true;
             }
 
@@ -4574,15 +4536,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (yl - s_output_state.low_lp[0]);
             s_output_state.low_lp[1] += character_filters.loudness_low_alpha *
                 (yr - s_output_state.low_lp[1]);
-            s_output_state.high_lp[0] += character_filters.loudness_high_alpha *
-                (yl - s_output_state.high_lp[0]);
-            s_output_state.high_lp[1] += character_filters.loudness_high_alpha *
-                (yr - s_output_state.high_lp[1]);
-
-            yl += s_output_state.low_lp[0] * (s_output_state.bass_gain - 1.0f) +
-                (yl - s_output_state.high_lp[0]) * (s_output_state.treble_gain - 1.0f);
-            yr += s_output_state.low_lp[1] * (s_output_state.bass_gain - 1.0f) +
-                (yr - s_output_state.high_lp[1]) * (s_output_state.treble_gain - 1.0f);
+            yl += s_output_state.low_lp[0] * (s_output_state.bass_gain - 1.0f);
+            yr += s_output_state.low_lp[1] * (s_output_state.bass_gain - 1.0f);
         } else {
             s_output_state.filter_initialized[0] = false;
             s_output_state.filter_initialized[1] = false;
@@ -4799,11 +4754,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
 
     if (fabsf(target_loudness_bass - 1.0f) < 0.0001f &&
-        fabsf(target_loudness_treble - 1.0f) < 0.0001f &&
-        fabsf(s_output_state.bass_gain - 1.0f) < 0.0002f &&
-        fabsf(s_output_state.treble_gain - 1.0f) < 0.0002f) {
+        fabsf(s_output_state.bass_gain - 1.0f) < 0.0002f) {
         s_output_state.bass_gain = 1.0f;
-        s_output_state.treble_gain = 1.0f;
         s_output_state.filter_initialized[0] = false;
         s_output_state.filter_initialized[1] = false;
     }
