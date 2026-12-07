@@ -127,7 +127,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <span class="section-kicker">4 sound profiles</span>
     </div>
     <div class="presets" id="presets"></div>
-    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain, Character, HF AIR, HF A/B, Dynamic Loudness (mức bass + điểm SPL hiệu chuẩn), Stereo Spatial và các switch A/B. Chỉnh realtime để nghe thử, sau đó nhấn <strong>Save preset</strong> để ghi vào flash. Đổi preset sẽ nạp lại cấu hình đã lưu; Reset preset đưa preset đó về mặc định.</div>
+    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain, Character, HF AIR, HF A/B, Adaptive Sub Bass (mức bù low-bass + mốc SPL hiệu chuẩn), Stereo Spatial và các switch A/B. Chỉnh realtime để nghe thử, sau đó nhấn <strong>Save preset</strong> để ghi vào flash. Đổi preset sẽ nạp lại cấu hình đã lưu; Reset preset đưa preset đó về mặc định.</div>
 
   </div>
 
@@ -178,7 +178,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="profile-note">H2/H3 Density cố định 4× đã tích hợp vào Warmth (H2), Detail (H3) và Drive; không còn cụm chỉnh Density A/B riêng. Stage 1, Stage 2 và các đường Warmth/Detail/Drive luôn hoạt động, không có công tắc bypass. HF A/B dùng transient coefficient ×4 nhưng không tạo H2/H3 và không làm tăng H/D. Tube/British nạp đồng bộ Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Volume-adaptive tone. Chỉnh tay sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu.</div>
+    <div class="profile-note">H2/H3 Density cố định 4× đã tích hợp vào Warmth (H2), Detail (H3) và Drive; không còn cụm chỉnh Density A/B riêng. Stage 1, Stage 2 và các đường Warmth/Detail/Drive luôn hoạt động, không có công tắc bypass. HF A/B dùng transient coefficient ×4 nhưng không tạo H2/H3 và không làm tăng H/D. Tube/British nạp đồng bộ Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Adaptive Sub Bass. Chỉnh tay sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -308,13 +308,13 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <div class="level-hint" id="characterAirHint">OFF · Không thêm nhánh H2 Air.</div>
       </div>
 
-      <div class="character-diag-title">Volume-adaptive tone · lưu theo preset</div>
+      <div class="character-diag-title">Adaptive Sub Bass · lưu theo preset</div>
       <div class="feature">
-        <div class="feature-text"><div class="feature-name">Adaptive bass + treble</div><div class="feature-info">Bass chỉ được cộng thêm khi nghe nhỏ; mở lớn sẽ trở về mức gốc, không tự cắt bass. Treble quanh 11 kHz tăng khi nghe nhỏ và dịu xuống khi mở lớn.</div></div>
+        <div class="feature-text"><div class="feature-name">Adaptive Sub Bass</div><div class="feature-info">Chỉ bù dải bass thấp quanh 110 Hz khi nhạc nhỏ. Khi tăng âm lượng, mức bù tự trở về 0 dB; không xử lý hoặc thay đổi treble.</div></div>
         <label class="switch"><input type="checkbox" id="dynamicLoudnessEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="band">
-        <div class="band-head"><span class="freq-role">MAX BASS BOOST</span><span class="gain-val" id="dynamicBassMaxDbVal">4 dB</span></div>
+        <div class="band-head"><span class="freq-role">MAX SUB-BASS BOOST</span><span class="gain-val" id="dynamicBassMaxDbVal">4 dB</span></div>
         <input type="range" min="0" max="5" step="1" value="4" id="dynamicBassMaxDb">
         <div class="peq-subtitle">0–5 dB · 1 dB mỗi nấc. Đây là mức bù tối đa ở volume nhỏ; thuật toán tự giảm dần về 0 dB khi tăng âm lượng. Chọn 0 để tắt riêng phần bù bass. Bắt đầu ở 3–4 dB; mức 5 dB cần headroom đủ và kiểm tra hành trình màng sub.</div>
         <div class="level-hint" id="dynamicBassMaxDbHint">0 dB · Tắt bù bass. 1–2 dB · Bù nhẹ. 3 dB · Mốc khởi đầu cân bằng. 4–5 dB · Chỉ tăng khi nghe nhỏ vẫn thiếu bass và còn headroom; hạ nếu bass ù, phình hoặc sub hoạt động quá nhiều.</div>
@@ -326,9 +326,9 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
           <span class="peq-subtitle">dB SPL tại vị trí nghe</span>
           <button type="button" id="dynamicCalibrateBtn" style="padding:9px 12px;border-radius:8px;border:1px solid #b88b3e;background:#2b251b;color:#f0c36d;font-weight:600;">Calibrate at current volume</button>
         </div>
-        <div class="peq-subtitle">Bật DSP để giữ đúng PEQ/master đang dùng; tắt Character và Dynamic Loudness trong lúc đo. Phát file sine 1 kHz có mức cố định −20 dBFS RMS. Đặt SPL meter tại vị trí ngồi (Slow; dB SPL), nhập số đo rồi bấm Calibrate. Sau đó nhấn Save preset để lưu SPL + gain. Master Gain được theo dõi tự động; hiệu chuẩn lại nếu đổi PEQ, ampli/độ lợi analog, loa hoặc vị trí nghe. Đây là mốc tham chiếu giả định mức nhạc trung bình tương đương tone thử; không phải SPL chính xác của mọi bản thu.</div>
+        <div class="peq-subtitle">Bật DSP để giữ đúng PEQ/master đang dùng; tắt Character và Adaptive Sub Bass trong lúc đo. Phát file sine 1 kHz có mức cố định −20 dBFS RMS. Đặt SPL meter tại vị trí ngồi (Slow; dB SPL), nhập số đo rồi bấm Calibrate. Sau đó nhấn Save preset để lưu SPL + gain. Master Gain được theo dõi tự động; hiệu chuẩn lại nếu đổi PEQ, ampli/độ lợi analog, loa hoặc vị trí nghe. Đây là mốc tham chiếu giả định mức nhạc trung bình tương đương tone thử; không phải SPL chính xác của mọi bản thu.</div>
       </div>
-      <div class="peq-subtitle">Khi bật, DSP ước lượng mức nghe từ AirPlay volume × master preset so với điểm SPL đã hiệu chuẩn. Đường bù bass quanh 110 Hz chỉ tăng, tối đa theo thanh kéo; treble quanh 11 kHz tăng khi nghe nhỏ và dịu xuống khi nghe lớn. Mô hình dựa trên contour ISO 226:2023 cho tone thuần, được giới hạn cho nhạc thực tế; không thay thế đo đáp tuyến loa/phòng. ON/OFF, bass limit và điểm hiệu chuẩn được lưu riêng theo từng preset.</div>
+      <div class="peq-subtitle">Khi bật, DSP ước lượng mức nghe từ AirPlay volume × master preset so với điểm SPL đã hiệu chuẩn. Chỉ tăng dải low-bass qua nhánh low-pass 110 Hz, tối đa theo thanh kéo; không có nhánh bù treble. Mô hình dựa trên contour ISO 226:2023 cho tone thuần, được giới hạn cho nhạc thực tế; không thay thế đo đáp tuyến loa/phòng. ON/OFF, bass limit và điểm hiệu chuẩn được lưu riêng theo từng preset.</div>
 
       <div class="character-diag-title">Processing time · µs per 352-sample frame</div>
       <div class="feature">
@@ -1707,10 +1707,10 @@ document.getElementById("dynamicLoudnessEnabled").addEventListener("change", asy
     await markVoicingCustom();
     state = await api("/api/dsp/loudness", {enabled: e.target.checked});
     renderCharacter();
-    setStatus("Volume-adaptive tone " + (e.target.checked ? "ON" : "OFF"));
+    setStatus("Adaptive Sub Bass " + (e.target.checked ? "ON" : "OFF"));
   } catch (err) {
     console.error(err);
-    setStatus("Không thể cập nhật volume-adaptive tone");
+    setStatus("Không thể cập nhật Adaptive Sub Bass");
     await refresh();
   }
 });
@@ -1744,10 +1744,10 @@ document.getElementById("dynamicCalibrateBtn").addEventListener("click", async (
       reference_spl_db: spl
     });
     renderCharacter();
-    setStatus("Đã hiệu chuẩn Dynamic Loudness tại " + spl + " dB SPL");
+    setStatus("Đã lưu mốc SPL tham chiếu tại " + spl + " dB");
   } catch (err) {
     console.error(err);
-    setStatus("Không thể hiệu chuẩn: cần DSP ON, Character/Dynamic Loudness OFF và AirPlay có âm lượng");
+    setStatus("Không thể hiệu chuẩn: cần DSP ON, Character/Adaptive Sub Bass OFF và AirPlay có âm lượng");
     await refresh();
   }
 });
