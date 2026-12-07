@@ -753,8 +753,8 @@ function peqY(db) {
   return PEQ_GRAPH.top + (PEQ_GRAPH.maxDb - peqClamp(db, PEQ_GRAPH.minDb, PEQ_GRAPH.maxDb)) / span *
     (PEQ_GRAPH.bottom - PEQ_GRAPH.top);
 }
-const PEQ_FREQ_GRID = Array.from({length:261}, (_, i) => {
-  const freq = 20 * Math.pow(1000, i / 260);
+const PEQ_FREQ_GRID = Array.from({length:521}, (_, i) => {
+  const freq = 20 * Math.pow(1000, i / 520);
   const w = 2 * Math.PI * freq / PEQ_FS;
   return {freq, x:peqX(freq), c1:Math.cos(w), s1:Math.sin(w),
     c2:Math.cos(2 * w), s2:Math.sin(2 * w)};
@@ -964,7 +964,9 @@ function initPeqGraphUI() {
     const x = (e.clientX - rect.left) / rect.width * PEQ_GRAPH.w;
     const y = (e.clientY - rect.top) / rect.height * PEQ_GRAPH.h;
     const freq = peqClamp(20 * Math.pow(1000, (x - PEQ_GRAPH.left) / (PEQ_GRAPH.right - PEQ_GRAPH.left)), 20, 20000);
-    const gain = peqClamp(12 - (y - PEQ_GRAPH.top) / (PEQ_GRAPH.bottom - PEQ_GRAPH.top) * 24, -12, 12);
+    const gain = peqClamp(PEQ_GRAPH.maxDb -
+      (y - PEQ_GRAPH.top) / (PEQ_GRAPH.bottom - PEQ_GRAPH.top) *
+      (PEQ_GRAPH.maxDb - PEQ_GRAPH.minDb), -12, 12);
     const p = activePreset();
     if (!p) return;
     if (peqDrag.type === "shelf") {
