@@ -92,6 +92,39 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 @keyframes helpIn{from{opacity:0;transform:translateY(4px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
 #bands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px}
 #bands .band{padding:10px 12px;margin:0 0 7px;background:var(--surface-2);border:1px solid rgba(255,255,255,.045);border-radius:13px}
+.peq-graph-shell{padding:12px 12px 10px;border:1px solid var(--line);border-radius:16px;background:rgba(0,0,0,.16)}
+.peq-chart-top{display:flex;justify-content:space-between;gap:8px;color:var(--muted-2);font-size:9px;letter-spacing:.55px;text-transform:uppercase}
+#peqChart{width:100%;margin-top:7px;touch-action:none;user-select:none;-webkit-user-select:none}
+#peqChart svg{display:block;width:100%;height:auto;overflow:visible;touch-action:none}
+.peq-grid{stroke:rgba(255,255,255,.11);stroke-width:1;stroke-dasharray:3 5}
+.peq-axis-text{fill:#8793a5;font-size:10px;font-family:inherit}
+.peq-response{fill:none;stroke:#42c7b4;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.peq-response-fill{fill:url(#peqFill);opacity:.24}
+.peq-zero{stroke:rgba(255,255,255,.48);stroke-width:1.1}
+.peq-handle{fill:#0a84ff;stroke:#eaf5ff;stroke-width:1.6;cursor:grab;touch-action:none}
+.peq-handle.selected{fill:#f2bd62;stroke:#fff;stroke-width:2.4}
+.peq-handle:active{cursor:grabbing}
+.peq-handle-number{fill:#07111d;font-size:8px;font-weight:800;text-anchor:middle;pointer-events:none}
+.peq-shelf-handle{fill:#f2bd62;stroke:#fff4d8;stroke-width:1.8;cursor:grab}
+.peq-shelf-handle.selected{stroke:#fff;stroke-width:3}
+.peq-selected-control{display:flex;flex-direction:column;gap:9px;padding:12px 0 2px}
+.peq-selected-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.peq-selected-name{font-size:11px;font-weight:750;color:var(--text)}
+.peq-selected-meta{font-size:10px;color:var(--muted)}
+.peq-edit-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.peq-edit-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.peq-edit-field{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--muted-2);font-size:9px;letter-spacing:.5px;text-transform:uppercase}
+.peq-edit-field input{width:100%;min-width:0;padding:9px 7px!important;text-align:center;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.peq-details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.peq-details summary{cursor:pointer;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.45px;padding:5px 2px;list-style:none}
+.peq-details summary::-webkit-details-marker{display:none}
+.peq-details summary:before{content:"＋";display:inline-block;margin-right:7px;color:#7ebcff}
+.peq-details[open] summary:before{content:"−"}
+.peq-chart-legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted-2);font-size:9px;margin-top:4px}
+.peq-chart-legend span{display:inline-flex;align-items:center;gap:5px}
+.peq-chart-legend i{display:inline-block;width:15px;height:3px;border-radius:4px}
+.legend-total{background:#42c7b4}.legend-zero{background:#8793a5}.legend-shelf{background:#f2bd62}
+.peq-chart-note{margin-top:9px;color:var(--muted-2);font-size:9px;line-height:1.5}
 #spatialModes{grid-template-columns:repeat(3,minmax(0,1fr))!important}
 #spatialModes .preset-btn{justify-content:center;padding:10px 7px}
 #spatialModes .preset-name{font-size:10px;letter-spacing:.4px}
@@ -389,67 +422,28 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
 
     <div class="peq-subtitle">
-      10-band PEQ của preset đang chọn. Gain dương = tăng, gain âm = giảm. Q thấp = vùng tác động rộng/mượt; Q cao = vùng hẹp/chính xác. Hover vào tần số để xem vai trò từng vùng. Nhấn Save preset để lưu.
+      Đồ thị đáp tuyến cộng dồn của 10 band PEQ và High Shelf. Kéo điểm để đổi Frequency/Gain; chọn điểm để chỉnh Q chính xác. Đường cong dùng đúng công thức RBJ trong firmware.
     </div>
 
-    <div id="bands"></div>
-
-  </div>
-
-
-  <!-- HIGH SHELF -->
-
-  <div class="section">
-
-    <div class="peq-title">
-      High Shelf
-    </div>
-
-    <div class="band">
-
-      <div class="band-head">
-
-        <div class="freq-wrap">
-
-          <input
-            class="freq-input"
-            id="shelfFreq"
-            type="number"
-            step="100"
-            min="1000"
-            max="20000"
-            value="14000">
-
-          <span
-            class="freq-role tooltip"
-            data-tip="High Shelf tác động từ tần số này trở lên, dùng để chỉnh độ thoáng và không khí của dải cao.">
-            AIR
-          </span>
-
-        </div>
-
-        <div class="gain-q">
-
-          <span
-            class="gain-val"
-            id="shelfGainVal">
-            +0.3 dB
-          </span>
-
-        </div>
-
+    <div class="peq-graph-shell">
+      <div class="peq-chart-top">
+        <span id="peqChartPreset">Đáp tuyến preset</span>
+        <span>20 Hz — 20 kHz</span>
       </div>
-
-      <input
-        type="range"
-        id="shelfGain"
-        min="-12"
-        max="12"
-        step="0.1"
-        value="0.3">
-      <div class="peq-subtitle">Tăng gain: thêm độ thoáng/sáng từ tần số High Shelf trở lên; quá cao có thể lộ hiss và làm tiếng khô. Giảm gain: dịu treble nhưng có thể tối tiếng. Đổi tần số để dịch vùng bắt đầu tác động.</div>
-
+      <div id="peqChart" aria-label="Interactive parametric equalizer response graph"></div>
+      <div class="peq-chart-legend">
+        <span><i class="legend-total"></i> Tổng PEQ + Shelf</span>
+        <span><i class="legend-zero"></i> 0 dB</span>
+        <span><i class="legend-shelf"></i> High Shelf</span>
+      </div>
+      <div id="peqSelectedControl" class="peq-selected-control"></div>
+      <div class="peq-chart-note">Đồ thị hiển thị riêng đáp tuyến PEQ + High Shelf; không bao gồm Character, Spatial, Adaptive Sub Bass hoặc ampli/phòng nghe.</div>
     </div>
+
+    <details id="peqBandDetails" class="peq-details">
+      <summary>Chi tiết 10 band · nhập số và thanh chỉnh</summary>
+      <div id="bands"></div>
+    </details>
 
   </div>
 
@@ -608,6 +602,10 @@ const spatialModeNames = {
   2:"WIDE"
 };
 
+let selectedPeqBand = 0;
+let selectedPeqControl = 'band';
+let peqDrag = null;
+
 let state = null;
 let characterV8State = null;
 let characterV8MeterTimer = null;
@@ -733,6 +731,260 @@ async function api(path, body){
   }
 
   return res.json();
+}
+
+
+
+/* =========================================================
+   INTERACTIVE PEQ RESPONSE GRAPH
+   RBJ coefficients mirror dsp_engine.c calc_peaking/calc_high_shelf.
+   ========================================================= */
+
+const PEQ_GRAPH = { w: 760, h: 304, left: 54, right: 744, top: 16, bottom: 254 };
+const PEQ_FS = 44100;
+
+function peqClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function peqX(freq) {
+  return PEQ_GRAPH.left + Math.log10(peqClamp(freq, 20, 20000) / 20) / 3 *
+    (PEQ_GRAPH.right - PEQ_GRAPH.left);
+}
+function peqY(db) {
+  return PEQ_GRAPH.top + (12 - peqClamp(db, -12, 12)) / 24 *
+    (PEQ_GRAPH.bottom - PEQ_GRAPH.top);
+}
+function peqBandCoefficients(freq, gain, q) {
+  const f0 = peqClamp(Number(freq), 10, PEQ_FS * 0.49);
+  const safeQ = Math.max(Number(q) || 0.1, 0.1);
+  const A = Math.pow(10, Number(gain) / 40);
+  const w0 = 2 * Math.PI * f0 / PEQ_FS;
+  const cw = Math.cos(w0), sw = Math.sin(w0);
+  const alpha = sw / (2 * safeQ);
+  const a0 = 1 + alpha / A;
+  return {
+    b0: (1 + alpha * A) / a0,
+    b1: (-2 * cw) / a0,
+    b2: (1 - alpha * A) / a0,
+    a1: (-2 * cw) / a0,
+    a2: (1 - alpha / A) / a0
+  };
+}
+function peqShelfCoefficients(freq, gain) {
+  const f0 = peqClamp(Number(freq), 100, PEQ_FS * 0.49);
+  const A = Math.pow(10, Number(gain) / 40);
+  const w0 = 2 * Math.PI * f0 / PEQ_FS;
+  const cw = Math.cos(w0), sw = Math.sin(w0);
+  const alpha = sw / 2 * Math.sqrt((A + 1 / A) * (1 / 1 - 1) + 2);
+  const beta = 2 * Math.sqrt(A) * alpha;
+  const a0 = (A + 1) - (A - 1) * cw + beta;
+  return {
+    b0: A * ((A + 1) + (A - 1) * cw + beta) / a0,
+    b1: -2 * A * ((A - 1) + (A + 1) * cw) / a0,
+    b2: A * ((A + 1) + (A - 1) * cw - beta) / a0,
+    a1: 2 * ((A - 1) - (A + 1) * cw) / a0,
+    a2: ((A + 1) - (A - 1) * cw - beta) / a0
+  };
+}
+function peqResponseDb(c, freq) {
+  const w = 2 * Math.PI * freq / PEQ_FS;
+  const c1 = Math.cos(w), s1 = Math.sin(w);
+  const c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const nr = c.b0 + c.b1 * c1 + c.b2 * c2;
+  const ni = -c.b1 * s1 - c.b2 * s2;
+  const dr = 1 + c.a1 * c1 + c.a2 * c2;
+  const di = -c.a1 * s1 - c.a2 * s2;
+  const den = Math.max(dr * dr + di * di, 1e-20);
+  const mag2 = (nr * nr + ni * ni) / den;
+  return 10 * Math.log10(Math.max(mag2, 1e-12));
+}
+function peqPath(coefs) {
+  const points = [];
+  const count = 260;
+  for (let i = 0; i <= count; i++) {
+    const f = 20 * Math.pow(1000, i / count);
+    let db = 0;
+    for (const c of coefs) db += peqResponseDb(c, f);
+    points.push((i ? "L" : "M") + peqX(f).toFixed(2) + " " + peqY(db).toFixed(2));
+  }
+  return points.join(" ");
+}
+function peqRole(freq) {
+  const f = Math.round(freq);
+  if (f <= 40) return "SUB";
+  if (f <= 80) return "BASS";
+  if (f <= 160) return "UPPER BASS";
+  if (f <= 320) return "LOW-MID";
+  if (f <= 700) return "WARMTH";
+  if (f <= 1500) return "VOCAL";
+  if (f <= 3000) return "PRESENCE";
+  if (f <= 6000) return "ATTACK";
+  if (f <= 10000) return "DETAIL";
+  return "AIR";
+}
+function renderPeqSelectedControl() {
+  const target = document.getElementById("peqSelectedControl");
+  const p = activePreset();
+  if (!target || !p || !Array.isArray(p.bands) || !p.shelf) return;
+  if (selectedPeqControl === "shelf") {
+    const f = Number(p.shelf.freq), g = Number(p.shelf.gain_db);
+    target.innerHTML =
+      '<div class="peq-selected-head"><div><div class="peq-selected-name">HIGH SHELF · AIR</div>' +
+      '<div class="peq-selected-meta">Độ dốc và Q được cố định theo thiết kế RBJ trong firmware</div></div>' +
+      '<span class="gain-val">' + fmtDb(g) + '</span></div>' +
+      '<div class="peq-edit-grid two">' +
+      '<label class="peq-edit-field">Frequency (Hz)<input id="peqEditFreq" type="number" min="1000" max="20000" step="10" value="' + Math.round(f) + '"></label>' +
+      '<label class="peq-edit-field">Gain (dB)<input id="peqEditGain" type="number" min="-12" max="12" step="0.1" value="' + g.toFixed(1) + '"></label></div>';
+  } else {
+    const i = peqClamp(selectedPeqBand, 0, p.bands.length - 1);
+    selectedPeqBand = i;
+    const b = p.bands[i], f = Number(b.freq), g = Number(b.gain_db), q = Number(b.q);
+    target.innerHTML =
+      '<div class="peq-selected-head"><div><div class="peq-selected-name">BAND ' + (i + 1) + ' · ' + peqRole(f) + '</div>' +
+      '<div class="peq-selected-meta">Chạm điểm trên đồ thị để chọn band</div></div><span class="gain-val">' + fmtDb(g) + '</span></div>' +
+      '<div class="peq-edit-grid">' +
+      '<label class="peq-edit-field">Frequency (Hz)<input id="peqEditFreq" type="number" min="20" max="20000" step="1" value="' + Math.round(f) + '"></label>' +
+      '<label class="peq-edit-field">Gain (dB)<input id="peqEditGain" type="number" min="-12" max="12" step="0.1" value="' + g.toFixed(1) + '"></label>' +
+      '<label class="peq-edit-field">Q<input id="peqEditQ" type="number" min="0.1" max="10" step="0.05" value="' + q.toFixed(2) + '"></label></div>';
+  }
+  const fields = target.querySelectorAll("input");
+  fields.forEach(input => input.addEventListener("change", commitPeqSelectedFields));
+}
+function renderPeqGraph() {
+  const host = document.getElementById("peqChart");
+  const p = activePreset();
+  if (!host || !p || !Array.isArray(p.bands) || !p.shelf) return;
+  const bandCoefs = p.bands.map(b => peqBandCoefficients(b.freq, b.gain_db, b.q));
+  const shelfCoef = peqShelfCoefficients(p.shelf.freq, p.shelf.gain_db);
+  const totalPath = peqPath(bandCoefs.concat([shelfCoef]));
+  const selectedCoef = selectedPeqControl === "band" ? bandCoefs[selectedPeqBand] : shelfCoef;
+  const selectedPath = peqPath([selectedCoef]);
+  const xTicks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+  const yTicks = [12, 6, 0, -6, -12];
+  let grid = "";
+  yTicks.forEach(db => {
+    const y = peqY(db);
+    grid += '<line class="' + (db === 0 ? 'peq-zero' : 'peq-grid') + '" x1="' + PEQ_GRAPH.left + '" y1="' + y + '" x2="' + PEQ_GRAPH.right + '" y2="' + y + '"/>' +
+      '<text class="peq-axis-text" x="' + (PEQ_GRAPH.left - 9) + '" y="' + (y + 3) + '" text-anchor="end">' + (db > 0 ? '+' : '') + db + '</text>';
+  });
+  xTicks.forEach(freq => {
+    const x = peqX(freq);
+    const label = freq >= 1000 ? (freq / 1000) + 'k' : String(freq);
+    grid += '<line class="peq-grid" x1="' + x + '" y1="' + PEQ_GRAPH.top + '" x2="' + x + '" y2="' + PEQ_GRAPH.bottom + '"/>' +
+      '<text class="peq-axis-text" x="' + x + '" y="276" text-anchor="middle">' + label + '</text>';
+  });
+  let handles = "";
+  p.bands.forEach((b, i) => {
+    const x = peqX(b.freq), y = peqY(b.gain_db);
+    const selected = selectedPeqControl === "band" && selectedPeqBand === i;
+    handles += '<g data-band="' + i + '" role="button" aria-label="Band ' + (i + 1) + '" style="cursor:grab">' +
+      '<circle class="peq-handle' + (selected ? ' selected' : '') + '" cx="' + x + '" cy="' + y + '" r="' + (selected ? 9 : 7) + '"/>' +
+      '<text class="peq-handle-number" x="' + x + '" y="' + (y + 2.8) + '">' + (i + 1) + '</text>' +
+      '<title>Band ' + (i + 1) + ' · ' + fmtFreq(b.freq) + ' Hz · ' + fmtDb(b.gain_db) + ' · Q ' + Number(b.q).toFixed(2) + '</title></g>';
+  });
+  const sx = peqX(p.shelf.freq), sy = peqY(p.shelf.gain_db);
+  const shelfSelected = selectedPeqControl === "shelf";
+  const diamond = sx + ',' + (sy - 9) + ' ' + (sx + 9) + ',' + sy + ' ' + sx + ',' + (sy + 9) + ' ' + (sx - 9) + ',' + sy;
+  const shelfHandle = '<g data-shelf="1" role="button" aria-label="High Shelf" style="cursor:grab"><polygon class="peq-shelf-handle' + (shelfSelected ? ' selected' : '') + '" points="' + diamond + '"/><title>High Shelf · ' + fmtFreq(p.shelf.freq) + ' Hz · ' + fmtDb(p.shelf.gain_db) + '</title></g>';
+  const fill = totalPath + ' L ' + PEQ_GRAPH.right + ' ' + peqY(0) + ' L ' + PEQ_GRAPH.left + ' ' + peqY(0) + ' Z';
+  host.innerHTML =
+    '<svg viewBox="0 0 ' + PEQ_GRAPH.w + ' ' + PEQ_GRAPH.h + '" role="img" aria-label="Đáp tuyến PEQ cộng High Shelf">' +
+    '<defs><linearGradient id="peqFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#42c7b4" stop-opacity=".42"/><stop offset="100%" stop-color="#42c7b4" stop-opacity="0"/></linearGradient></defs>' +
+    grid +
+    '<path class="peq-response-fill" d="' + fill + '"/>' +
+    '<path class="peq-response" d="' + totalPath + '"/>' +
+    '<path d="' + selectedPath + '" fill="none" stroke="#f2bd62" stroke-width="1.4" stroke-dasharray="4 4" opacity=".85"/>' +
+    handles + shelfHandle +
+    '<text class="peq-axis-text" x="' + PEQ_GRAPH.right + '" y="296" text-anchor="end">Hz · logarithmic</text></svg>';
+  const title = document.getElementById("peqChartPreset");
+  if (title) title.textContent = (p.name || "Preset") + " · đáp tuyến";
+  renderPeqSelectedControl();
+}
+async function commitPeqSelectedFields(e) {
+  const p = activePreset();
+  if (!p) return;
+  const freqEl = document.getElementById("peqEditFreq");
+  const gainEl = document.getElementById("peqEditGain");
+  const qEl = document.getElementById("peqEditQ");
+  const freq = Number(freqEl.value), gain = Number(gainEl.value);
+  if (!Number.isFinite(freq) || !Number.isFinite(gain)) return;
+  try {
+    if (selectedPeqControl === "shelf") {
+      const f = peqClamp(freq, 1000, 20000), g = peqClamp(gain, -12, 12);
+      await api("/api/dsp/shelf", {freq:f, gain_db:g});
+    } else {
+      const b = p.bands[selectedPeqBand];
+      const f = peqClamp(freq, 20, 20000), g = peqClamp(gain, -12, 12);
+      const q = qEl ? peqClamp(Number(qEl.value), 0.1, 10) : Number(b.q);
+      await api("/api/dsp/band", {band:selectedPeqBand, freq:f, gain_db:g, q:q});
+    }
+    await refresh();
+  } catch (err) {
+    console.error(err);
+    setStatus("Không thể cập nhật PEQ");
+    await refresh();
+  }
+}
+function initPeqGraphUI() {
+  const host = document.getElementById("peqChart");
+  if (!host) return;
+  host.addEventListener("pointerdown", e => {
+    const handle = e.target.closest("[data-band], [data-shelf]");
+    if (!handle) return;
+    const isShelf = handle.hasAttribute("data-shelf");
+    selectedPeqControl = isShelf ? "shelf" : "band";
+    if (!isShelf) selectedPeqBand = Number(handle.getAttribute("data-band"));
+    peqDrag = {type:selectedPeqControl, index:selectedPeqBand, moved:false, pointerId:e.pointerId};
+    host.setPointerCapture(e.pointerId);
+    renderPeqGraph();
+    e.preventDefault();
+  });
+  host.addEventListener("pointermove", e => {
+    if (!peqDrag || peqDrag.pointerId !== e.pointerId) return;
+    const svg = host.querySelector("svg");
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width * PEQ_GRAPH.w;
+    const y = (e.clientY - rect.top) / rect.height * PEQ_GRAPH.h;
+    const freq = peqClamp(20 * Math.pow(1000, (x - PEQ_GRAPH.left) / (PEQ_GRAPH.right - PEQ_GRAPH.left)), 20, 20000);
+    const gain = peqClamp(12 - (y - PEQ_GRAPH.top) / (PEQ_GRAPH.bottom - PEQ_GRAPH.top) * 24, -12, 12);
+    const p = activePreset();
+    if (!p) return;
+    if (peqDrag.type === "shelf") {
+      p.shelf.freq = Math.round(peqClamp(freq, 1000, 20000));
+      p.shelf.gain_db = Math.round(gain * 10) / 10;
+    } else {
+      const b = p.bands[peqDrag.index];
+      if (!b) return;
+      b.freq = Math.round(freq);
+      b.gain_db = Math.round(gain * 10) / 10;
+    }
+    peqDrag.moved = true;
+    renderPeqGraph();
+    e.preventDefault();
+  });
+  const finishDrag = async e => {
+    if (!peqDrag || peqDrag.pointerId !== e.pointerId) return;
+    const drag = peqDrag;
+    peqDrag = null;
+    try { host.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (!drag.moved) return;
+    const p = activePreset();
+    if (!p) return;
+    try {
+      if (drag.type === "shelf") {
+        await api("/api/dsp/shelf", {freq:Number(p.shelf.freq), gain_db:Number(p.shelf.gain_db)});
+      } else {
+        const b = p.bands[drag.index];
+        await api("/api/dsp/band", {band:drag.index, freq:Number(b.freq), gain_db:Number(b.gain_db), q:Number(b.q)});
+      }
+      await refresh();
+    } catch (err) {
+      console.error(err);
+      setStatus("Không thể cập nhật PEQ");
+      await refresh();
+    }
+  };
+  host.addEventListener("pointerup", finishDrag);
+  host.addEventListener("pointercancel", finishDrag);
 }
 
 
@@ -1003,6 +1255,8 @@ function renderBands(){
 
   el.querySelectorAll(".tooltip[data-tip]").forEach(inp => bindHelp(inp, inp.dataset.tip));
 
+  renderPeqGraph();
+
   el
     .querySelectorAll('[data-role="gainslider"]')
     .forEach(slider => {
@@ -1224,124 +1478,6 @@ document
           {
             gain_db:
               parseFloat(e.target.value)
-          }
-        );
-
-        await refresh();
-
-      }catch(err){
-
-        console.error(err);
-
-      }
-
-    }
-  );
-
-
-/* =========================================================
-   HIGH SHELF
-   ========================================================= */
-
-function renderShelf(){
-
-  const p =
-    activePreset();
-
-  if(!p || !p.shelf)
-    return;
-
-  document
-    .getElementById("shelfFreq")
-    .value =
-      Math.round(
-        Number(p.shelf.freq)
-      );
-
-  document
-    .getElementById("shelfGain")
-    .value =
-      Number(p.shelf.gain_db);
-
-  document
-    .getElementById("shelfGainVal")
-    .textContent =
-      fmtDb(
-        Number(p.shelf.gain_db)
-      );
-}
-
-
-document
-  .getElementById("shelfGain")
-  .addEventListener(
-    "input",
-    e => {
-
-      document
-        .getElementById("shelfGainVal")
-        .textContent =
-          fmtDb(
-            parseFloat(e.target.value)
-          );
-
-    }
-  );
-
-
-document
-  .getElementById("shelfGain")
-  .addEventListener(
-    "change",
-    async e => {
-
-      const freq =
-        parseFloat(
-          document.getElementById("shelfFreq").value
-        );
-
-      try{
-
-        await api(
-          "/api/dsp/shelf",
-          {
-            freq:freq,
-            gain_db:
-              parseFloat(e.target.value)
-          }
-        );
-
-        await refresh();
-
-      }catch(err){
-
-        console.error(err);
-
-      }
-
-    }
-  );
-
-
-document
-  .getElementById("shelfFreq")
-  .addEventListener(
-    "change",
-    async e => {
-
-      const gain =
-        parseFloat(
-          document.getElementById("shelfGain").value
-        );
-
-      try{
-
-        await api(
-          "/api/dsp/shelf",
-          {
-            freq:
-              parseFloat(e.target.value),
-            gain_db:gain
           }
         );
 
@@ -2360,7 +2496,6 @@ function renderAll(){
   renderBands();
   renderMaster();
   renderCharacter();
-  renderShelf();
   renderSpatial();
 
   document
@@ -2376,6 +2511,7 @@ function renderAll(){
 
 initHelpUI();
 initCharacterV8Controls();
+initPeqGraphUI();
 refresh();
 
 </script>
