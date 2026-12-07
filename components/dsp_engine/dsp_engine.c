@@ -666,9 +666,8 @@ static inline float db_to_linear(float db)
 }
 
 /*
- * ISO 226:2023 equal-loudness contour, evaluated at the two adaptive bands.
- * The 110 Hz and 11 kHz coefficients are log-frequency interpolations of
- * the standard's 100/125 Hz and 10/12.5 kHz rows.
+ * ISO 226:2023 equal-loudness contour used by the low-bass compensation path.
+ * The 110 Hz coefficients are interpolated between the standard's 100/125 Hz rows.
  */
 static inline float iso226_spl_db(
     float phon, float alpha_f, float lu_db, float threshold_db)
@@ -726,10 +725,10 @@ static float biquad_response_db(const biquad_coef_t *c, float freq_hz)
 }
 
 /*
- * Conservative digital headroom estimate for Dynamic Loudness.
- * Evaluate the PEQ+shelf chain over bass and treble bands when a preset
+ * Conservative digital headroom estimate for Adaptive Sub Bass.
+ * Evaluate the PEQ+shelf chain over low-bass and upper-band regions when a preset
  * is rebuilt, not in the real-time sample loop. Only positive boost is
- * returned; cuts do not create extra loudness compensation.
+ * returned; cuts do not create extra low-bass compensation.
  */
 static void estimate_eq_headroom_db(
     const biquad_coef_t *coefs,
@@ -2008,7 +2007,7 @@ bool dsp_engine_get_enabled(void)
 
 
 /* ============================================================
- * AirPlay volume reference + Dynamic Loudness
+ * AirPlay volume reference + Adaptive Sub Bass
  * Actual volume gain is applied after Stereo Spatial in i2s_output.
  * ============================================================ */
 
@@ -2034,7 +2033,7 @@ esp_err_t dsp_engine_set_dynamic_loudness(bool enabled)
     const bool previous = atomic_exchange_explicit(
         &s_dynamic_loudness_enabled, enabled, memory_order_acq_rel);
     if (previous != enabled) {
-        ESP_LOGI(TAG, "Dynamic Loudness: %s", enabled ? "ON" : "OFF");
+        ESP_LOGI(TAG, "Adaptive Sub Bass: %s", enabled ? "ON" : "OFF");
     }
     return ESP_OK;
 }
