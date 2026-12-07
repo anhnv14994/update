@@ -740,7 +740,7 @@ async function api(path, body){
    RBJ coefficients mirror dsp_engine.c calc_peaking/calc_high_shelf.
    ========================================================= */
 
-const PEQ_GRAPH = { w: 760, h: 304, left: 54, right: 744, top: 16, bottom: 254 };
+const PEQ_GRAPH = { w: 760, h: 304, left: 54, right: 744, top: 16, bottom: 254, minDb: -12, maxDb: 12 };
 const PEQ_FS = 44100;
 
 function peqClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -749,7 +749,8 @@ function peqX(freq) {
     (PEQ_GRAPH.right - PEQ_GRAPH.left);
 }
 function peqY(db) {
-  return PEQ_GRAPH.top + (12 - peqClamp(db, -12, 12)) / 24 *
+  const span = PEQ_GRAPH.maxDb - PEQ_GRAPH.minDb;
+  return PEQ_GRAPH.top + (PEQ_GRAPH.maxDb - peqClamp(db, PEQ_GRAPH.minDb, PEQ_GRAPH.maxDb)) / span *
     (PEQ_GRAPH.bottom - PEQ_GRAPH.top);
 }
 function peqBandCoefficients(freq, gain, q) {
@@ -807,6 +808,21 @@ function peqPath(coefs) {
   }
   return points.join(" ");
 }
+function peqAutoScale(coefs) {
+  let minDb = 0, maxDb = 0;
+  const count = 260;
+  for (let i = 0; i <= count; i++) {
+    const f = 20 * Math.pow(1000, i / count);
+    let db = 0;
+    for (const c of coefs) db += peqResponseDb(c, f);
+    minDb = Math.min(minDb, db);
+    maxDb = Math.max(maxDb, db);
+  }
+  const peak = Math.max(Math.abs(minDb), Math.abs(maxDb), 12);
+  const limit = Math.min(48, Math.ceil(peak / 6) * 6);
+  PEQ_GRAPH.minDb = -limit;
+  PEQ_GRAPH.maxDb = limit;
+}
 function peqRole(freq) {
   const f = Math.round(freq);
   if (f <= 40) return "SUB";
@@ -854,11 +870,13 @@ function renderPeqGraph() {
   if (!host || !p || !Array.isArray(p.bands) || !p.shelf) return;
   const bandCoefs = p.bands.map(b => peqBandCoefficients(b.freq, b.gain_db, b.q));
   const shelfCoef = peqShelfCoefficients(p.shelf.freq, p.shelf.gain_db);
+  peqAutoScale(bandCoefs.concat([shelfCoef]));
   const totalPath = peqPath(bandCoefs.concat([shelfCoef]));
   const selectedCoef = selectedPeqControl === "band" ? bandCoefs[selectedPeqBand] : shelfCoef;
   const selectedPath = peqPath([selectedCoef]);
   const xTicks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
-  const yTicks = [12, 6, 0, -6, -12];
+  const halfRange = PEQ_GRAPH.maxDb / 2;
+  const yTicks = [PEQ_GRAPH.maxDb, halfRange, 0, -halfRange, PEQ_GRAPH.minDb];
   let grid = "";
   yTicks.forEach(db => {
     const y = peqY(db);
