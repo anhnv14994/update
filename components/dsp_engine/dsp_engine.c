@@ -665,37 +665,6 @@ static inline float db_to_linear(float db)
     return powf(10.0f, db / 20.0f);
 }
 
-/*
- * ISO 226:2023 equal-loudness contour used by the low-bass compensation path.
- * The 110 Hz coefficients are interpolated between the standard's 100/125 Hz rows.
- */
-static inline float iso226_spl_db(
-    float phon, float alpha_f, float lu_db, float threshold_db)
-{
-    phon = clampf_local(phon, 20.0f, 80.0f);
-    const float loudness_term =
-        powf(10.0f, 0.03f * phon) - powf(10.0f, 0.072f);
-    const float transfer_term =
-        powf(4.0e-10f, 0.3f - alpha_f) * loudness_term;
-    const float threshold_term =
-        powf(10.0f, alpha_f * (threshold_db + lu_db) * 0.1f);
-    const float total = fmaxf(transfer_term + threshold_term, 1.0e-20f);
-    return (10.0f / alpha_f) * log10f(total) - lu_db;
-}
-
-static inline float iso226_relative_compensation_db(
-    float current_phon, float reference_phon,
-    float alpha_f, float lu_db, float threshold_db)
-{
-    const float current_delta =
-        iso226_spl_db(current_phon, alpha_f, lu_db, threshold_db) -
-        clampf_local(current_phon, 20.0f, 80.0f);
-    const float reference_delta =
-        iso226_spl_db(reference_phon, alpha_f, lu_db, threshold_db) -
-        clampf_local(reference_phon, 20.0f, 80.0f);
-    return current_delta - reference_delta;
-}
-
 /* Smooth master trim per sample; about an 8 ms time constant at 44.1 kHz. */
 static inline float smooth_master_gain(float current, float target)
 {
@@ -3156,35 +3125,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             &s_output_volume_q, memory_order_acquire) * 0.000001f
         : 1.0f;
 
-    /* Estimate current listening level from the stored 1 kHz SPL reference. */
+    /*
+     * Adaptive Sub Bass follows the normalized AirPlay slider directly.
+     * Full boost through 30%, linear taper from 30% to 50%, then unity.
+     * This is intentionally independent of SPL calibration and preset master.
+     */
     float target_loudness_bass = 1.0f;
-    if (dynamic_loudness_requested && target_output_volume > 0.0001f) {
-        const float current_effective_gain = fmaxf(
-            target_output_volume * master_linear, 0.001f);
-        const float reference_gain = fmaxf(
-            (float)atomic_load_explicit(
-                &s_dynamic_reference_gain_q, memory_order_acquire) * 0.000001f,
-            0.001f);
-        const uint32_t stored_spl = atomic_load_explicit(
-            &s_dynamic_reference_spl_db, memory_order_acquire);
-        const float reference_phon = (stored_spl >= 35U && stored_spl <= 80U)
-            ? (float)stored_spl : 60.0f;
-        const float current_phon = clampf_local(
-            reference_phon +
-                20.0f * log10f(current_effective_gain / reference_gain),
-            20.0f, 80.0f);
+    if (dynamic_loudness_requested && target_output_volume <= 0.50f) {
         const float bass_max_db = (float)atomic_load_explicit(
             &s_dynamic_bass_max_db, memory_order_acquire);
-
-        /* ISO 226:2023 contour at 110 Hz (log interpolation around 100–125 Hz). */
-        const float bass_iso_delta_db = iso226_relative_compensation_db(
-            current_phon, reference_phon,
-            0.42403038f, -7.38846f, 24.62065f);
-        /* Bass is boost-only: it returns to the original response as volume rises. */
-        const float bass_compensation_db = clampf_local(
-            bass_iso_delta_db, 0.0f, bass_max_db);
-
-        /* Sub-bass compensation is boost-only and returns to unity as level rises. */
+        const float compensation_ratio = clampf_local(
+            (0.50f - target_output_volume) * 5.0f, 0.0f, 1.0f);
+        const float bass_compensation_db = bass_max_db * compensation_ratio;
         target_loudness_bass = db_to_linear(bass_compensation_db);
     }
 
