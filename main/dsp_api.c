@@ -2143,7 +2143,7 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
  * Analog Character handler
  * ============================================================ */
 
-(httpd_req_t *req)
+static esp_err_t api_character_handler(httpd_req_t *req)
 {
     char buf[512];
     cJSON *body = parse_request_json(req, buf, sizeof(buf));
