@@ -1255,6 +1255,14 @@ function renderBands(){
 
   el.querySelectorAll(".tooltip[data-tip]").forEach(inp => bindHelp(inp, inp.dataset.tip));
 
+  el.querySelectorAll("[data-idx]").forEach(control => {
+    control.addEventListener("focus", () => {
+      selectedPeqControl = "band";
+      selectedPeqBand = Number(control.dataset.idx);
+      renderPeqGraph();
+    });
+  });
+
   renderPeqGraph();
 
   el
