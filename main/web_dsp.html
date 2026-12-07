@@ -896,6 +896,7 @@ function renderPeqGraph() {
     const x = peqX(b.freq), y = peqY(b.gain_db);
     const selected = selectedPeqControl === "band" && selectedPeqBand === i;
     handles += '<g data-band="' + i + '" role="button" aria-label="Band ' + (i + 1) + '" style="cursor:grab">' +
+      '<circle cx="' + x + '" cy="' + y + '" r="16" fill="transparent" pointer-events="all"/>' +
       '<circle class="peq-handle' + (selected ? ' selected' : '') + '" cx="' + x + '" cy="' + y + '" r="' + (selected ? 9 : 7) + '"/>' +
       '<text class="peq-handle-number" x="' + x + '" y="' + (y + 2.8) + '">' + (i + 1) + '</text>' +
       '<title>Band ' + (i + 1) + ' · ' + fmtFreq(b.freq) + ' Hz · ' + fmtDb(b.gain_db) + ' · Q ' + Number(b.q).toFixed(2) + '</title></g>';
