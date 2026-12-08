@@ -79,8 +79,12 @@ extern log_level 	raop_loglevel;
 #define RTP_SYNC	(0x01)
 #define NTP_SYNC	(0x02)
 
-#define RESEND_TO           250
-#define MISSING_GRACE       100
+/* Retry each missing sequence more often, while globally pacing resend bursts.
+ * Keep the 100 ms playout grace as a safety margin for downstream audio scheduling.
+ */
+#define RTP_HOLE_RESEND_INTERVAL_MS   50
+#define RTP_MISSING_GRACE_MS          100
+#define RTP_RESEND_GLOBAL_INTERVAL_MS 20
 #define RTP_PREBUFFER_MS    1500
 #define RTP_RX_DRAIN_MAX    16
 #define RTP_PUSH_MAX_FRAMES 8
@@ -701,7 +705,7 @@ static void request_missing(rtp_t *ctx)
         abuf_t *f = ctx->audio_buffer + BUFIDX(seq);
         if (f->ready || f->decoding)
             continue;
-        if (f->last_resend && now - f->last_resend < RESEND_TO)
+        if (f->last_resend && now - f->last_resend < RTP_HOLE_RESEND_INTERVAL_MS)
             continue;
         if (!found) {
             first = last = seq;
@@ -891,7 +895,7 @@ static void buffer_push_packet(rtp_t *ctx)
         } else {
             u16_t ahead = (u16_t)(ctx->ab_write - ctx->ab_read);
 
-            if (playtime > now && playtime - now > MISSING_GRACE) {
+            if (playtime > now && playtime - now > RTP_MISSING_GRACE_MS) {
                 pthread_mutex_unlock(&ctx->ab_mutex);
                 break;
             }
@@ -1218,7 +1222,7 @@ static bool rtp_request_resend(rtp_t *ctx, seq_t first, seq_t last)
     count = (u16_t)(last - first + 1);
     if (count == 0 || count > RTP_RESEND_MAX_RANGE)
         return false;
-    if (ctx->last_resend_request && now - ctx->last_resend_request < 20)
+    if (ctx->last_resend_request && now - ctx->last_resend_request < RTP_RESEND_GLOBAL_INTERVAL_MS)
         return false;
 
     req[0] = 0x80;
