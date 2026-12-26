@@ -281,8 +281,12 @@ typedef struct {
     float v8_p3_harmonic_env;
     float v8_p3_stage1_harmonic_env;
     float v8_p3_stage1_dry_env;
+    float v8_p3_stage1_h2_env;
+    float v8_p3_stage1_h3_env;
     float v8_p3_stage2_harmonic_env;
     float v8_p3_stage2_dry_env;
+    float v8_p3_stage2_h2_env;
+    float v8_p3_stage2_h3_env;
     float v8_p3_hf_air_harmonic_env;
     float v8_p3_hf_air_source_env;
     float v8_p3_hf_pre_character_source_env;
@@ -317,6 +321,7 @@ static biquad_state_t s_character_residual_hpf[2][2]; /* [L/R][section] */
 /* Meter-only per-stage residual filters preserve attribution without changing
  * the shared production residual filter or the P3 control signal. */
 static biquad_state_t s_character_v8_stage_residual_hpf[2][2][2]; /* [stage][L/R][section] */
+static biquad_state_t s_character_v8_stage_order_residual_hpf[2][2][2][2]; /* [H2/H3][stage][L/R][section] */
 static biquad_state_t s_character_v8_stage_source_state[2][2][2]; /* [stage][L/R][HPF,LPF] */
 static biquad_state_t s_character_v8_inband_state[2][2]; /* [L/R][HPF80, LPF1400] */
 static biquad_state_t s_character_v8_inband_harmonic_lpf[2]; /* core residual LPF1400 */
@@ -394,9 +399,13 @@ static _Atomic uint32_t s_character_v8_p3_harmonic_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_ratio_q = 0;
 static _Atomic uint32_t s_character_v8_stage1_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage1_rms_q = 0;
+static _Atomic uint32_t s_character_v8_stage1_h2_rms_q = 0;
+static _Atomic uint32_t s_character_v8_stage1_h3_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage1_ratio_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_rms_q = 0;
+static _Atomic uint32_t s_character_v8_stage2_h2_rms_q = 0;
+static _Atomic uint32_t s_character_v8_stage2_h3_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_ratio_q = 0;
 static _Atomic uint32_t s_character_v8_hf_pre_character_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_hf_character_component_rms_q = 0;
@@ -1213,6 +1222,8 @@ static void reset_character_states(void)
     memset(s_character_residual_hpf, 0, sizeof(s_character_residual_hpf));
     memset(s_character_v8_stage_residual_hpf, 0,
            sizeof(s_character_v8_stage_residual_hpf));
+    memset(s_character_v8_stage_order_residual_hpf, 0,
+           sizeof(s_character_v8_stage_order_residual_hpf));
     memset(s_character_v8_stage_source_state, 0,
            sizeof(s_character_v8_stage_source_state));
     memset(s_character_v8_inband_state, 0,
@@ -2977,9 +2988,13 @@ esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
                           memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage1_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage1_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_stage1_h2_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_stage1_h3_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage1_ratio_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_stage2_h2_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_stage2_h3_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_ratio_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_hf_pre_character_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_hf_character_component_rms_q, 0U, memory_order_relaxed);
@@ -3516,6 +3531,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     if (meter_generation != s_character_v8_meter_generation_seen) {
         memset(s_character_v8_stage_source_state, 0,
                sizeof(s_character_v8_stage_source_state));
+        memset(s_character_v8_stage_order_residual_hpf, 0,
+               sizeof(s_character_v8_stage_order_residual_hpf));
         memset(s_character_v8_hf_pre_character_band_a, 0,
                sizeof(s_character_v8_hf_pre_character_band_a));
         memset(s_character_v8_hf_character_component_band_a, 0,
@@ -3561,6 +3578,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     float v8_p3_dry_energy = 0.0f;
     float v8_p3_harmonic_energy = 0.0f;
     float v8_p3_stage_harmonic_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
+    float v8_p3_stage_h2_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
+    float v8_p3_stage_h3_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
     float v8_p3_stage_dry_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
     float v8_p3_hf_air_energy = 0.0f;
     float v8_p3_hf_air_source_energy = 0.0f;
@@ -4117,6 +4136,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         odd_gain *= harmonic_scale;
 
                         float residual;
+                        float h2_component = 0.0f;
+                        float h3_component = 0.0f;
 #if defined(CONFIG_DSP_CHARACTER_USE_ADAA) && CONFIG_DSP_CHARACTER_USE_ADAA
                         if (ss->adaa_valid[ch]) {
                             const float aa_even_gain = 0.5f * (even_gain + ss->prev_even_gain[ch]);
@@ -4130,9 +4151,21 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                     band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
                                     mean_square, ss->prev_mean_square[ch], aa_even_gain, aa_odd_gain);
                             }
+                            if (v8_p3_meter_enabled) {
+                                h2_component = character_adaa_even_residual(
+                                    band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
+                                    mean_square, ss->prev_mean_square[ch], aa_even_gain);
+                                if (aa_odd_gain != 0.0f) {
+                                    h3_component = character_adaa_poly_residual(
+                                        band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
+                                        mean_square, ss->prev_mean_square[ch], 0.0f, aa_odd_gain);
+                                }
+                            }
                         } else {
-                            residual = even_gain * (band_power - mean_square) +
-                                odd_gain * (band_power * band - 1.5f * mean_square * band);
+                            h2_component = even_gain * (band_power - mean_square);
+                            h3_component = odd_gain *
+                                (band_power * band - 1.5f * mean_square * band);
+                            residual = h2_component + h3_component;
                             ss->adaa_valid[ch] = true;
                         }
                         ss->prev_x[ch] = band;
@@ -4142,8 +4175,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         ss->prev_mean_square[ch] = mean_square;
 #else
                         /* Direct polynomial: lower CPU; negligible alias delta in offline tests. */
-                        residual = even_gain * (band_power - mean_square) +
-                            odd_gain * (band_power * band - 1.5f * mean_square * band);
+                        h2_component = even_gain * (band_power - mean_square);
+                        h3_component = odd_gain *
+                            (band_power * band - 1.5f * mean_square * band);
+                        residual = h2_component + h3_component;
 #endif
 
                         if (v8_p3_meter_enabled) {
@@ -4156,6 +4191,23 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             stage_residual *= cs->sag_gain;
                             v8_p3_stage_harmonic_energy[stage] +=
                                 stage_residual * stage_residual;
+
+                            float h2_filtered = biquad_process_sample(
+                                h2_component, &character_filters.residual_hpf[0],
+                                &s_character_v8_stage_order_residual_hpf[0][stage][ch][0]);
+                            h2_filtered = biquad_process_sample(
+                                h2_filtered, &character_filters.residual_hpf[1],
+                                &s_character_v8_stage_order_residual_hpf[0][stage][ch][1]);
+                            float h3_filtered = biquad_process_sample(
+                                h3_component, &character_filters.residual_hpf[0],
+                                &s_character_v8_stage_order_residual_hpf[1][stage][ch][0]);
+                            h3_filtered = biquad_process_sample(
+                                h3_filtered, &character_filters.residual_hpf[1],
+                                &s_character_v8_stage_order_residual_hpf[1][stage][ch][1]);
+                            h2_filtered *= cs->sag_gain;
+                            h3_filtered *= cs->sag_gain;
+                            v8_p3_stage_h2_energy[stage] += h2_filtered * h2_filtered;
+                            v8_p3_stage_h3_energy[stage] += h3_filtered * h3_filtered;
                         }
                         residual_sum[ch] += residual;
                     }
@@ -4735,6 +4787,14 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 sqrtf(v8_p3_stage_harmonic_energy[0] * inv_sample_count);
             const float stage1_dry_rms =
                 sqrtf(v8_p3_stage_dry_energy[0] * inv_sample_count);
+            const float stage1_h2_rms =
+                sqrtf(v8_p3_stage_h2_energy[0] * inv_sample_count);
+            const float stage1_h3_rms =
+                sqrtf(v8_p3_stage_h3_energy[0] * inv_sample_count);
+            const float stage2_h2_rms =
+                sqrtf(v8_p3_stage_h2_energy[1] * inv_sample_count);
+            const float stage2_h3_rms =
+                sqrtf(v8_p3_stage_h3_energy[1] * inv_sample_count);
             const float stage2_harmonic_rms =
                 sqrtf(v8_p3_stage_harmonic_energy[1] * inv_sample_count);
             const float stage2_dry_rms =
@@ -4759,6 +4819,14 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (stage2_dry_rms > cs->v8_p3_stage2_dry_env) ? 0.30f : 0.08f;
             const float stage2_harmonic_alpha =
                 (stage2_harmonic_rms > cs->v8_p3_stage2_harmonic_env) ? 0.30f : 0.08f;
+            const float stage1_h2_alpha =
+                (stage1_h2_rms > cs->v8_p3_stage1_h2_env) ? 0.30f : 0.08f;
+            const float stage1_h3_alpha =
+                (stage1_h3_rms > cs->v8_p3_stage1_h3_env) ? 0.30f : 0.08f;
+            const float stage2_h2_alpha =
+                (stage2_h2_rms > cs->v8_p3_stage2_h2_env) ? 0.30f : 0.08f;
+            const float stage2_h3_alpha =
+                (stage2_h3_rms > cs->v8_p3_stage2_h3_env) ? 0.30f : 0.08f;
             const float hf_air_alpha =
                 (hf_air_harmonic_rms > cs->v8_p3_hf_air_harmonic_env) ? 0.30f : 0.08f;
             const float hf_air_source_alpha =
@@ -4781,6 +4849,14 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (stage2_harmonic_rms - cs->v8_p3_stage2_harmonic_env);
             cs->v8_p3_stage2_dry_env += stage2_dry_alpha *
                 (stage2_dry_rms - cs->v8_p3_stage2_dry_env);
+            cs->v8_p3_stage1_h2_env += stage1_h2_alpha *
+                (stage1_h2_rms - cs->v8_p3_stage1_h2_env);
+            cs->v8_p3_stage1_h3_env += stage1_h3_alpha *
+                (stage1_h3_rms - cs->v8_p3_stage1_h3_env);
+            cs->v8_p3_stage2_h2_env += stage2_h2_alpha *
+                (stage2_h2_rms - cs->v8_p3_stage2_h2_env);
+            cs->v8_p3_stage2_h3_env += stage2_h3_alpha *
+                (stage2_h3_rms - cs->v8_p3_stage2_h3_env);
             cs->v8_p3_hf_air_harmonic_env += hf_air_alpha *
                 (hf_air_harmonic_rms - cs->v8_p3_hf_air_harmonic_env);
             cs->v8_p3_hf_air_source_env += hf_air_source_alpha *
@@ -4815,6 +4891,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             atomic_store_explicit(&s_character_v8_stage1_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_stage1_harmonic_env),
                 memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_stage1_h2_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_stage1_h2_env),
+                memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_stage1_h3_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_stage1_h3_env),
+                memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage1_ratio_q,
                 character_v8_metric_to_q(stage1_ratio), memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage2_source_rms_q,
@@ -4822,6 +4904,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage2_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_stage2_harmonic_env),
+                memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_stage2_h2_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_stage2_h2_env),
+                memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_stage2_h3_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_stage2_h3_env),
                 memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage2_ratio_q,
                 character_v8_metric_to_q(stage2_ratio), memory_order_relaxed);
