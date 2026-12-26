@@ -237,7 +237,7 @@ typedef struct {
     /* HF source bands for transient A/B and the separate gated H2 Air path. */
     biquad_coef_t hf_band_a; /* 2–5 kHz, centered at 3.16 kHz */
     biquad_coef_t hf_band_b; /* 5–10 kHz, centered at 7.07 kHz */
-    biquad_coef_t hf_air_band; /* H2 output window centered at 5 kHz, approximately 4–6 kHz. */
+    biquad_coef_t hf_air_band; /* Legacy name: HF Presence window centered at 6.32 kHz, Q=0.80. */
     float hf_air_alpha;
     float sag_attack_alpha;
     float sag_release_alpha;
@@ -2619,7 +2619,7 @@ esp_err_t dsp_engine_set_character(const dsp_character_t *config)
         return ESP_ERR_INVALID_ARG;
 
     dsp_character_t next = *config;
-    /* Retain the reserved V4 layout fields; V6.9 repurposes air_pct below. */
+    /* Retain the reserved V4 layout fields; the legacy air_pct slot stores HF Presence. */
     next.softness_pct = 0.0f;
     /* air_pct remains the backward-compatible NVS slot for HF Harmonic Presence. */
     next.memory_pct = 0.0f;
@@ -4196,7 +4196,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 const float x[2] = {yl, yr};
                 float band_a[2];
                 float abs_a[2];
-                /* Reuse A-band power for both spectral-flux metering and Air H2. */
+                /* Reuse A-band power for both spectral-flux metering and HF Presence. */
                 float band_a_square[2] = {0.0f, 0.0f};
                 float band_b[2] = {0.0f, 0.0f};
                 float abs_b[2] = {0.0f, 0.0f};
@@ -4469,7 +4469,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 #endif
         }
 
-        /* P3 measures the combined core + HF Air harmonic residual only.
+        /* P3 measures the combined core + HF Presence harmonic residual only.
          * HF A/B transient emphasis is intentionally excluded. */
         if (v8_p3_measure_active) {
             v8_p3_harmonic_energy +=
