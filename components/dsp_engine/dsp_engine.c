@@ -410,6 +410,8 @@ static _Atomic uint32_t s_character_v8_p3_budget_pct = 25U;
 static _Atomic uint32_t s_character_v8_p3_max_reduction_pct = 30U;
 #define CHARACTER_HARMONIC_DENSITY_MULTIPLIER 4.0f
 #define CHARACTER_HARMONIC_INTERACTION_MULTIPLIER 4.0f
+#define CHARACTER_DYNAMIC_SATURATION_SCALE 0.32f
+#define CHARACTER_HF_PRESENCE_GAIN 0.40f
 #define CHARACTER_HARMONIC_DENSITY_X100 400U
 #define CHARACTER_HF_TRANSIENT_GAIN_MULTIPLIER 4.0f
 
@@ -653,7 +655,8 @@ static inline void character_calculate_gain_coeffs(
         0.65f * warmth + 0.35f * diagnostic_drive, 0.0f, 1.0f);
 
     out->im_guard_amount = 0.22f * harmonic_intensity;
-    out->dynamic_scale = 0.20f * dynamic_saturation;
+    /* Larger low-level response; zero remains zero and full-scale remains unity. */
+    out->dynamic_scale = CHARACTER_DYNAMIC_SATURATION_SCALE * dynamic_saturation;
     /* Fourfold Stage-1 -> Stage-2 interaction; the downstream scale remains safety-clamped. */
     out->interaction_scale = clampf_local(
         interaction * CHARACTER_HARMONIC_INTERACTION_MULTIPLIER, 0.0f, 1.0f);
@@ -1149,10 +1152,11 @@ static void rebuild_character_filters(void)
     calc_butterworth_hpf_q(DSP_SAMPLE_RATE_HZ, 80.0f,
                            0.70710678118f, &next.residual_hpf[1]);
 
-    /* HF refinement: transient A/B plus a separate gated H2 Air path; no static treble shelf. */
+    /* HF refinement: transient A/B plus source-normalized HF Harmonic Presence; no static shelf. */
     calc_bandpass(DSP_SAMPLE_RATE_HZ, 3162.2777f, 1.054f, &next.hf_band_a);
     calc_bandpass(DSP_SAMPLE_RATE_HZ, 7071.0678f, 1.414f, &next.hf_band_b);
-    calc_bandpass(DSP_SAMPLE_RATE_HZ, 5000.0f, 2.5f,
+    /* Broad 4–10 kHz window follows the 2nd-order products of the 2–5 kHz source. */
+    calc_bandpass(DSP_SAMPLE_RATE_HZ, 6324.5553f, 0.80f,
                   &next.hf_air_band);
     next.hf_air_alpha = envelope_alpha(20.0f);
     next.sag_attack_alpha = envelope_alpha(5.0f);
@@ -1350,7 +1354,9 @@ static void character_profile_defaults(dsp_character_mode_t mode,
         out->drive_pct = 6.0f;
         out->harmonic_interaction_enabled = true;
         out->harmonic_interaction_pct = 5.0f;
-        out->dynamic_saturation_enabled = false;
+        out->dynamic_saturation_enabled = true;
+        out->dynamic_saturation_pct = 22.0f;
+        out->air_pct = 6.0f;
     } else {
         /* Room: slightly fuller voicing without increasing Drive. */
         out->warmth_pct = 24.0f;
@@ -1358,7 +1364,9 @@ static void character_profile_defaults(dsp_character_mode_t mode,
         out->drive_pct = 6.0f;
         out->harmonic_interaction_enabled = true;
         out->harmonic_interaction_pct = 10.0f;
-        out->dynamic_saturation_enabled = false;
+        out->dynamic_saturation_enabled = true;
+        out->dynamic_saturation_pct = 16.0f;
+        out->air_pct = 3.0f;
     }
 }
 
@@ -1381,7 +1389,7 @@ static esp_err_t load_character_from_nvs(nvs_handle_t nvs)
             character_config_valid(&blob.character)) {
             s_character = blob.character;
             s_character.softness_pct = 0.0f;
-            /* air_pct is repurposed as the V6.9 optional HF H2 amount. */
+            /* Legacy air_pct storage is now the source-normalized HF Harmonic Presence amount. */
             s_character.memory_pct = 0.0f;
             s_character.spectral_pct = 0.0f;
             return ESP_OK;
@@ -2613,7 +2621,7 @@ esp_err_t dsp_engine_set_character(const dsp_character_t *config)
     dsp_character_t next = *config;
     /* Retain the reserved V4 layout fields; V6.9 repurposes air_pct below. */
     next.softness_pct = 0.0f;
-    /* air_pct is the backward-compatible storage slot for HF H2 amount. */
+    /* air_pct remains the backward-compatible NVS slot for HF Harmonic Presence. */
     next.memory_pct = 0.0f;
     next.spectral_pct = 0.0f;
 
@@ -3127,11 +3135,20 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         &s_character_hf_b_strength_pct, memory_order_acquire) * 0.01f;
     const bool dynamic_loudness_requested = atomic_load_explicit(
         &s_dynamic_loudness_enabled, memory_order_acquire);
-    /* Avoid even the volume atomic read when this optional feature is OFF. */
-    const float target_output_volume = dynamic_loudness_requested
+    const bool character_volume_aware_requested = character_enabled &&
+        (character.dynamic_saturation_enabled || character.air_pct > 0.001f);
+    const bool output_volume_requested = dynamic_loudness_requested ||
+        character_volume_aware_requested;
+    /* Shared AirPlay-volume envelope: full quiet-volume influence by 30%,
+     * smoothly reduced to its Room floor by 50%, then held constant. */
+    const float target_output_volume = output_volume_requested
         ? (float)atomic_load_explicit(
             &s_output_volume_q, memory_order_acquire) * 0.000001f
         : 1.0f;
+    const float low_volume_blend = clampf_local(
+        (0.50f - target_output_volume) * 5.0f, 0.0f, 1.0f);
+    const float dynamic_volume_scale = 0.80f + 0.20f * low_volume_blend;
+    const float presence_volume_scale = 0.65f + 0.35f * low_volume_blend;
 
     /*
      * Adaptive Sub Bass follows the normalized AirPlay slider directly.
@@ -3551,12 +3568,14 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     const float target_interaction =
         (character_enabled && character.harmonic_interaction_enabled)
         ? character.harmonic_interaction_pct * 0.01f : 0.0f;
+    /* Character texture follows both programme-band energy and the AirPlay
+     * listening level; Room retains a reduced non-zero floor above 50%. */
     const float target_dynamic =
         (character_enabled && character.dynamic_saturation_enabled)
-        ? character.dynamic_saturation_pct * 0.01f : 0.0f;
+        ? character.dynamic_saturation_pct * 0.01f * dynamic_volume_scale : 0.0f;
     const float target_air_harmonic =
         (character_enabled && diag_detail)
-        ? character.air_pct * 0.01f : 0.0f;
+        ? character.air_pct * 0.01f * presence_volume_scale : 0.0f;
 
     const float warmth_start = cs->warmth;
     const float detail_start = cs->detail;
@@ -3978,8 +3997,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                          * modifiers and their clamp are skipped when OFF. */
                         float harmonic_scale = im_guard;
                         if (dynamic_active) {
+                            /* Soft-knee level law: 2x-x^2 gives more useful
+                             * lift at ordinary/quiet programme levels without
+                             * adding drive at digital silence or above full scale. */
+                            const float dynamic_level_norm =
+                                level_norm * (2.0f - level_norm);
                             harmonic_scale *=
-                                1.0f + current_dynamic_scale * level_norm;
+                                1.0f + current_dynamic_scale * dynamic_level_norm;
                         }
                         if (interaction_for_stage) {
                             const float lower_ms = cs->stage[0].mean_square[ch];
@@ -4118,7 +4142,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
          * lift depends on detector activity and the HF sibling guard.
          * Soft transient decision, optional stereo-linked detection and a
          * low-cost block spectral-flux proxy are independent A/B controls.
-         * Air H2 remains a separate harmonic-generation path.
+         * HF Harmonic Presence remains a separate source-normalized second-order path.
          */
         {
             character_hf_state_t *hf = &s_character_hf_state;
@@ -4401,13 +4425,20 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         const float h2_residual = biquad_process_sample(
                             band_a_power - hf->air_mean_square[ch],
                             &character_filters.hf_air_band, &hf->air_band[ch]);
+                        const float source_envelope = hf->slow_env_a[ch];
                         const float air_gate = clampf_local(
-                            (hf->slow_env_a[ch] - 0.0015f) * 125.0f,
+                            (source_envelope - 0.0015f) * 125.0f,
                             0.0f, 1.0f);
-                        /* HF Air H2 is a separate harmonic generator; give it the same 4x lift. */
-                        const float air_harmonic =
-                            h2_residual * current_air_harmonic * 0.18f *
-                            CHARACTER_HARMONIC_DENSITY_MULTIPLIER * air_gate;
+                        /* Normalize the 2nd-order residual by its own source
+                         * envelope before mixing. This makes the added component
+                         * scale approximately linearly with the programme level,
+                         * instead of collapsing quadratically at quiet levels. */
+                        const float normalized_h2 = h2_residual *
+                            reciprocal_positive_approx(source_envelope + 0.0020f);
+                        const float bounded_h2 = clampf_local(
+                            normalized_h2, -source_envelope, source_envelope);
+                        const float air_harmonic = bounded_h2 *
+                            current_air_harmonic * CHARACTER_HF_PRESENCE_GAIN * air_gate;
                         y += air_harmonic;
                         if (ch == 0) {
                             v8_p3_harmonic_l += air_harmonic;
