@@ -17,6 +17,7 @@ static const char *TAG = "wifi_manager";
 
 #define AP_SSID_PREFIX "ESP-AIRSYNC-"
 #define AP_PASSWORD "espairsync"
+#define WIFI_MAX_STA_DISCONNECTS 6U
 
 static bool s_wifi_connected = false;
 static char s_ip_address[16] = "";
@@ -26,6 +27,9 @@ static esp_netif_t *s_ap_netif = NULL;
 static bool s_ap_mode = false;
 static esp_timer_handle_t s_reconnect_timer = NULL;
 static uint32_t s_reconnect_attempt = 0;
+static uint32_t s_sta_disconnect_count = 0;
+
+static bool start_ap_mode(bool wifi_already_started);
 
 /* Reconnect outside the default event-loop task. */
 static void reconnect_timer_cb(void *arg)
@@ -76,6 +80,8 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED) {
         ESP_LOGI(TAG, "WiFi connected to AP; waiting for DHCP");
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        if (s_ap_mode) return;
+
         wifi_event_sta_disconnected_t *event =
             (wifi_event_sta_disconnected_t *)event_data;
         int reason = event ? event->reason : -1;
@@ -85,6 +91,21 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
 
         s_wifi_connected = false;
         s_ip_address[0] = '\0';
+
+        if (s_sta_disconnect_count < WIFI_MAX_STA_DISCONNECTS)
+            s_sta_disconnect_count++;
+
+        if (s_sta_disconnect_count >= WIFI_MAX_STA_DISCONNECTS) {
+            ESP_LOGE(TAG,
+                     "STA failed %u times; switching to setup AP instead of retrying forever",
+                     (unsigned)s_sta_disconnect_count);
+            if (!start_ap_mode(true)) {
+                ESP_LOGE(TAG, "Could not start fallback AP; STA reconnect will continue");
+                schedule_reconnect();
+            }
+            return;
+        }
+
         schedule_reconnect();
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
@@ -93,6 +114,7 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
             s_wifi_connected = (event->ip_info.ip.addr != 0);
             if (s_wifi_connected) {
                 s_reconnect_attempt = 0;
+                s_sta_disconnect_count = 0;
                 if (s_reconnect_timer) (void)esp_timer_stop(s_reconnect_timer);
                 ESP_LOGI(TAG, "Got IP: %s", s_ip_address);
             }
@@ -158,12 +180,35 @@ static bool load_wifi_credentials(char *ssid, char *password)
     return true;
 }
 
-static void start_ap_mode(void)
+static bool start_ap_mode(bool wifi_already_started)
 {
-    uint8_t mac[6];
+    uint8_t mac[6] = {0};
     char ap_ssid[32];
 
-    esp_wifi_get_mac(WIFI_IF_AP, mac);
+    if (!s_ap_netif) {
+        s_ap_netif = esp_netif_create_default_wifi_ap();
+        if (!s_ap_netif) {
+            ESP_LOGE(TAG, "Failed to create fallback AP network interface");
+            return false;
+        }
+    }
+
+    if (s_reconnect_timer) (void)esp_timer_stop(s_reconnect_timer);
+
+    /* Set this before changing mode so the resulting STA_DISCONNECTED event
+     * cannot schedule another reconnect while AP mode is coming up. */
+    s_ap_mode = true;
+    s_wifi_connected = false;
+    s_ip_address[0] = '\0';
+    s_reconnect_attempt = 0;
+
+    esp_err_t err = esp_wifi_get_mac(WIFI_IF_AP, mac);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Cannot read AP MAC: %s", esp_err_to_name(err));
+        s_ap_mode = false;
+        return false;
+    }
+
     snprintf(ap_ssid, sizeof(ap_ssid), "%s%02X%02X%02X",
              AP_SSID_PREFIX, mac[3], mac[4], mac[5]);
 
@@ -173,7 +218,6 @@ static void start_ap_mode(void)
             .channel = 3,
             .max_connection = 4,
             .authmode = WIFI_AUTH_OPEN,
-            // .authmode = WIFI_AUTH_WPA_WPA2_PSK,
             .pairwise_cipher = WIFI_CIPHER_TYPE_NONE,
             .beacon_interval = 100,
             .pmf_cfg = {
@@ -183,38 +227,42 @@ static void start_ap_mode(void)
         },
     };
 
-    // Copy SSID
-    strncpy((char *)wifi_config.ap.ssid, ap_ssid, sizeof(wifi_config.ap.ssid) - 1);
+    strlcpy((char *)wifi_config.ap.ssid, ap_ssid,
+            sizeof(wifi_config.ap.ssid));
     wifi_config.ap.ssid_len = strlen(ap_ssid);
 
-    // Copy password explicitly
-    // strncpy((char *)wifi_config.ap.password, AP_PASSWORD, sizeof(wifi_config.ap.password) - 1);
-
-    // Set WiFi country code
-    wifi_country_t country = {
+    const wifi_country_t country = {
         .cc = "US",
         .schan = 1,
         .nchan = 11,
         .policy = WIFI_COUNTRY_POLICY_AUTO,
     };
-    ESP_ERROR_CHECK(esp_wifi_set_country(&country));
+    err = esp_wifi_set_country(&country);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Could not set WiFi country: %s", esp_err_to_name(err));
+    }
 
-    ESP_LOGI(TAG, "Starting AP with SSID: '%s' (len=%d), Password: (len=%d)",
-             (char*)wifi_config.ap.ssid, wifi_config.ap.ssid_len,
-             (char*)wifi_config.ap.password, strlen((char*)wifi_config.ap.password));
+    err = esp_wifi_set_mode(WIFI_MODE_AP);
+    if (err == ESP_OK)
+        err = esp_wifi_set_config(WIFI_IF_AP, &wifi_config);
+    if (err == ESP_OK && !wifi_already_started)
+        err = esp_wifi_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to start setup AP: %s", esp_err_to_name(err));
+        s_ap_mode = false;
+        return false;
+    }
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
-    ESP_ERROR_CHECK(esp_wifi_start());
-    esp_wifi_set_ps(WIFI_PS_NONE); // AirPlay realtime, tránh jitter do modem sleep
-
-    s_ap_mode = true;
+    err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (err != ESP_OK)
+        ESP_LOGW(TAG, "Could not disable WiFi power save: %s", esp_err_to_name(err));
 
     ESP_LOGI(TAG, "===========================================");
     ESP_LOGI(TAG, "Started in AP mode, connect to WiFi:");
     ESP_LOGI(TAG, "  SSID: %s", ap_ssid);
     ESP_LOGI(TAG, "  Config page: http://192.168.4.1");
     ESP_LOGI(TAG, "===========================================");
+    return true;
 }
 
 void wifi_manager_init(void)
@@ -257,6 +305,13 @@ void wifi_manager_init(void)
         s_ap_mode = false;
         strlcpy(s_saved_ssid, ssid, sizeof(s_saved_ssid));
         s_sta_netif = esp_netif_create_default_wifi_sta();
+        /* Prepare the setup AP interface now so a failed STA join can fall
+         * back without creating network interfaces inside a WiFi event. */
+        s_ap_netif = esp_netif_create_default_wifi_ap();
+        if (!s_sta_netif || !s_ap_netif) {
+            ESP_LOGE(TAG, "Failed to create STA/AP network interfaces");
+            return;
+        }
 
         esp_timer_create_args_t timer_args = {
             .callback = reconnect_timer_cb,
@@ -290,7 +345,8 @@ void wifi_manager_init(void)
 
     if (!have_credentials) {
         ESP_LOGI(TAG, "No credentials found, starting AP mode");
-        start_ap_mode();
+        if (!start_ap_mode(false))
+            ESP_LOGE(TAG, "Initial setup AP failed to start");
     } else {
         ESP_LOGI(TAG, "Credentials found, connecting to WiFi: %s", ssid);
 
