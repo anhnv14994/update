@@ -39,3 +39,12 @@
 - V7.2 documented the Character voicing/real-time guardrails and Sample Slip + Crossfade preference.
 - V8 documented P1/P2/P3 harmonic-control contracts, neutral/bypass behavior, preset/NVS compatibility, and the need for device validation.
 - The exported ABL-lite patch is archival; the integrated source under components/abl_lite is authoritative.
+
+
+## V8.5.1 stability and profile persistence
+- Keep `v8.5-rtp-recovery` as the protected stable baseline; V8.5.1 changes are isolated to its development branch.
+- Character Profile A (Nearfield), B (Room), and Custom have a persistent active identity. Nearfield and Room snapshots are stored independently in NVS keys `char_near` and `char_room`; active identity is `char_active`.
+- Character/HF/V8/Adaptive Sub Bass/Spatial edits auto-save to the currently selected A/B snapshot. PEQ Sound Presets remain separately saved by `Save preset`; Reset preset must not delete Character profile snapshots.
+- Wi-Fi failure fallback, OTA receive abort/size checks, ESP32-S3 I2S GPIO validation, delayed OTA confirmation, and chunked web-log reads are part of the V8.5.1 stability hardening.
+- RAOP/HTTP malformed-request guards are also part of V8.5.1. Do not modify RTP recovery, I2S output signal flow, PEQ coefficients, or the real-time PCM pipeline while addressing these reliability issues.
+- Verification status must distinguish source review, ESP-IDF build, host ASan/fuzz tests, target flash, and on-device playback. None should be implied by another.
