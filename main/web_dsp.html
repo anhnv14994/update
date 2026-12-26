@@ -159,7 +159,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <span class="section-kicker">4 sound profiles</span>
     </div>
     <div class="presets" id="presets"></div>
-    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain và thiết lập DSP nền. Character Profile A · Nearfield và B · Room lưu riêng Character, HF A/B, HF Harmonic Presence, V8, Adaptive Sub Bass và Stereo Spatial; mọi chỉnh sửa được tự lưu vào profile đang chọn. Nhấn <strong>Save preset</strong> để ghi PEQ/preset chung; Reset preset chỉ khôi phục preset đó, không xóa hai Character Profile.</div>
+    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain và thiết lập DSP nền. DSP OFF chỉ bypass PEQ/Character/HF trong DSP engine; HPF bảo vệ 30 Hz, Adaptive Sub Bass nếu bật, master trim, Stereo Spatial và tầng bảo vệ đầu ra vẫn có thể hoạt động. Character Profile A · Nearfield và B · Room lưu riêng Character, HF A/B, HF Harmonic Presence, V8, Adaptive Sub Bass và Stereo Spatial; mọi chỉnh sửa được tự lưu vào profile đang chọn. Nhấn <strong>Save preset</strong> để ghi PEQ/preset chung; Reset preset chỉ khôi phục preset đó, không xóa hai Character Profile.</div>
 
   </div>
 
@@ -679,7 +679,7 @@ function initHelpUI(){
   });
 
   bindHelp(document.querySelector(".toggle-label"),
-    "DSP ON: chạy toàn bộ chuỗi xử lý âm thanh. DSP OFF: bypass DSP. Trạng thái được lưu cùng preset khi nhấn Save preset.");
+    "DSP ON: chạy PEQ + Character + HF A/B/Presence. DSP OFF: bỏ qua các khối này, nhưng vẫn giữ HPF bảo vệ 30 Hz, Adaptive Sub Bass nếu đang bật và master trim. Stereo Spatial chạy riêng phía sau DSP nên vẫn theo công tắc Spatial; tầng limiter/ABL và volume cuối vẫn hoạt động. Trạng thái DSP được lưu cùng preset khi nhấn Save preset.");
 
   document.addEventListener("click", event => {
     const trigger = event.target.closest("[data-help]");
@@ -2209,7 +2209,7 @@ document
         setStatus(
           e.target.checked
           ? "DSP ON"
-          : "DSP OFF (bypass)"
+          : "DSP OFF (PEQ/Character/HF bypass)"
         );
 
       }catch(err){
