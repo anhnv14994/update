@@ -111,7 +111,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 .peq-selected-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .peq-selected-name{font-size:11px;font-weight:750;color:var(--text)}
 .peq-selected-meta{font-size:10px;color:var(--muted)}
-.peq-edit-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.peq-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .peq-edit-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .peq-edit-field{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--muted-2);font-size:9px;letter-spacing:.5px;text-transform:uppercase}
 .peq-edit-field input{width:100%;min-width:0;padding:9px 7px!important;text-align:center;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
@@ -196,21 +196,21 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
 
     <div class="section-head">
-      <span class="help-title" role="button" tabindex="0" data-help="Tube Warm ưu tiên độ dày và body của vocal; British Natural nhẹ hơn, giữ articulation và độ thoáng. Đây là hai profile màu âm của Analog Character, độc lập với preset âm thanh phía trên.">Character Profile</span>
-      <span class="section-kicker">Tube · British</span>
+      <span class="help-title" role="button" tabindex="0" data-help="Nearfield B&O dành cho khoảng nghe 60–80 cm: center chắc, vocal gần, sạch và mượt. Room B&O dành cho nghe trong phòng: đầy đặn hơn, âm trường mở tự nhiên nhưng vẫn giữ bass tập trung. Hai profile dùng chung preset PEQ nền.">Character Profile</span>
+      <span class="section-kicker">Nearfield · Room</span>
     </div>
     <div class="presets" id="characterProfiles">
-      <div class="preset-btn" id="characterTube">
+      <div class="preset-btn" id="characterNearfield">
         <span class="dot"></span>
-        <span class="preset-name">A · TUBE WARM</span>
+        <span class="preset-name">A · NEARFIELD B&O</span>
       </div>
-      <div class="preset-btn" id="characterBritish">
+      <div class="preset-btn" id="characterRoom">
         <span class="dot"></span>
-        <span class="preset-name">B · BRITISH NATURAL</span>
+        <span class="preset-name">B · ROOM B&O</span>
       </div>
     </div>
 
-    <div class="profile-note">H2/H3 Density cố định 4× đã tích hợp vào Warmth (H2), Detail (H3) và Drive; không còn cụm chỉnh Density A/B riêng. Stage 1, Stage 2 và các đường Warmth/Detail/Drive luôn hoạt động, không có công tắc bypass. HF A/B dùng transient coefficient ×4 nhưng không tạo H2/H3 và không làm tăng H/D. Tube/British nạp đồng bộ Character, Harmonic Interaction, Dynamic Saturation, HF A/B, HF Air H2 và Adaptive Sub Bass. Chỉnh tay sẽ chuyển profile sang <strong>Custom</strong>; nhấn <strong>Save preset</strong> để lưu.</div>
+    <div class="profile-note">Hai profile B&O dùng PEQ làm nền, Character chỉ thêm harmonic rất nhẹ. <strong>A · Nearfield 60–80 cm:</strong> Warmth 12%, Detail 5%, Drive 6%; Interaction 5%, Dynamic Saturation OFF, HF A 10%, HF B/Air H2 OFF, Adaptive Bass tối đa 1 dB, Spatial OFF để giữ center chắc. <strong>B · Room:</strong> Warmth 24%, Detail 10%, Drive 6%; Interaction 10%, Dynamic Saturation OFF, HF A 25%, HF B/Air H2 OFF, Adaptive Bass tối đa 2 dB; Spatial Natural chỉ nâng nhẹ dải Side, không decorrelate pha. Preset PEQ vẫn độc lập; chỉnh tay chuyển sang <strong>Custom</strong>. Nhấn <strong>Save preset</strong> để lưu.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -283,9 +283,9 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 
 
     <div class="exciter-note">
-      <strong>A — Tube Warm:</strong> tăng body và độ dày vocal, H2 trội hơn.<br>
-      <strong>B — British Natural:</strong> nhẹ hơn, giữ độ thoáng và articulation.<br>
-      Hai modifier mới mặc định OFF; bật từng mục để A/B độc lập. Thay đổi áp dụng realtime,
+      <strong>A — Nearfield B&O:</strong> vocal gần, body vừa đủ, center ổn định và treble mượt.<br>
+      <strong>B — Room B&O:</strong> đầy đặn hơn, âm trường tự nhiên rộng hơn, bass vẫn tập trung.<br>
+      Dynamic Saturation và HF Air H2 mặc định OFF; thay đổi áp dụng realtime,
       nhấn <strong>Save preset</strong> để lưu vào NVS.
     </div>
 
@@ -375,7 +375,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <!-- V8 ANALOG CHARACTER CONTROLS -->
     <div class="character-diag" id="characterV8">
       <div class="character-diag-title">V8 · Adaptive Harmonic Control</div>
-      <div class="peq-subtitle">Tube tự bật P1/P2 mức 2 (40%); British tự bật P1/P2 mức 3 (60%). P3 giữ OFF đến khi đo harmonic baseline bằng Meter. Chỉnh tay AHC sẽ chuyển Character sang Custom. Nhấn Save preset để lưu cấu hình riêng cho preset đang dùng.</div>
+      <div class="peq-subtitle">Nearfield bật P1/P2 ở mức nhẹ 30/35%; Room dùng 40/45% để kiểm soát harmonic tăng khi nghe lấp đầy phòng. P3 luôn OFF cho đến khi có baseline đo trên thiết bị. Đây là nhánh giảm residual H2/H3 của Character, không tạo harmonic mới. Nhấn Save preset để lưu theo preset.</div>
 
       <div class="band">
         <div class="row-label"><span>P1 · Dynamic Harmonic Control</span><b id="v8P1StrengthVal">OFF</b></div>
@@ -1701,8 +1701,8 @@ function renderCharacter(){
   renderCharacterLevel(characterLevelSpecs.characterHfBStrength, c.hf_b_strength_pct);
 
   const mode = Number(c.mode ?? 0);
-  document.getElementById("characterTube").classList.toggle("active", mode === 1);
-  document.getElementById("characterBritish").classList.toggle("active", mode === 2);
+  document.getElementById("characterNearfield").classList.toggle("active", mode === 1);
+  document.getElementById("characterRoom").classList.toggle("active", mode === 2);
 }
 
 async function selectCharacterProfile(mode){
@@ -1712,17 +1712,18 @@ async function selectCharacterProfile(mode){
     renderCharacter();
     renderCharacterV8();
     syncCharacterV8MeterPolling();
+    renderSpatial();
     setStatus(mode === 1
-      ? "Tube Warm · V8 Adaptive Harmonic nạp mức Tube"
-      : "British Natural · V8 Adaptive Harmonic nạp mức British");
+      ? "Nearfield B&O · tối ưu nghe gần 60–80 cm"
+      : "Room B&O · âm trường mở tự nhiên");
   }catch(err){
     console.error(err);
     setStatus("Không thể đổi Character / V8 profile");
   }
 }
 
-document.getElementById("characterTube").addEventListener("click", () => selectCharacterProfile(1));
-document.getElementById("characterBritish").addEventListener("click", () => selectCharacterProfile(2));
+document.getElementById("characterNearfield").addEventListener("click", () => selectCharacterProfile(1));
+document.getElementById("characterRoom").addEventListener("click", () => selectCharacterProfile(2));
 
 document.getElementById("characterEnabled").addEventListener("change", async e => {
   try{
