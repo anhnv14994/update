@@ -54,6 +54,30 @@ typedef struct {
     uint8_t spectral_flux_enabled;
 } dsp_hf_v2_options_blob_t;
 
+#define DSP_CHARACTER_PROFILE_MAGIC   0x43505246U /* "CPRF" */
+#define DSP_CHARACTER_PROFILE_VERSION 1U
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t mode;
+    dsp_character_t character;
+    uint8_t hf_a_enabled;
+    uint8_t hf_b_enabled;
+    uint8_t hf_a_strength_pct;
+    uint8_t hf_b_strength_pct;
+    dsp_character_hf_v2_t hf_v2;
+    uint8_t dynamic_loudness_enabled;
+    uint8_t dynamic_bass_max_db;
+    uint8_t spatial_mode;
+    uint8_t enable_width_eq;
+    uint8_t enable_decorrelator;
+    dsp_character_v8_config_t v8;
+    uint8_t p3_meter_enabled;
+    uint8_t dynamic_reference_spl_db;
+    uint32_t dynamic_reference_gain_q;
+} dsp_character_profile_blob_t;
+
 static const dsp_character_hf_v2_t DSP_HF_V2_DEFAULTS = {
     .soft_decision_enabled = true,
     .stereo_link_enabled = false,
@@ -1161,6 +1185,255 @@ static esp_err_t save_preset_options(dsp_preset_id_t id)
                  blob.character_stage_mask, blob.character_feature_mask);
     }
     return err;
+}
+
+/* Character profiles are independent of PEQ preset snapshots. Every
+ * profile keeps its own Character/HF/V8/Sub Bass/Spatial state in NVS. */
+static const char *character_profile_key(dsp_character_mode_t mode)
+{
+    if (mode == DSP_CHARACTER_NEARFIELD) return "char_near";
+    if (mode == DSP_CHARACTER_ROOM) return "char_room";
+    return NULL;
+}
+
+static bool character_profile_blob_valid(
+    const dsp_character_profile_blob_t *blob,
+    dsp_character_mode_t expected_mode)
+{
+    if (!blob ||
+        blob->magic != DSP_CHARACTER_PROFILE_MAGIC ||
+        blob->version != DSP_CHARACTER_PROFILE_VERSION ||
+        blob->mode != (uint8_t)expected_mode ||
+        blob->character.mode != expected_mode ||
+        blob->hf_a_enabled > 1U || blob->hf_b_enabled > 1U ||
+        blob->hf_a_strength_pct > 100U || blob->hf_b_strength_pct > 100U ||
+        blob->hf_v2.soft_decision_enabled > 1 ||
+        blob->hf_v2.stereo_link_enabled > 1 ||
+        blob->hf_v2.spectral_flux_enabled > 1 ||
+        blob->dynamic_loudness_enabled > 1U ||
+        blob->dynamic_bass_max_db > 5U ||
+        blob->spatial_mode > STEREO_SPATIAL_MODE_WIDE ||
+        blob->enable_width_eq > 1U || blob->enable_decorrelator > 1U ||
+        blob->v8.p1_strength_pct > 100U ||
+        blob->v8.p2_strength_pct > 100U ||
+        blob->v8.p3_budget_pct < 5U || blob->v8.p3_budget_pct > 80U ||
+        blob->v8.p3_max_reduction_pct > 50U ||
+        blob->p3_meter_enabled > 1U ||
+        (blob->dynamic_reference_spl_db != 0U &&
+         (blob->dynamic_reference_spl_db < 35U ||
+          blob->dynamic_reference_spl_db > 80U)) ||
+        blob->dynamic_reference_gain_q < 1000U ||
+        blob->dynamic_reference_gain_q > 2000000U)
+        return false;
+
+    const dsp_character_t *ch = &blob->character;
+    const float values[] = {
+        ch->warmth_pct, ch->detail_pct, ch->drive_pct,
+        ch->softness_pct, ch->air_pct, ch->memory_pct, ch->spectral_pct,
+        ch->harmonic_interaction_pct, ch->dynamic_saturation_pct
+    };
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+        if (!isfinite(values[i]) || values[i] < 0.0f || values[i] > 100.0f)
+            return false;
+    }
+    return true;
+}
+
+static esp_err_t load_character_profile(
+    dsp_character_mode_t mode,
+    dsp_character_profile_blob_t *blob)
+{
+    const char *key = character_profile_key(mode);
+    if (!key || !blob)
+        return ESP_ERR_INVALID_ARG;
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
+    if (err != ESP_OK)
+        return err;
+
+    size_t len = 0U;
+    err = nvs_get_blob(nvs, key, NULL, &len);
+    if (err == ESP_OK && len != sizeof(*blob))
+        err = ESP_ERR_INVALID_SIZE;
+    if (err == ESP_OK) {
+        size_t read_len = sizeof(*blob);
+        err = nvs_get_blob(nvs, key, blob, &read_len);
+        if (err == ESP_OK && read_len != sizeof(*blob))
+            err = ESP_ERR_INVALID_SIZE;
+    }
+    nvs_close(nvs);
+
+    if (err != ESP_OK)
+        return err;
+    return character_profile_blob_valid(blob, mode)
+        ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
+
+static esp_err_t save_character_profile(dsp_character_mode_t mode)
+{
+    const char *key = character_profile_key(mode);
+    if (!key)
+        return ESP_ERR_INVALID_ARG;
+
+    dsp_character_profile_blob_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = DSP_CHARACTER_PROFILE_MAGIC;
+    blob.version = DSP_CHARACTER_PROFILE_VERSION;
+    blob.mode = (uint8_t)mode;
+
+    esp_err_t err = dsp_engine_get_character(&blob.character);
+    if (err != ESP_OK)
+        return err;
+    if (blob.character.mode != mode)
+        return ESP_ERR_INVALID_STATE;
+
+    bool hf_a = false, hf_b = false;
+    err = dsp_engine_get_character_hf(
+        &hf_a, &hf_b, &blob.hf_a_strength_pct, &blob.hf_b_strength_pct);
+    if (err != ESP_OK) return err;
+    blob.hf_a_enabled = hf_a ? 1U : 0U;
+    blob.hf_b_enabled = hf_b ? 1U : 0U;
+
+    err = dsp_engine_get_character_hf_v2(&blob.hf_v2);
+    if (err != ESP_OK) return err;
+
+    blob.dynamic_loudness_enabled =
+        dsp_engine_get_dynamic_loudness() ? 1U : 0U;
+    blob.dynamic_bass_max_db = dsp_engine_get_dynamic_bass_max_db();
+
+    if (g_stereo_ctx) {
+        stereo_spatial_config_t spatial;
+        stereo_spatial_get_config(g_stereo_ctx, &spatial);
+        blob.spatial_mode = (uint8_t)spatial.mode;
+        blob.enable_width_eq = spatial.enable_width_eq ? 1U : 0U;
+        blob.enable_decorrelator = spatial.enable_decorrelator ? 1U : 0U;
+    } else {
+        blob.spatial_mode = (mode == DSP_CHARACTER_ROOM)
+            ? STEREO_SPATIAL_MODE_NATURAL : STEREO_SPATIAL_MODE_OFF;
+        blob.enable_width_eq = (mode == DSP_CHARACTER_ROOM) ? 1U : 0U;
+        blob.enable_decorrelator = 0U;
+    }
+
+    err = dsp_engine_get_character_v8_config(&blob.v8);
+    if (err != ESP_OK) return err;
+
+    dsp_character_v8_p3_metrics_t p3_metrics;
+    err = dsp_engine_get_character_v8_p3_metrics(&p3_metrics);
+    if (err != ESP_OK) return err;
+    blob.p3_meter_enabled = p3_metrics.enabled ? 1U : 0U;
+
+    float reference_gain = 0.5f;
+    dsp_engine_get_dynamic_loudness_calibration(
+        &blob.dynamic_reference_spl_db, &reference_gain);
+    blob.dynamic_reference_gain_q =
+        (uint32_t)(reference_gain * 1000000.0f + 0.5f);
+
+    if (!character_profile_blob_valid(&blob, mode))
+        return ESP_ERR_INVALID_ARG;
+
+    nvs_handle_t nvs;
+    err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK)
+        return err;
+    err = nvs_set_blob(nvs, key, &blob, sizeof(blob));
+    if (err == ESP_OK)
+        err = nvs_commit(nvs);
+    nvs_close(nvs);
+
+    if (err == ESP_OK)
+        ESP_LOGI(TAG, "Character profile %s saved independently",
+                 mode == DSP_CHARACTER_NEARFIELD ? "Nearfield" : "Room");
+    return err;
+}
+
+static esp_err_t save_active_character_profile(void)
+{
+    dsp_character_t character;
+    esp_err_t err = dsp_engine_get_character(&character);
+    if (err != ESP_OK)
+        return err;
+    if (character.mode != DSP_CHARACTER_NEARFIELD &&
+        character.mode != DSP_CHARACTER_ROOM)
+        return ESP_OK;
+    return save_character_profile(character.mode);
+}
+
+static esp_err_t apply_character_profile_blob(
+    const dsp_character_profile_blob_t *blob)
+{
+    if (!blob)
+        return ESP_ERR_INVALID_ARG;
+
+    esp_err_t err = dsp_engine_set_character(&blob->character);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_character_hf(
+        blob->hf_a_enabled != 0U, blob->hf_b_enabled != 0U,
+        blob->hf_a_strength_pct, blob->hf_b_strength_pct);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_character_hf_v2(&blob->hf_v2);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_dynamic_loudness(
+        blob->dynamic_loudness_enabled != 0U);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_dynamic_bass_max_db(blob->dynamic_bass_max_db);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_dynamic_loudness_calibration(
+        blob->dynamic_reference_spl_db,
+        (float)blob->dynamic_reference_gain_q * 0.000001f);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_character_v8_config(&blob->v8);
+    if (err != ESP_OK) return err;
+
+    err = dsp_engine_set_character_v8_p3_meter(
+        blob->p3_meter_enabled != 0U);
+    if (err != ESP_OK) return err;
+
+    if (g_stereo_ctx) {
+        const stereo_spatial_config_t spatial = {
+            .mode = (stereo_spatial_mode_t)blob->spatial_mode,
+            .enable_width_eq = blob->enable_width_eq != 0U,
+            .enable_decorrelator = blob->enable_decorrelator != 0U
+        };
+        stereo_spatial_set_config(g_stereo_ctx, &spatial);
+    }
+
+    return ESP_OK;
+}
+
+/* Restore a stored profile after a preset change/boot. On the first use of
+ * an existing profile, seed its independent record from the current config. */
+static esp_err_t load_active_character_profile_or_seed(void)
+{
+    dsp_character_t character;
+    esp_err_t err = dsp_engine_get_character(&character);
+    if (err != ESP_OK)
+        return err;
+    if (character.mode != DSP_CHARACTER_NEARFIELD &&
+        character.mode != DSP_CHARACTER_ROOM)
+        return ESP_OK;
+
+    dsp_character_profile_blob_t blob;
+    err = load_character_profile(character.mode, &blob);
+    if (err == ESP_OK)
+        return apply_character_profile_blob(&blob);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        esp_err_t save_err = save_character_profile(character.mode);
+        if (save_err != ESP_OK)
+            ESP_LOGW(TAG, "Could not seed Character profile snapshot: %s",
+                     esp_err_to_name(save_err));
+        return ESP_OK;
+    }
+
+    ESP_LOGW(TAG, "Character profile snapshot invalid/unreadable; preserving it and keeping preset state in RAM (%s)",
+             esp_err_to_name(err));
+    return ESP_OK;
 }
 
 static esp_err_t reset_preset_options(dsp_preset_id_t id)
