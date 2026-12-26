@@ -74,14 +74,14 @@ static void character_v8_defaults_for_mode(
     config->p3_max_reduction_pct = 0U;
     if (mode == DSP_CHARACTER_NEARFIELD) {
         config->p1_enabled = true;
-        config->p1_strength_pct = 30U;
+        config->p1_strength_pct = 20U;
         config->p2_enabled = true;
-        config->p2_strength_pct = 35U;
+        config->p2_strength_pct = 20U;
     } else if (mode == DSP_CHARACTER_ROOM) {
         config->p1_enabled = true;
         config->p1_strength_pct = 40U;
         config->p2_enabled = true;
-        config->p2_strength_pct = 45U;
+        config->p2_strength_pct = 40U;
     } else {
         config->p1_strength_pct = 40U;
         config->p2_strength_pct = 40U;
