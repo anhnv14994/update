@@ -641,8 +641,8 @@ static inline void character_calculate_gain_coeffs(
     out->h3_gain[0] = 0.0f;
     /*
      * Keep H3 referenced to Stage-2 H2 rather than using a fixed absolute gain.
-     * Detail shapes H3 from 0 up to -10 dB relative to H2; factory profiles
-     * land around -15 dB (Tube) and -13.7 dB (British) at their default settings.
+     * Detail shapes H3 from 0 up to -10 dB relative to H2; the new low-drive
+     * profiles keep H3 around -16.5 dB (Nearfield) and -15 dB (Room).
      */
     const float h3_detail_curve = sqrtf(sqrtf(detail));
     out->h3_gain[1] =
@@ -1311,7 +1311,7 @@ static void log_character_switch_boot_state(bool dsp_enabled,
 static bool character_config_valid(const dsp_character_t *c)
 {
     if (!c || c->mode < DSP_CHARACTER_CUSTOM ||
-        c->mode > DSP_CHARACTER_BRITISH)
+        c->mode > DSP_CHARACTER_ROOM)
         return false;
     if (!isfinite(c->warmth_pct) || !isfinite(c->detail_pct) ||
         !isfinite(c->drive_pct) || !isfinite(c->softness_pct) ||
@@ -1343,14 +1343,22 @@ static void character_profile_defaults(dsp_character_mode_t mode,
     out->enabled = true;
     out->mode = mode;
 
-    if (mode == DSP_CHARACTER_TUBE) {
-        out->warmth_pct = 50.0f;
-        out->detail_pct = 10.0f;
-        out->drive_pct = 26.0f;
+    if (mode == DSP_CHARACTER_NEARFIELD) {
+        /* Nearfield 60–80 cm: restrained body and very low harmonic density. */
+        out->warmth_pct = 12.0f;
+        out->detail_pct = 5.0f;
+        out->drive_pct = 6.0f;
+        out->harmonic_interaction_enabled = true;
+        out->harmonic_interaction_pct = 5.0f;
+        out->dynamic_saturation_enabled = false;
     } else {
-        out->warmth_pct = 36.0f;
-        out->detail_pct = 15.0f;
-        out->drive_pct = 18.0f;
+        /* Room: slightly fuller voicing without increasing Drive. */
+        out->warmth_pct = 24.0f;
+        out->detail_pct = 10.0f;
+        out->drive_pct = 6.0f;
+        out->harmonic_interaction_enabled = true;
+        out->harmonic_interaction_pct = 10.0f;
+        out->dynamic_saturation_enabled = false;
     }
 }
 
@@ -2641,7 +2649,7 @@ esp_err_t dsp_engine_get_character(dsp_character_t *out)
 
 esp_err_t dsp_engine_set_character_profile(dsp_character_mode_t mode)
 {
-    if (mode != DSP_CHARACTER_TUBE && mode != DSP_CHARACTER_BRITISH)
+    if (mode != DSP_CHARACTER_NEARFIELD && mode != DSP_CHARACTER_ROOM)
         return ESP_ERR_INVALID_ARG;
 
     dsp_character_t next;
