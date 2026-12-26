@@ -3405,16 +3405,22 @@ static esp_err_t api_reset_handler(
 
 
     const bool active_target = (target == dsp_engine_get_active_preset());
-    if (active_target)
+    esp_err_t err = ESP_OK;
+
+    /* Preserve the active A/B snapshot before a reset overwrites the runtime
+     * Character values that the profile currently supplies. */
+    if (active_target) {
+        err = save_active_character_profile();
+        if (err != ESP_OK)
+            return send_error_json(req, 500, "cannot save active Character profile before reset");
         begin_audio_config_transition();
+    }
 
-    esp_err_t err =
-        dsp_engine_reset_preset(
-            target
-        );
-
+    err = dsp_engine_reset_preset(target);
     if (err == ESP_OK)
         err = reset_preset_options(target);
+    if (err == ESP_OK && active_target)
+        err = load_active_character_profile_or_seed();
 
     if (active_target)
         end_audio_config_transition();
