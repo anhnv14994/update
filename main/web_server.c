@@ -296,6 +296,14 @@ static esp_err_t update_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No OTA partition");
         return ESP_FAIL;
     }
+    if (req->content_len <= 0 ||
+        (size_t)req->content_len > update_partition->size) {
+        ESP_LOGW(TAG, "Rejected OTA image size: %d (partition=%u)",
+                 (int)req->content_len, (unsigned)update_partition->size);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "Empty image or image exceeds OTA partition");
+        return ESP_FAIL;
+    }
 
     ESP_LOGI(TAG, "Writing OTA update to partition: %s", update_partition->label);
 
@@ -314,22 +322,39 @@ static esp_err_t update_handler(httpd_req_t *req)
     }
 
     int remaining = req->content_len;
+    unsigned timeout_count = 0U;
     ESP_LOGI(TAG, "OTA update size: %d bytes", remaining);
 
     while (remaining > 0) {
         int recv_len = httpd_req_recv(req, buf, remaining < 1024 ? remaining : 1024);
         if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
-            continue;
+            if (++timeout_count <= 12U)
+                continue;
+            ESP_LOGE(TAG, "OTA receive timed out repeatedly; aborting update");
+            free(buf);
+            esp_ota_abort(ota_handle);
+            httpd_resp_send_408(req);
+            return ESP_FAIL;
+        }
+        if (recv_len == 0) {
+            ESP_LOGW(TAG, "OTA client disconnected before upload completed (%d bytes missing)",
+                     remaining);
+            free(buf);
+            esp_ota_abort(ota_handle);
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                "Upload connection closed before image completed");
+            return ESP_FAIL;
         }
         if (recv_len < 0) {
-            ESP_LOGE(TAG, "OTA receive error");
+            ESP_LOGE(TAG, "OTA receive error: %d", recv_len);
             free(buf);
             esp_ota_abort(ota_handle);
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Receive error");
             return ESP_FAIL;
         }
+        timeout_count = 0U;
 
-        err = esp_ota_write(ota_handle, buf, recv_len);
+        err = esp_ota_write(ota_handle, buf, (size_t)recv_len);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_ota_write failed: %s", esp_err_to_name(err));
             free(buf);
