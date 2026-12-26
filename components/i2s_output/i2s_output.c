@@ -14,6 +14,29 @@
 
 static const char *TAG = "i2s_output";
 
+static bool i2s_output_pin_allowed(int pin)
+{
+    switch (pin) {
+        case 1: case 2:
+        case 4: case 5: case 6: case 7: case 8:
+        case 9: case 10: case 11:
+        case 13: case 14: case 15: case 16: case 17: case 18:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool i2s_output_pin_map_valid(int bck_pin, int ws_pin, int dout_pin)
+{
+    return i2s_output_pin_allowed(bck_pin) &&
+           i2s_output_pin_allowed(ws_pin) &&
+           i2s_output_pin_allowed(dout_pin) &&
+           bck_pin != ws_pin &&
+           bck_pin != dout_pin &&
+           ws_pin != dout_pin;
+}
+
 #define I2S_VOLUME_BUFFER_SAMPLES 1024U /* 512 stereo frames / 4096 bytes */
 #define I2S_VOLUME_RAMP_ALPHA       0.002830453811f /* 8 ms at 44.1 kHz, once per frame */
 #define I2S_TRANSITION_RAMP_SAMPLES 441U /* 10 ms at 44.1 kHz */
@@ -159,6 +182,14 @@ void i2s_output_request_fade_in(void)
 void i2s_output_init(int bck_pin, int ws_pin, int dout_pin)
 {
     esp_err_t ret;
+
+    if (!i2s_output_pin_map_valid(bck_pin, ws_pin, dout_pin)) {
+        ESP_LOGE(TAG,
+                 "Rejected unsafe I2S pin map: BCK=%d WS=%d DOUT=%d; DAC remains muted",
+                 bck_pin, ws_pin, dout_pin);
+        i2s_output_soft_mute(true);
+        return;
+    }
 
     current_volume = 0.05f;
     current_transition_gain = 1.0f;
