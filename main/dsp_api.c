@@ -529,7 +529,7 @@ static void apply_legacy_character(void)
     dsp_character_t factory = { .mode = DSP_CHARACTER_CUSTOM };
     dsp_character_t migrated = s_legacy_character_valid
         ? s_legacy_character : factory;
-    /* air_pct was a legacy V4 field; only V6 reuses it for HF H2. */
+    /* air_pct is reserved in the older layouts; HF Presence defaults OFF on migration. */
     migrated.air_pct = 0.0f;
 
     if (dsp_engine_set_character(&migrated) != ESP_OK)
@@ -654,7 +654,7 @@ static esp_err_t apply_v2_preset_options(
     }
 
     dsp_character_t migrated_character = old->character;
-    migrated_character.air_pct = 0.0f; /* Reserved legacy Air control; V6 HF Air starts OFF. */
+    migrated_character.air_pct = 0.0f; /* Legacy V4 field; HF Presence starts OFF. */
     esp_err_t err = dsp_engine_set_character(&migrated_character);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d V2 Character invalid; using defaults", (int)id);
@@ -735,7 +735,7 @@ static esp_err_t apply_v3_preset_options(
     }
 
     dsp_character_t migrated_character = old->character;
-    migrated_character.air_pct = 0.0f; /* Prevent old V4 Air setting becoming HF H2. */
+    migrated_character.air_pct = 0.0f; /* Prevent an old reserved field becoming HF Presence. */
     esp_err_t err = dsp_engine_set_character(&migrated_character);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d V3 Character invalid; using defaults", (int)id);
@@ -828,7 +828,7 @@ static esp_err_t apply_v5_preset_options(
     }
 
     dsp_character_t migrated_character = old->character;
-    migrated_character.air_pct = 0.0f; /* V5 did not have the V6 HF Air control. */
+    migrated_character.air_pct = 0.0f; /* V5 did not have the HF Presence control. */
     esp_err_t err = dsp_engine_set_character(&migrated_character);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Preset %d V5 Character invalid; using defaults", (int)id);
