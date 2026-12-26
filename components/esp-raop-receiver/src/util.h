@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <netinet/in.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
@@ -48,7 +49,7 @@ char *strlwr(char *str);
 char *strextract(char *s1, char *beg, char *end);
 
 // HTTP utilities
-bool http_parse(int sock, char *method, key_data_t *rkd, char **body, int *len);
+bool http_parse(int sock, char *method, size_t method_capacity, key_data_t *rkd, char **body, int *len);
 char *http_send(int sock, char *method, key_data_t *rkd);
 
 // Key-data utilities
