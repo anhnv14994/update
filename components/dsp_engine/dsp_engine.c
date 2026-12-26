@@ -4174,10 +4174,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 }
                             }
                         } else {
-                            h2_component = even_gain * (band_power - mean_square);
-                            h3_component = odd_gain *
-                                (band_power * band - 1.5f * mean_square * band);
-                            residual = h2_component + h3_component;
+                            residual = even_gain * (band_power - mean_square) +
+                                odd_gain * (band_power * band - 1.5f * mean_square * band);
+                            if (v8_p3_meter_enabled) {
+                                h2_component = even_gain * (band_power - mean_square);
+                                h3_component = odd_gain *
+                                    (band_power * band - 1.5f * mean_square * band);
+                            }
                             ss->adaa_valid[ch] = true;
                         }
                         ss->prev_x[ch] = band;
@@ -4187,10 +4190,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         ss->prev_mean_square[ch] = mean_square;
 #else
                         /* Direct polynomial: lower CPU; negligible alias delta in offline tests. */
-                        h2_component = even_gain * (band_power - mean_square);
-                        h3_component = odd_gain *
-                            (band_power * band - 1.5f * mean_square * band);
-                        residual = h2_component + h3_component;
+                        residual = even_gain * (band_power - mean_square) +
+                            odd_gain * (band_power * band - 1.5f * mean_square * band);
+                        if (v8_p3_meter_enabled) {
+                            h2_component = even_gain * (band_power - mean_square);
+                            h3_component = odd_gain *
+                                (band_power * band - 1.5f * mean_square * band);
+                        }
 #endif
 
                         if (v8_p3_meter_enabled) {
