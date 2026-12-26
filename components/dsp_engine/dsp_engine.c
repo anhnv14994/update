@@ -291,8 +291,6 @@ typedef struct {
     float v8_p3_hf_air_source_env;
     float v8_p3_hf_pre_character_source_env;
     float v8_p3_hf_character_component_env;
-    float h2_density_scale;
-    float h3_density_scale;
     float v8_p3_inband_dry_env;
     float v8_p3_inband_harmonic_env;
     float v8_p3_gain;
@@ -314,8 +312,6 @@ static character_filter_coef_t s_character_filters;
 static character_state_t s_character_state = {
     .sag_gain = 1.0f,
     .v8_p3_gain = 1.0f,
-    .h2_density_scale = 4.0f,
-    .h3_density_scale = 4.0f,
 };
 static biquad_state_t s_character_residual_hpf[2][2]; /* [L/R][section] */
 /* Meter-only per-stage residual filters preserve attribution without changing
@@ -433,10 +429,8 @@ static _Atomic uint32_t s_character_v8_p2_strength_pct = 50U;
 static _Atomic bool s_character_v8_p3_enabled = false;
 static _Atomic uint32_t s_character_v8_p3_budget_pct = 25U;
 static _Atomic uint32_t s_character_v8_p3_max_reduction_pct = 30U;
+#define CHARACTER_HARMONIC_DENSITY_MULTIPLIER 4.0f
 #define CHARACTER_HARMONIC_DENSITY_X100 400U
-/* V8.6 diagnostic sweep controls: process-local only, reset to 4x at boot. */
-static _Atomic uint32_t s_character_h2_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
-static _Atomic uint32_t s_character_h3_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
 static _Atomic uint32_t s_character_v8_meter_generation = 0U;
 static uint32_t s_character_v8_meter_generation_seen = UINT32_MAX;
 #define CHARACTER_HARMONIC_INTERACTION_MULTIPLIER 4.0f
@@ -1215,10 +1209,6 @@ static void reset_character_states(void)
     memset(&s_character_state, 0, sizeof(s_character_state));
     s_character_state.sag_gain = 1.0f;
     s_character_state.v8_p3_gain = 1.0f;
-    s_character_state.h2_density_scale =
-        (float)atomic_load_explicit(&s_character_h2_density_x100, memory_order_relaxed) * 0.01f;
-    s_character_state.h3_density_scale =
-        (float)atomic_load_explicit(&s_character_h3_density_x100, memory_order_relaxed) * 0.01f;
     memset(s_character_residual_hpf, 0, sizeof(s_character_residual_hpf));
     memset(s_character_v8_stage_residual_hpf, 0,
            sizeof(s_character_v8_stage_residual_hpf));
@@ -2944,8 +2934,8 @@ esp_err_t dsp_engine_get_character_v8_config(
 
 static bool character_density_value_valid(uint16_t value)
 {
-    return value == 100U || value == 200U ||
-           value == 300U || value == 400U;
+    /* The established Character density is fixed at 4x. */
+    return value == CHARACTER_HARMONIC_DENSITY_X100;
 }
 
 esp_err_t dsp_engine_set_character_density(
@@ -2956,11 +2946,7 @@ esp_err_t dsp_engine_set_character_density(
         !character_density_value_valid(config->h3_density_x100))
         return ESP_ERR_INVALID_ARG;
 
-    /* Diagnostic override only: these runtime atomics are deliberately not saved. */
-    atomic_store_explicit(&s_character_h2_density_x100,
-                          config->h2_density_x100, memory_order_release);
-    atomic_store_explicit(&s_character_h3_density_x100,
-                          config->h3_density_x100, memory_order_release);
+    /* Compatibility API only; density is fixed at 4x. */
     return ESP_OK;
 }
 
@@ -2968,10 +2954,8 @@ esp_err_t dsp_engine_get_character_density(dsp_character_density_t *out)
 {
     if (!out)
         return ESP_ERR_INVALID_ARG;
-    out->h2_density_x100 = (uint16_t)atomic_load_explicit(
-        &s_character_h2_density_x100, memory_order_acquire);
-    out->h3_density_x100 = (uint16_t)atomic_load_explicit(
-        &s_character_h3_density_x100, memory_order_acquire);
+    out->h2_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
+    out->h3_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
     return ESP_OK;
 }
 
@@ -3547,10 +3531,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                sizeof(s_character_v8_hf_character_component_band_a));
         s_character_v8_meter_generation_seen = meter_generation;
     }
-    const uint32_t h2_density_target_q = atomic_load_explicit(
-        &s_character_h2_density_x100, memory_order_acquire);
-    const uint32_t h3_density_target_q = atomic_load_explicit(
-        &s_character_h3_density_x100, memory_order_acquire);
     const uint32_t v8_p1_strength_q = atomic_load_explicit(
         &s_character_v8_p1_strength_pct, memory_order_relaxed);
     const uint32_t v8_p2_strength_q = atomic_load_explicit(
@@ -3725,23 +3705,13 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         warmth_end, detail_end, drive_end,
         interaction_end, dynamic_end, diag_drive, &gain_end);
 
-    /* Discrete 1x-4x audit settings ramp at block rate to avoid gain steps. */
-    const float h2_density_start = cs->h2_density_scale;
-    const float h3_density_start = cs->h3_density_scale;
-    const float h2_density_target = (float)h2_density_target_q * 0.01f;
-    const float h3_density_target = (float)h3_density_target_q * 0.01f;
-    const float h2_density_end = h2_density_start +
-        block_alpha * (h2_density_target - h2_density_start);
-    const float h3_density_end = h3_density_start +
-        block_alpha * (h3_density_target - h3_density_start);
-    cs->h2_density_scale = h2_density_end;
-    cs->h3_density_scale = h3_density_end;
-
+    /* Fixed 4x H2/H3 coefficient density; five existing Character levels
+     * remain the user-facing adjustment controls. */
     for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
-        gain_start.h2_gain[stage] *= h2_density_start;
-        gain_end.h2_gain[stage] *= h2_density_end;
-        gain_start.h3_gain[stage] *= h3_density_start;
-        gain_end.h3_gain[stage] *= h3_density_end;
+        gain_start.h2_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_end.h2_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_start.h3_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_end.h3_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
     }
 
     float current_h2_gain[CHARACTER_STAGE_COUNT] = {
