@@ -96,15 +96,15 @@ typedef struct {
     bool enabled;               /* P3 measurement meter state, not P3 controller state. */
     uint32_t blocks;
     float dry_rms;              /* Smoothed post-PEQ programme reference, linear full scale. */
-    float harmonic_rms;         /* Smoothed core residual after 80 Hz LR4 HPF/sag plus HF Air H2. */
+    float harmonic_rms;         /* Smoothed core residual after 80 Hz LR4 HPF/sag plus HF Presence. */
     float harmonic_to_dry_pct;  /* Smoothed generated-residual RMS / dry RMS * 100; not THD. */
     float stage1_harmonic_rms;  /* Stage 1 residual RMS after the 80 Hz HPF and sag. */
     float stage1_to_band_pct;   /* Stage 1 residual RMS / its 80-450 Hz source-band RMS. */
     float stage2_harmonic_rms;  /* Stage 2 residual RMS after the 80 Hz HPF and sag. */
     float stage2_to_band_pct;   /* Stage 2 residual RMS / its 250-1400 Hz source-band RMS. */
-    float hf_air_source_rms;    /* Input energy in the HF Air 2-5 kHz source band. */
-    float hf_air_harmonic_rms;  /* Separate HF Air H2 residual RMS; HF A/B transients excluded. */
-    float hf_air_to_band_pct;   /* HF Air residual RMS / its 2-5 kHz source-band RMS. */
+    float hf_air_source_rms;    /* Legacy metric name: source RMS in the HF A 2-5 kHz band. */
+    float hf_air_harmonic_rms;  /* Legacy metric name: HF Presence residual RMS; HF A/B excluded. */
+    float hf_air_to_band_pct;   /* Legacy metric name: HF Presence residual RMS / source RMS. */
     float inband_dry_rms;       /* Post-PEQ dry RMS filtered to 80-1400 Hz. */
     float inband_harmonic_rms;  /* Character core residual RMS in the 80-1400 Hz band. */
     float inband_harmonic_to_dry_pct; /* Core residual / 80-1400 Hz dry RMS * 100. */
