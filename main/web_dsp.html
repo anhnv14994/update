@@ -192,7 +192,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="peq-title">Analog Character <span style="font-size:12px;opacity:.65;">V5.1 Lite + V8.5.1 HF</span></div>
 
     <div class="peq-subtitle">
-      Hai tầng harmonic hoạt động trên 80–450 Hz và 250 Hz–1.4 kHz. H2/H3 Density cố định 4×, tích hợp trực tiếp vào Warmth, Detail và Drive. Harmonic Interaction cũng được nhân 4× nhưng là nhánh điều tiết Stage 2 theo năng lượng Stage 1, không phải bộ tạo harmonic. Các thay đổi áp dụng realtime; nhấn <strong>Save preset</strong> để lưu cấu hình preset.
+      Hai tầng harmonic hoạt động trên 80–450 Hz và 250 Hz–1.4 kHz. H2/H3 Density cố định 4×, tích hợp trực tiếp vào Warmth, Detail và Drive. Harmonic Interaction cũng được nhân 4× nhưng là nhánh điều tiết Stage 2 theo năng lượng Stage 1, không phải bộ tạo harmonic. Thay đổi Character được tự lưu vào profile A/B đang chọn; PEQ vẫn dùng nút <strong>Save preset</strong>.
     </div>
 
     <div class="section-head">
@@ -210,7 +210,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="profile-note">Hai profile B&O dùng chung PEQ nền. <strong>A · Nearfield / volume nhỏ (ưu tiên ≤30%):</strong> Warmth 12%, Detail 5%, Drive 6%; Dynamic Saturation 4/5 (22%), HF Harmonic Presence 2/5 (6%). <strong>B · Room / volume lớn (ưu tiên ≥50%):</strong> Warmth 24%, Detail 10%, Drive 6%; Dynamic Saturation 3/5 (16%), HF Harmonic Presence 1/5 (3%). Hai hiệu ứng tự giảm theo AirPlay volume trong vùng 30–50%, nhưng không tắt hẳn khi qua 50%. Các thiết lập khác của hai profile được giữ nguyên. Preset PEQ độc lập; chỉnh tay chuyển sang <strong>Custom</strong>. Nhấn <strong>Save preset</strong> để lưu.</div>
+    <div class="profile-note">Hai profile B&O dùng chung PEQ nền nhưng lưu Character độc lập. <strong>A · Nearfield / volume nhỏ (ưu tiên ≤30%):</strong> Warmth 12%, Detail 5%, Drive 6%; Dynamic Saturation 4/5 (22%), HF Harmonic Presence 2/5 (6%). <strong>B · Room / volume lớn (ưu tiên ≥50%):</strong> Warmth 24%, Detail 10%, Drive 6%; Dynamic Saturation 3/5 (16%), HF Harmonic Presence 1/5 (3%). Hai hiệu ứng tự giảm theo AirPlay volume trong vùng 30–50%, nhưng không tắt hẳn khi qua 50%. Chỉnh tay ở profile nào sẽ tự lưu vào profile đó; đổi A/B không ghi đè cấu hình còn lại. <strong>Save preset</strong> chỉ lưu PEQ và thiết lập preset chung.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -285,8 +285,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="exciter-note">
       <strong>A — Nearfield B&O:</strong> vocal gần, body vừa đủ, center ổn định và treble mượt.<br>
       <strong>B — Room B&O:</strong> đầy đặn hơn, âm trường tự nhiên rộng hơn, bass vẫn tập trung.<br>
-      Dynamic Saturation và HF Harmonic Presence được bật mặc định ở mức thấp; mức tác động tự thích ứng theo AirPlay volume. Thay đổi áp dụng realtime,
-      nhấn <strong>Save preset</strong> để lưu vào NVS.
+      Dynamic Saturation và HF Harmonic Presence được bật mặc định ở mức thấp; mức tác động tự thích ứng theo AirPlay volume. Mọi chỉnh sửa Character, HF, V8, Sub Bass và Spatial tự lưu vào profile đang chọn.
     </div>
 
     <div class="character-diag">
@@ -313,7 +312,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
       <div class="peq-subtitle">HF A/B giữ nguyên detector và dải lọc; chỉ hệ số transient được tăng 4×. Không phải treble shelf và không phải bộ tạo harmonic.</div>
 
-      <div class="character-diag-title">HF V2 · hybrid detector controls · lưu theo preset</div>
+      <div class="character-diag-title">HF V2 · hybrid detector controls · tự lưu theo profile</div>
       <div class="feature">
         <div class="feature-text"><div class="feature-name">Soft transient decision · smoothstep</div><div class="feature-info">ON = smoothstep C1 cho detector attack; OFF = raw/linear control. Không đổi filter band hay mức lift tối đa.</div></div>
         <label class="switch"><input type="checkbox" id="characterHfSoftDecision" checked><span class="slider-toggle"></span></label>
@@ -328,7 +327,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
       <div class="hf-v2-note">Mặc định profile: Soft ON, Stereo Link ON, Block Flux OFF. Thử từng công tắc riêng trước, sau đó mới thử tổ hợp. Block Flux là proxy năng lượng giữa hai block, có độ trễ điều khiển 1 block; không phải FFT. HF Harmonic Presence là nhánh tạo thành phần bậc hai riêng.</div>
 
-      <div class="character-diag-title">HF harmonic refinement · lưu theo preset</div>
+      <div class="character-diag-title">HF harmonic refinement · tự lưu theo profile</div>
       <div class="band">
         <div class="band-head">
           <span class="freq-role">HF HARMONIC PRESENCE</span>
@@ -340,7 +339,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <div class="level-hint" id="characterPresenceHint">OFF · Không thêm HF Harmonic Presence.</div>
       </div>
 
-      <div class="character-diag-title">Adaptive Sub Bass · lưu theo preset</div>
+      <div class="character-diag-title">Adaptive Sub Bass · tự lưu theo profile</div>
       <div class="feature">
         <div class="feature-text"><div class="feature-name">Adaptive Sub Bass</div><div class="feature-info">Chỉ bù dải bass thấp quanh 110 Hz khi nhạc nhỏ. Khi tăng âm lượng, mức bù tự trở về 0 dB; không xử lý hoặc thay đổi treble.</div></div>
         <label class="switch"><input type="checkbox" id="dynamicLoudnessEnabled"><span class="slider-toggle"></span></label>
@@ -375,7 +374,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <!-- V8 ANALOG CHARACTER CONTROLS -->
     <div class="character-diag" id="characterV8">
       <div class="character-diag-title">V8 · Adaptive Harmonic Control</div>
-      <div class="peq-subtitle">Nearfield bật P1/P2 ở mức nhẹ 20/20%; Room dùng 40/40% để kiểm soát harmonic tăng khi nghe lấp đầy phòng. P3 luôn OFF cho đến khi có baseline đo trên thiết bị. Đây là nhánh giảm residual H2/H3 của Character, không tạo harmonic mới. Nhấn Save preset để lưu theo preset.</div>
+      <div class="peq-subtitle">Nearfield và Room giữ bộ P1/P2/P3 riêng. P1/P2 là nhánh giảm residual H2/H3 của Character, không tạo harmonic mới; P3 chỉ giới hạn harmonic residual. Thay đổi được tự lưu vào profile A/B đang chọn.</div>
 
       <div class="band">
         <div class="row-label"><span>P1 · Dynamic Harmonic Control</span><b id="v8P1StrengthVal">OFF</b></div>
@@ -1738,7 +1737,7 @@ document.getElementById("characterEnabled").addEventListener("change", async e =
 });
 
 function characterPayload(){
-  const payload = {mode:0}; // any manual edit switches the profile label to CUSTOM
+  const payload = {}; // keep the currently selected profile when editing
   characterControls.concat(characterModifierControls).forEach(([inputId, key]) => {
     payload[key] = characterLevelPercent(inputId);
   });
@@ -1747,12 +1746,6 @@ function characterPayload(){
   payload.dynamic_saturation_enabled =
     document.getElementById("characterDynamicEnabled").checked;
   return payload;
-}
-
-async function markVoicingCustom(){
-  if(state && state.character && Number(state.character.mode ?? 0) !== 0){
-    state = await api("/api/dsp/character", {mode:0});
-  }
 }
 
 function scheduleCharacterUpdate(){
@@ -1789,7 +1782,7 @@ document.getElementById("characterPresenceOff").addEventListener("click", async 
   slider.value = "0";
   renderCharacterLevelFromInput(characterLevelSpecs.characterPresence, 0);
   try {
-    state = await api("/api/dsp/character", {mode: 0, hf_presence_pct: 0});
+    state = await api("/api/dsp/character", {hf_presence_pct: 0});
     renderCharacter();
     const applied = Number(state?.character?.hf_presence_pct ?? state?.character?.hf_air_pct ?? state?.character?.air_pct ?? 0);
     setStatus(applied < 0.5 ? "HF Harmonic Presence OFF" : "Không thể tắt HF Harmonic Presence");
@@ -1808,7 +1801,6 @@ let characterHfTimer = null;
 
 function characterHfPayload(){
   return {
-    mode: 0, // manual HF edits turn the complete voicing label into CUSTOM
     hf_a_enabled: document.getElementById("characterHfAEnabled").checked,
     hf_b_enabled: document.getElementById("characterHfBEnabled").checked,
     hf_a_strength_pct: characterLevelPercent("characterHfAStrength"),
@@ -1865,7 +1857,6 @@ function scheduleCharacterHFUpdate(){
 
 document.getElementById("dynamicLoudnessEnabled").addEventListener("change", async e => {
   try {
-    await markVoicingCustom();
     state = await api("/api/dsp/loudness", {enabled: e.target.checked});
     renderCharacter();
     setStatus("Adaptive Sub Bass " + (e.target.checked ? "ON" : "OFF"));
@@ -1882,7 +1873,6 @@ document.getElementById("dynamicBassMaxDb").addEventListener("input", e => {
 
 document.getElementById("dynamicBassMaxDb").addEventListener("change", async e => {
   try {
-    await markVoicingCustom();
     state = await api("/api/dsp/loudness", {bass_max_db: Number(e.target.value)});
     renderCharacter();
     setStatus("Mức bù bass tối đa: " + e.target.value + " dB");
@@ -2448,13 +2438,9 @@ async function refreshCharacterV8(){
   }
 }
 
-async function updateCharacterV8(patch, successMessage, markCustom=false){
+async function updateCharacterV8(patch, successMessage){
   try{
     characterV8State = await api("/api/dsp/character_v8", patch);
-    if(markCustom && state && state.character && Number(state.character.mode ?? 0) !== 0){
-      state = await api("/api/dsp/character", {mode:0});
-      renderCharacter();
-    }
     renderCharacterV8();
     syncCharacterV8MeterPolling();
     if(successMessage) setStatus(successMessage);
@@ -2473,7 +2459,7 @@ function initCharacterV8Controls(){
       document.getElementById(id+"Val").textContent = level === 0 ? "OFF" : String(level);
     });
     input.addEventListener("change", async () => {
-      await updateCharacterV8(patch(Number(input.value)), message, true);
+      await updateCharacterV8(patch(Number(input.value)), message);
     });
   };
 
