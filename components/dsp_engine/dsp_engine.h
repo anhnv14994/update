@@ -154,9 +154,12 @@ esp_err_t dsp_engine_get_character_v8_p3_metrics(
  * ============================================================ */
 
 typedef enum {
-    DSP_CHARACTER_CUSTOM  = 0,
-    DSP_CHARACTER_TUBE    = 1, /* A: warm / even-harmonic body */
-    DSP_CHARACTER_BRITISH = 2  /* B: natural / open / restrained */
+    DSP_CHARACTER_CUSTOM    = 0,
+    DSP_CHARACTER_NEARFIELD = 1, /* A: 60–80 cm listening */
+    DSP_CHARACTER_ROOM      = 2, /* B: room-filling listening */
+    /* Legacy aliases retain the existing NVS/API numeric representation. */
+    DSP_CHARACTER_TUBE      = DSP_CHARACTER_NEARFIELD,
+    DSP_CHARACTER_BRITISH   = DSP_CHARACTER_ROOM
 } dsp_character_mode_t;
 
 typedef struct {
