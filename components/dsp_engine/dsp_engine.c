@@ -1348,7 +1348,7 @@ static void character_profile_defaults(dsp_character_mode_t mode,
     out->mode = mode;
 
     if (mode == DSP_CHARACTER_NEARFIELD) {
-        /* Nearfield 60–80 cm: restrained body and very low harmonic density. */
+        /* Nearfield / quiet AirPlay level: restrained body with a small harmonic lift. */
         out->warmth_pct = 12.0f;
         out->detail_pct = 5.0f;
         out->drive_pct = 6.0f;
@@ -1358,7 +1358,7 @@ static void character_profile_defaults(dsp_character_mode_t mode,
         out->dynamic_saturation_pct = 22.0f;
         out->air_pct = 6.0f;
     } else {
-        /* Room: slightly fuller voicing without increasing Drive. */
+        /* Room / loud AirPlay level: slightly fuller voicing without more Drive. */
         out->warmth_pct = 24.0f;
         out->detail_pct = 10.0f;
         out->drive_pct = 6.0f;
@@ -4425,14 +4425,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                         const float h2_residual = biquad_process_sample(
                             band_a_power - hf->air_mean_square[ch],
                             &character_filters.hf_air_band, &hf->air_band[ch]);
-                        const float source_envelope = hf->slow_env_a[ch];
+                        const float slow_source_envelope = hf->slow_env_a[ch];
+                        const float source_envelope = a_active
+                            ? (hf_v2_stereo_link ? hf->fast_env_a_link
+                                                 : hf->fast_env_a[ch])
+                            : slow_source_envelope;
                         const float air_gate = clampf_local(
-                            (source_envelope - 0.0015f) * 125.0f,
+                            (slow_source_envelope - 0.0015f) * 125.0f,
                             0.0f, 1.0f);
-                        /* Normalize the 2nd-order residual by its own source
-                         * envelope before mixing. This makes the added component
-                         * scale approximately linearly with the programme level,
-                         * instead of collapsing quadratically at quiet levels. */
+                        /* Normalize with the fast source envelope to avoid attack overshoot;
+                         * the slower envelope above only controls the noise gate.
+                         * This keeps the generated component approximately linear
+                         * with programme level rather than quadratic. */
                         const float normalized_h2 = h2_residual *
                             reciprocal_positive_approx(source_envelope + 0.0020f);
                         const float bounded_h2 = clampf_local(
