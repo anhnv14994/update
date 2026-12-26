@@ -390,7 +390,7 @@ static int read_line(int fd, char *line, int maxlen, int timeout)
 		recv(fd, buffer, consumed, 0);
 
 		// If we didn't find \n and buffer is full, line is too long
-		if (consumed == n && count >= maxlen - 1) {
+		if (count >= maxlen - 1) {
 			*line = 0;
 			LOG_WARN("line too long, rejecting at %d chars", count);
 			return -2;
