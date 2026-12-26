@@ -402,12 +402,12 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="feature">
         <div class="feature-text">
           <div class="feature-name">Enable harmonic meter</div>
-          <div class="feature-info">Đo riêng Stage 1, Stage 2, HF Presence và H/D trong dải 80–1400 Hz. Chỉ bật thêm telemetry; không kích hoạt hay thay đổi thuật toán điều khiển P3.</div>
+          <div class="feature-info">Đo residual Stage 1, Stage 2, HF Presence và H/D. In-band core H/D dùng dải 80–1400 Hz; HF Presence có meter nguồn 2–5 kHz và residual riêng. Chỉ bật telemetry, không đổi thuật toán audio.</div>
         </div>
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
-      <div class="peq-subtitle">Full H/D vẫn là residual tổng (core + HF Presence) / dry full-band như bản trước, giữ nguyên công thức P3. Stage H/D so RMS residual riêng với năng lượng dry ở dải nguồn tương ứng. In-band H/D lọc cả dry và core residual trong 80–1400 Hz. HF A/B transient không tính vào harmonic. Các RMS riêng từng Stage không cộng số học thành RMS tổng vì hai nhánh có thể tương quan pha.</div>
+      <div class="peq-subtitle">Full H/D là residual tổng (core + HF Presence) / dry full-band. Stage H/D so RMS residual riêng với năng lượng dry ở dải nguồn tương ứng. In-band H/D lọc dry và core residual trong 80–1400 Hz. HF Presence có nguồn 2–5 kHz và residual riêng; HF A/B transient không tính vào harmonic. Các RMS riêng từng Stage không cộng số học thành RMS tổng vì hai nhánh có thể tương quan pha.</div>
     </div>
 
   </div>
@@ -1714,8 +1714,8 @@ async function selectCharacterProfile(mode){
     syncCharacterV8MeterPolling();
     renderSpatial();
     setStatus(mode === 1
-      ? "Nearfield B&O · tối ưu nghe gần 60–80 cm"
-      : "Room B&O · âm trường mở tự nhiên");
+      ? "Nearfield B&O · ưu tiên AirPlay volume nhỏ"
+      : "Room B&O · ưu tiên AirPlay volume từ 50% trở lên");
   }catch(err){
     console.error(err);
     setStatus("Không thể đổi Character / V8 profile");
