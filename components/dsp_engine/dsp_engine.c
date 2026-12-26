@@ -310,6 +310,8 @@ static character_filter_coef_t s_character_filters;
 static character_state_t s_character_state = {
     .sag_gain = 1.0f,
     .v8_p3_gain = 1.0f,
+    .h2_density_scale = 4.0f,
+    .h3_density_scale = 4.0f,
 };
 static biquad_state_t s_character_residual_hpf[2][2]; /* [L/R][section] */
 /* Meter-only per-stage residual filters preserve attribution without changing
