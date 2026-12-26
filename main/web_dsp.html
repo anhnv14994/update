@@ -159,7 +159,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <span class="section-kicker">4 sound profiles</span>
     </div>
     <div class="presets" id="presets"></div>
-    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain, Character, HF AIR, HF A/B, Adaptive Sub Bass (mức bù low-bass theo AirPlay volume), Stereo Spatial và các switch A/B. Chỉnh realtime để nghe thử, sau đó nhấn <strong>Save preset</strong> để ghi vào flash. Đổi preset sẽ nạp lại cấu hình đã lưu; Reset preset đưa preset đó về mặc định.</div>
+    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain, Character, HF Harmonic Presence, HF A/B, Adaptive Sub Bass (mức bù low-bass theo AirPlay volume), Stereo Spatial và các switch A/B. Chỉnh realtime để nghe thử, sau đó nhấn <strong>Save preset</strong> để ghi vào flash. Đổi preset sẽ nạp lại cấu hình đã lưu; Reset preset đưa preset đó về mặc định.</div>
 
   </div>
 
@@ -402,12 +402,12 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="feature">
         <div class="feature-text">
           <div class="feature-name">Enable harmonic meter</div>
-          <div class="feature-info">Đo riêng Stage 1, Stage 2, HF Air và H/D trong dải 80–1400 Hz. Chỉ bật thêm telemetry; không kích hoạt hay thay đổi thuật toán điều khiển P3.</div>
+          <div class="feature-info">Đo riêng Stage 1, Stage 2, HF Presence và H/D trong dải 80–1400 Hz. Chỉ bật thêm telemetry; không kích hoạt hay thay đổi thuật toán điều khiển P3.</div>
         </div>
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
-      <div class="peq-subtitle">Full H/D vẫn là residual tổng (core + HF Air) / dry full-band như bản trước, giữ nguyên công thức P3. Stage H/D so RMS residual riêng với năng lượng dry ở dải nguồn tương ứng. In-band H/D lọc cả dry và core residual trong 80–1400 Hz. HF A/B transient không tính vào harmonic. Các RMS riêng từng Stage không cộng số học thành RMS tổng vì hai nhánh có thể tương quan pha.</div>
+      <div class="peq-subtitle">Full H/D vẫn là residual tổng (core + HF Presence) / dry full-band như bản trước, giữ nguyên công thức P3. Stage H/D so RMS residual riêng với năng lượng dry ở dải nguồn tương ứng. In-band H/D lọc cả dry và core residual trong 80–1400 Hz. HF A/B transient không tính vào harmonic. Các RMS riêng từng Stage không cộng số học thành RMS tổng vì hai nhánh có thể tương quan pha.</div>
     </div>
 
   </div>
@@ -1795,7 +1795,7 @@ document.getElementById("characterPresenceOff").addEventListener("click", async 
     setStatus(applied < 0.5 ? "HF Harmonic Presence OFF" : "Không thể tắt HF Harmonic Presence");
   } catch (err) {
     console.error(err);
-    setStatus("Không thể tắt HF Air H2");
+    setStatus("Không thể tắt HF Harmonic Presence");
     await refresh();
   }
 });
