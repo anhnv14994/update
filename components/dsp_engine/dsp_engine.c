@@ -4169,7 +4169,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                                 h2_component = character_adaa_even_residual(
                                     band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
                                     mean_square, ss->prev_mean_square[ch], aa_even_gain);
-                                if (aa_odd_gain != 0.0f) {
+                                if (stage != 0U && aa_odd_gain != 0.0f) {
                                     h3_component = character_adaa_poly_residual(
                                         band, band_power, ss->prev_x[ch], ss->prev_band_power[ch],
                                         mean_square, ss->prev_mean_square[ch], 0.0f, aa_odd_gain);
