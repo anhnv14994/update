@@ -2193,10 +2193,20 @@ static esp_err_t send_character_v8_p3_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
     cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
                             metrics.harmonic_to_dry_pct);
+    cJSON_AddNumberToObject(root, "stage1_source_rms", metrics.stage1_source_rms);
     cJSON_AddNumberToObject(root, "stage1_harmonic_rms", metrics.stage1_harmonic_rms);
     cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
+    cJSON_AddNumberToObject(root, "stage2_source_rms", metrics.stage2_source_rms);
     cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
     cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
+    cJSON_AddNumberToObject(root, "hf_air_pre_character_source_rms",
+                            metrics.hf_air_pre_character_source_rms);
+    cJSON_AddNumberToObject(root, "hf_air_character_component_rms",
+                            metrics.hf_air_character_component_rms);
+    cJSON_AddNumberToObject(root, "hf_air_character_to_pre_pct",
+                            metrics.hf_air_character_to_pre_pct);
+    cJSON_AddNumberToObject(root, "hf_air_post_to_pre_pct",
+                            metrics.hf_air_post_to_pre_pct);
     cJSON_AddNumberToObject(root, "hf_air_source_rms", metrics.hf_air_source_rms);
     cJSON_AddNumberToObject(root, "hf_air_harmonic_rms", metrics.hf_air_harmonic_rms);
     cJSON_AddNumberToObject(root, "hf_air_to_band_pct", metrics.hf_air_to_band_pct);
@@ -2280,10 +2290,20 @@ static esp_err_t send_character_v8_state(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "harmonic_rms", metrics.harmonic_rms);
     cJSON_AddNumberToObject(root, "harmonic_to_dry_pct",
                             metrics.harmonic_to_dry_pct);
+    cJSON_AddNumberToObject(root, "stage1_source_rms", metrics.stage1_source_rms);
     cJSON_AddNumberToObject(root, "stage1_harmonic_rms", metrics.stage1_harmonic_rms);
     cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
+    cJSON_AddNumberToObject(root, "stage2_source_rms", metrics.stage2_source_rms);
     cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
     cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
+    cJSON_AddNumberToObject(root, "hf_air_pre_character_source_rms",
+                            metrics.hf_air_pre_character_source_rms);
+    cJSON_AddNumberToObject(root, "hf_air_character_component_rms",
+                            metrics.hf_air_character_component_rms);
+    cJSON_AddNumberToObject(root, "hf_air_character_to_pre_pct",
+                            metrics.hf_air_character_to_pre_pct);
+    cJSON_AddNumberToObject(root, "hf_air_post_to_pre_pct",
+                            metrics.hf_air_post_to_pre_pct);
     cJSON_AddNumberToObject(root, "hf_air_source_rms", metrics.hf_air_source_rms);
     cJSON_AddNumberToObject(root, "hf_air_harmonic_rms", metrics.hf_air_harmonic_rms);
     cJSON_AddNumberToObject(root, "hf_air_to_band_pct", metrics.hf_air_to_band_pct);
@@ -2345,7 +2365,9 @@ static bool v8_read_optional_density(cJSON *body, const char *name,
     cJSON *item = cJSON_GetObjectItemCaseSensitive(body, name);
     if (!item)
         return true;
-    if (!cJSON_IsNumber(item) || item->valueint != 400 ||
+    if (!cJSON_IsNumber(item) ||
+        (item->valueint != 100 && item->valueint != 200 &&
+         item->valueint != 300 && item->valueint != 400) ||
         item->valuedouble != (double)item->valueint)
         return false;
     *value = (uint16_t)item->valueint;
@@ -2419,9 +2441,12 @@ static esp_err_t api_character_v8_handler(httpd_req_t *req)
         if (err != ESP_OK)
             return send_error_json(req, 500, "cannot update V8 P3 meter");
     }
-    esp_err_t profile_err = schedule_active_character_profile_save();
-    if (profile_err != ESP_OK)
-        return send_error_json(req, 500, "cannot persist active Character profile");
+    /* Density overrides are a temporary lab control and must never reach NVS. */
+    if (changed || meter_changed) {
+        esp_err_t profile_err = schedule_active_character_profile_save();
+        if (profile_err != ESP_OK)
+            return send_error_json(req, 500, "cannot persist active Character profile");
+    }
     return send_character_v8_state(req);
 }
 
