@@ -2460,6 +2460,67 @@ static void character_listening_profile_defaults(
     }
 }
 
+static esp_err_t character_profile_selection_state(
+    dsp_character_mode_t mode,
+    dsp_character_t *character,
+    bool *hf_a_enabled,
+    bool *hf_b_enabled,
+    uint8_t *hf_a_strength,
+    uint8_t *hf_b_strength,
+    uint8_t *bass_max_db,
+    dsp_character_hf_v2_t *hf_v2,
+    dsp_character_v8_config_t *v8,
+    bool *loudness_enabled,
+    stereo_spatial_config_t *spatial,
+    bool *p3_meter_enabled)
+{
+    if (!character || !hf_a_enabled || !hf_b_enabled ||
+        !hf_a_strength || !hf_b_strength || !bass_max_db || !hf_v2 ||
+        !v8 || !loudness_enabled || !spatial || !p3_meter_enabled)
+        return ESP_ERR_INVALID_ARG;
+
+    dsp_character_profile_blob_t blob;
+    esp_err_t err = load_character_profile(mode, &blob);
+    if (err == ESP_OK) {
+        *character = blob.character;
+        *hf_a_enabled = blob.hf_a_enabled != 0U;
+        *hf_b_enabled = blob.hf_b_enabled != 0U;
+        *hf_a_strength = blob.hf_a_strength_pct;
+        *hf_b_strength = blob.hf_b_strength_pct;
+        *bass_max_db = blob.dynamic_bass_max_db;
+        *hf_v2 = blob.hf_v2;
+        *v8 = blob.v8;
+        *loudness_enabled = blob.dynamic_loudness_enabled != 0U;
+        spatial->mode = (stereo_spatial_mode_t)blob.spatial_mode;
+        spatial->enable_width_eq = blob.enable_width_eq != 0U;
+        spatial->enable_decorrelator = blob.enable_decorrelator != 0U;
+        *p3_meter_enabled = blob.p3_meter_enabled != 0U;
+        return ESP_OK;
+    }
+
+    if (err != ESP_ERR_NVS_NOT_FOUND &&
+        err != ESP_ERR_INVALID_SIZE &&
+        err != ESP_ERR_INVALID_STATE) {
+        return err;
+    }
+
+    if (err != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "Character profile snapshot invalid; rebuilding profile defaults");
+    }
+
+    character_listening_profile_defaults(
+        character, mode, hf_a_enabled, hf_b_enabled,
+        hf_a_strength, hf_b_strength, bass_max_db, hf_v2);
+    character_v8_defaults_for_mode(mode, v8);
+    *loudness_enabled = true;
+    *p3_meter_enabled = false;
+    spatial->mode = (mode == DSP_CHARACTER_ROOM)
+        ? STEREO_SPATIAL_MODE_NATURAL : STEREO_SPATIAL_MODE_OFF;
+    spatial->enable_width_eq = (mode == DSP_CHARACTER_ROOM);
+    spatial->enable_decorrelator = false;
+    return ESP_OK;
+}
+
 static esp_err_t api_character_handler(httpd_req_t *req)
 {
     char buf[512];
@@ -2482,6 +2543,15 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     uint8_t voicing_hf_b_strength = 0U;
     uint8_t voicing_bass_max_db = 1U;
     dsp_character_hf_v2_t voicing_hf_v2 = DSP_HF_V2_DEFAULTS;
+    dsp_character_v8_config_t voicing_v8;
+    memset(&voicing_v8, 0, sizeof(voicing_v8));
+    bool voicing_loudness_enabled = true;
+    bool voicing_p3_meter_enabled = false;
+    stereo_spatial_config_t voicing_spatial = {
+        .mode = STEREO_SPATIAL_MODE_OFF,
+        .enable_width_eq = false,
+        .enable_decorrelator = false
+    };
 
     cJSON *profile = cJSON_GetObjectItem(body, "profile");
     if (profile) {
@@ -2495,12 +2565,17 @@ static esp_err_t api_character_handler(httpd_req_t *req)
 
         apply_voicing_profile = true;
         v8_profile_selected = true;
-        memset(&current, 0, sizeof(current));
-        character_listening_profile_defaults(
-            &current, (dsp_character_mode_t)profile->valueint,
-            &voicing_hf_a_enabled, &voicing_hf_b_enabled,
+        err = character_profile_selection_state(
+            (dsp_character_mode_t)profile->valueint,
+            &current, &voicing_hf_a_enabled, &voicing_hf_b_enabled,
             &voicing_hf_a_strength, &voicing_hf_b_strength,
-            &voicing_bass_max_db, &voicing_hf_v2);
+            &voicing_bass_max_db, &voicing_hf_v2, &voicing_v8,
+            &voicing_loudness_enabled, &voicing_spatial,
+            &voicing_p3_meter_enabled);
+        if (err != ESP_OK) {
+            cJSON_Delete(body);
+            return send_error_json(req, 500, "cannot load Character profile");
+        }
     }
 
     cJSON *mode = cJSON_GetObjectItem(body, "mode");
@@ -2509,12 +2584,17 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         if (m == DSP_CHARACTER_NEARFIELD || m == DSP_CHARACTER_ROOM) {
             apply_voicing_profile = true;
             v8_profile_selected = true;
-            memset(&current, 0, sizeof(current));
-            character_listening_profile_defaults(
-                &current, (dsp_character_mode_t)m,
-                &voicing_hf_a_enabled, &voicing_hf_b_enabled,
+            err = character_profile_selection_state(
+                (dsp_character_mode_t)m,
+                &current, &voicing_hf_a_enabled, &voicing_hf_b_enabled,
                 &voicing_hf_a_strength, &voicing_hf_b_strength,
-                &voicing_bass_max_db, &voicing_hf_v2);
+                &voicing_bass_max_db, &voicing_hf_v2, &voicing_v8,
+                &voicing_loudness_enabled, &voicing_spatial,
+                &voicing_p3_meter_enabled);
+            if (err != ESP_OK) {
+                cJSON_Delete(body);
+                return send_error_json(req, 500, "cannot load Character profile");
+            }
         } else if (m == DSP_CHARACTER_CUSTOM) {
             current.mode = DSP_CHARACTER_CUSTOM;
         } else {
@@ -2633,11 +2713,8 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         begin_audio_config_transition();
 
     esp_err_t err = dsp_engine_set_character(&current);
-    if (err == ESP_OK && v8_profile_selected) {
-        dsp_character_v8_config_t v8_profile;
-        character_v8_defaults_for_mode(current.mode, &v8_profile);
-        err = dsp_engine_set_character_v8_config(&v8_profile);
-    }
+    if (err == ESP_OK && v8_profile_selected)
+        err = dsp_engine_set_character_v8_config(&voicing_v8);
     if (err == ESP_OK &&
         (update_hf_a || update_hf_b || update_hf_a_strength || update_hf_b_strength)) {
         err = dsp_engine_set_character_hf(
@@ -2649,19 +2726,13 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (err == ESP_OK && (update_hf_v2_soft || update_hf_v2_link || update_hf_v2_flux))
         err = dsp_engine_set_character_hf_v2(&hf_v2_current);
     if (err == ESP_OK && apply_voicing_profile)
-        err = dsp_engine_set_dynamic_loudness(true);
+        err = dsp_engine_set_dynamic_loudness(voicing_loudness_enabled);
     if (err == ESP_OK && apply_voicing_profile)
         err = dsp_engine_set_dynamic_bass_max_db(voicing_bass_max_db);
-    if (err == ESP_OK && apply_voicing_profile && g_stereo_ctx) {
-        const bool room_profile = current.mode == DSP_CHARACTER_ROOM;
-        const stereo_spatial_config_t spatial_cfg = {
-            .mode = room_profile ? STEREO_SPATIAL_MODE_NATURAL
-                                 : STEREO_SPATIAL_MODE_OFF,
-            .enable_width_eq = room_profile,
-            .enable_decorrelator = false
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &spatial_cfg);
-    }
+    if (err == ESP_OK && apply_voicing_profile && g_stereo_ctx)
+        stereo_spatial_set_config(g_stereo_ctx, &voicing_spatial);
+    if (err == ESP_OK && apply_voicing_profile)
+        err = dsp_engine_set_character_v8_p3_meter(voicing_p3_meter_enabled);
     if (err == ESP_OK && apply_voicing_profile)
         err = dsp_engine_set_character_diagnostics(
             DSP_CHARACTER_STAGE_MASK_ALL, DSP_CHARACTER_FEATURE_MASK_ALL);
@@ -2671,6 +2742,10 @@ static esp_err_t api_character_handler(httpd_req_t *req)
 
     if (err != ESP_OK)
         return send_error_json(req, 400, "invalid Character/HF parameters");
+
+    err = save_active_character_profile();
+    if (err != ESP_OK)
+        return send_error_json(req, 500, "cannot persist active Character profile");
 
     return send_state(req);
 }
