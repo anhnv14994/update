@@ -3354,12 +3354,14 @@ static esp_err_t api_save_handler(
         cJSON_Delete(body);
 
 
-    // Save PEQ preset
+    /* Flush a pending Character A/B edit before writing the preset copy.
+     * The independent profile snapshot remains authoritative after reboot. */
+    esp_err_t err = save_active_character_profile();
+    if (err != ESP_OK)
+        return send_error_json(req, 500, "cannot save active Character profile before preset save");
 
-    esp_err_t err =
-        dsp_engine_save_preset(
-            target
-        );
+    // Save PEQ and preset-scoped options.
+    err = dsp_engine_save_preset(target);
 
 
     if (err != ESP_OK)
