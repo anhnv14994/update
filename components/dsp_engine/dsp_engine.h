@@ -99,11 +99,15 @@ typedef struct {
     float harmonic_rms;         /* Smoothed core residual after 80 Hz LR4 HPF/sag plus HF Presence. */
     float harmonic_to_dry_pct;  /* Smoothed generated-residual RMS / dry RMS * 100; not THD. */
     float stage1_source_rms;    /* Post-PEQ 80-450 Hz RMS, measured even with Character OFF. */
-    float stage1_harmonic_rms;  /* Stage 1 residual RMS after the 80 Hz HPF and sag. */
-    float stage1_to_band_pct;   /* Stage 1 residual RMS / its 80-450 Hz source-band RMS. */
+    float stage1_harmonic_rms;  /* Stage 1 combined residual RMS after the 80 Hz HPF and sag. */
+    float stage1_h2_component_rms; /* Even-polynomial H2-shaped component RMS; diagnostic only. */
+    float stage1_h3_component_rms; /* Odd-polynomial H3-shaped component RMS; diagnostic only. */
+    float stage1_to_band_pct;   /* Stage 1 combined residual RMS / source-band RMS. */
     float stage2_source_rms;    /* Post-PEQ 250-1400 Hz RMS, measured even with Character OFF. */
-    float stage2_harmonic_rms;  /* Stage 2 residual RMS after the 80 Hz HPF and sag. */
-    float stage2_to_band_pct;   /* Stage 2 residual RMS / its 250-1400 Hz source-band RMS. */
+    float stage2_harmonic_rms;  /* Stage 2 combined residual RMS after the 80 Hz HPF and sag. */
+    float stage2_h2_component_rms; /* Even-polynomial H2-shaped component RMS; diagnostic only. */
+    float stage2_h3_component_rms; /* Odd-polynomial H3-shaped component RMS; diagnostic only. */
+    float stage2_to_band_pct;   /* Stage 2 combined residual RMS / source-band RMS. */
     float hf_air_pre_character_source_rms; /* 2-5 kHz post-PEQ RMS before Character. */
     float hf_air_character_component_rms; /* Character-generated component in 2-5 kHz. */
     float hf_air_character_to_pre_pct; /* Character component RMS / pre-Character source RMS. */
