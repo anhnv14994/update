@@ -146,7 +146,7 @@ esp_err_t dsp_engine_set_character_v8_config(
 esp_err_t dsp_engine_get_character_v8_config(
     dsp_character_v8_config_t *out);
 
-/* Diagnostic-only runtime sweep: H2/H3 accept 100/200/300/400; never persisted. */
+/* Compatibility API only: H2/H3 density is fixed at 400 (4x). */
 esp_err_t dsp_engine_set_character_density(
     const dsp_character_density_t *config);
 esp_err_t dsp_engine_get_character_density(
