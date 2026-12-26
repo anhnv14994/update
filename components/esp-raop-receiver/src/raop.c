@@ -340,7 +340,10 @@ static bool apple_challenge(raop_ctx_t *ctx, int sock,
 
 	// The 32-byte response reserves 10 bytes for IPv4 + MAC.
 	// Reject oversized input before decoding into the fixed stack buffer.
-	size_t hdr_len = strnlen(hdr, 33U);
+	size_t hdr_len = strlen(hdr);
+	while (hdr_len > 0U && (hdr[hdr_len - 1U] == ' ' || hdr[hdr_len - 1U] == '\t')) {
+		hdr[--hdr_len] = '\0';
+	}
 	if (hdr_len == 0U || hdr_len > 32U ||
 	    !base64_decode_bounded(hdr, data, sizeof(data) - 10U, &decoded_len)) {
 		LOG_WARN("rejecting malformed or oversized Apple-Challenge", NULL);
@@ -824,10 +827,6 @@ static int  base64_pad(char *src, char **padded)
 	memset(*padded + src_len, '=', pad_len);
 	(*padded)[n] = '\0';
 	return n;
-}
-
-/*----------------------------------------------------------------------------*/
-static int pos
 }
 
 /*----------------------------------------------------------------------------*/
