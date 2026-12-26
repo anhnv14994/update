@@ -11,6 +11,9 @@
 #include "platform.h"
 #include "esp_netif.h"
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include "pthread.h"
 #include "util.h"
@@ -188,107 +191,152 @@ static char *ltrim(char *s)
 /*----------------------------------------------------------------------------*/
 
 /*----------------------------------------------------------------------------*/
-bool http_parse(int sock, char *method, key_data_t *rkd, char **body, int *len)
+bool http_parse(int sock, char *method, size_t method_capacity,
+                key_data_t *rkd, char **body, int *len)
 {
-	char line[256], *dp;
-	int i, timeout = 100;
+	char line[256], *dp, *token_end;
+	int i, line_len, timeout = 100;
+	size_t header_bytes = 0;
+	bool content_length_seen = false;
 
+	if (!method || method_capacity < 2 || !rkd || !body || !len) return false;
+	method[0] = '\0';
+	*body = NULL;
+	*len = 0;
 	rkd[0].key = NULL;
 
-	if ((i = read_line(sock, line, sizeof(line), timeout)) <= 0) {
-		if (i < 0) {
-			LOG_ERROR("cannot read method", NULL);
-		}
+	line_len = read_line(sock, line, sizeof(line), timeout);
+	if (line_len <= 0) {
+		LOG_ERROR("missing or overlong HTTP request line", NULL);
 		return false;
 	}
 
-	if (!sscanf(line, "%s", method)) {
-		LOG_ERROR("missing method", NULL);
+	// Parse only the first token; never scan an unbounded token into method[].
+	dp = line;
+	while (*dp == ' ' || *dp == '\t') dp++;
+	token_end = dp;
+	while (*token_end && *token_end != ' ' && *token_end != '\t') token_end++;
+	size_t method_len = (size_t)(token_end - dp);
+	if (method_len == 0 || method_len >= method_capacity) {
+		LOG_ERROR("invalid or overlong HTTP method", NULL);
 		return false;
 	}
-
-	i = *len = 0;
-
-	while (read_line(sock, line, sizeof(line), timeout) > 0) {
-
-		// Check for max headers (leave room for NULL terminator)
-		if (i >= 31) {  // Assuming max 32 headers
-			LOG_ERROR("Too many headers, ignoring rest");
-			break;
+	for (size_t j = 0; j < method_len; ++j) {
+		unsigned char ch = (unsigned char)dp[j];
+		if (!(isalnum(ch) || strchr("!#$%&'*+-.^_`|~", ch))) {
+			LOG_ERROR("invalid character in HTTP method", NULL);
+			return false;
 		}
+	}
+	memcpy(method, dp, method_len);
+	method[method_len] = '\0';
 
-		LOG_SDEBUG("sock: %u, received %s", line);
-
-		// line folding should be deprecated
-		if (i && rkd[i-1].key && (line[0] == ' ' || line[0] == '\t')) {
-			// Find first non-whitespace
-			char *trimmed = line;
-			while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
-
-			// Append to previous data
-			size_t old_len = strlen(rkd[i-1].data);
-			size_t new_len = strlen(trimmed);
-			rkd[i-1].data = realloc(rkd[i-1].data, old_len + new_len + 1);
-			memcpy(rkd[i-1].data + old_len, trimmed, new_len + 1);
-			continue;
-		}
-
-		dp = strstr(line,":");
-
-		if (!dp){
-			LOG_ERROR("Request failed, bad header", NULL);
+	i = 0;
+	while ((line_len = read_line(sock, line, sizeof(line), timeout)) > 0) {
+		header_bytes += (size_t)line_len + 2U;
+		if (header_bytes > 8192U) {
+			LOG_ERROR("HTTP headers exceed limit", NULL);
 			kd_free(rkd);
 			return false;
 		}
 
-		*dp = 0;
+		LOG_SDEBUG("sock: %u, received %s", line);
+
+		// Obsolete folded headers are accepted only within the total header limit.
+		if (i && rkd[i-1].key && (line[0] == ' ' || line[0] == '\t')) {
+			char *trimmed = line;
+			while (*trimmed == ' ' || *trimmed == '\t') trimmed++;
+			size_t old_len = strlen(rkd[i-1].data);
+			size_t new_len = strlen(trimmed);
+			char *grown = realloc(rkd[i-1].data, old_len + new_len + 1U);
+			if (!grown) {
+				LOG_ERROR("failed to grow folded HTTP header", NULL);
+				kd_free(rkd);
+				return false;
+			}
+			rkd[i-1].data = grown;
+			memcpy(grown + old_len, trimmed, new_len + 1U);
+			continue;
+		}
+
+		if (i >= 31) {
+			LOG_ERROR("too many HTTP headers", NULL);
+			kd_free(rkd);
+			return false;
+		}
+
+		dp = strstr(line, ":");
+		if (!dp || dp == line) {
+			LOG_ERROR("request failed, malformed HTTP header", NULL);
+			kd_free(rkd);
+			return false;
+		}
+
+		*dp = '\0';
 		rkd[i].key = strdup(line);
 		rkd[i].data = strdup(ltrim(dp + 1));
-
-		// Check for Content-Length using cached key
-		if (strcasecmp(rkd[i].key, "Content-Length") == 0) {
-			*len = atol(rkd[i].data);
+		if (!rkd[i].key || !rkd[i].data) {
+			LOG_ERROR("failed to allocate HTTP header", NULL);
+			if (rkd[i].key) free(rkd[i].key);
+			if (rkd[i].data) free(rkd[i].data);
+			rkd[i].key = NULL;
+			rkd[i].data = NULL;
+			kd_free(rkd);
+			return false;
 		}
+		rkd[i + 1].key = NULL;
 
+		if (strcasecmp(rkd[i].key, "Content-Length") == 0) {
+			char *endptr = NULL;
+			long parsed;
+			if (content_length_seen) {
+				LOG_ERROR("duplicate Content-Length header", NULL);
+				kd_free(rkd);
+				return false;
+			}
+			content_length_seen = true;
+			errno = 0;
+			parsed = strtol(rkd[i].data, &endptr, 10);
+			while (endptr && isspace((unsigned char)*endptr)) endptr++;
+			if (errno || endptr == rkd[i].data || !endptr || *endptr ||
+			    parsed < 0 || parsed > 8192) {
+				LOG_ERROR("invalid or excessive Content-Length", NULL);
+				kd_free(rkd);
+				return false;
+			}
+			*len = (int)parsed;
+		}
 		i++;
-		rkd[i].key = NULL;
 	}
 
-	if (*len) {
-    int size = 0;
+	if (line_len < 0) {
+		LOG_ERROR("failed to read HTTP headers", NULL);
+		kd_free(rkd);
+		return false;
+	}
 
-    if (*len > 8192) {
-        // Body too large to buffer - read and discard in chunks
-        char discard[256];
-        int remaining = *len;
-        while (remaining > 0) {
-            int to_read = remaining < sizeof(discard) ? remaining : sizeof(discard);
-            int bytes = recv(sock, discard, to_read, 0);
-            if (bytes <= 0) break;
-            remaining -= bytes;
-        }
-        *body = NULL;
-        *len = 0;
-        return true;
-    }
-
-    *body = malloc(*len + 1);
-    if (!*body) {
-        LOG_ERROR("failed to allocate body buffer", NULL);
-        return false;
-    }
-
-		while (size < *len) {
-			int bytes = recv(sock, *body + size, *len - size, 0);
+	if (*len > 0) {
+		int received = 0;
+		*body = malloc((size_t)*len + 1U);
+		if (!*body) {
+			LOG_ERROR("failed to allocate HTTP body", NULL);
+			kd_free(rkd);
+			return false;
+		}
+		while (received < *len) {
+			int bytes = recv(sock, *body + received, (size_t)(*len - received), 0);
 			if (bytes <= 0) break;
-			size += bytes;
+			received += bytes;
 		}
-
+		if (received != *len) {
+			LOG_ERROR("incomplete HTTP body: expected %d, received %d", *len, received);
+			free(*body);
+			*body = NULL;
+			*len = 0;
+			kd_free(rkd);
+			return false;
+		}
 		(*body)[*len] = '\0';
-
-		if (size != *len) {
-			LOG_ERROR("content length receive error %d %d", *len, size);
-		}
 	}
 
 	return true;
@@ -344,8 +392,8 @@ static int read_line(int fd, char *line, int maxlen, int timeout)
 		// If we didn't find \n and buffer is full, line is too long
 		if (consumed == n && count >= maxlen - 1) {
 			*line = 0;
-			LOG_WARN("line too long, truncated at %d chars", count);
-			return count;
+			LOG_WARN("line too long, rejecting at %d chars", count);
+			return -2;
 		}
 
 		// Continue reading (no timeout for subsequent reads)
