@@ -218,7 +218,13 @@ static esp_err_t save_audio_handler(httpd_req_t *req)
     if (!get_form_field(body, "dout_pin", val, sizeof(val))) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing dout_pin"); return ESP_FAIL; }
     dout_pin = atoi(val);
 
-    if (config_manager_save_audio(bck_pin, ws_pin, dout_pin) != ESP_OK) {
+    esp_err_t save_err = config_manager_save_audio(bck_pin, ws_pin, dout_pin);
+    if (save_err == ESP_ERR_INVALID_ARG) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            "Use three distinct ESP32-S3 audio GPIOs; GPIO12 is reserved for DAC mute");
+        return ESP_FAIL;
+    }
+    if (save_err != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to save");
         return ESP_FAIL;
     }
