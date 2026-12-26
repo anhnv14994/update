@@ -182,7 +182,7 @@ static bool character_density_value_valid(uint16_t value)
     return value == 400U;
 }
 
-/* Character density is fixed in DSP at 4x; legacy den_* NVS blobs are ignored. */
+/* NVS remains pinned at 4x; V8.6 density sliders are runtime-only and never persisted. */
 static esp_err_t save_character_density_options_for(
     dsp_preset_id_t id, const dsp_character_density_t *density)
 {
@@ -200,7 +200,7 @@ static esp_err_t save_character_density_options(dsp_preset_id_t id)
 
 static esp_err_t load_character_density_options(dsp_preset_id_t id)
 {
-    /* Do not restore obsolete 1x/2x/3x/4x preset values. DSP always runs 4x. */
+    /* Do not restore density test values from legacy NVS; boot/runtime default is 4x. */
     return (id >= 0 && id < DSP_NUM_PRESETS) ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
