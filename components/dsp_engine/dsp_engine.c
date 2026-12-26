@@ -285,6 +285,10 @@ typedef struct {
     float v8_p3_stage2_dry_env;
     float v8_p3_hf_air_harmonic_env;
     float v8_p3_hf_air_source_env;
+    float v8_p3_hf_pre_character_source_env;
+    float v8_p3_hf_character_component_env;
+    float h2_density_scale;
+    float h3_density_scale;
     float v8_p3_inband_dry_env;
     float v8_p3_inband_harmonic_env;
     float v8_p3_gain;
@@ -311,8 +315,12 @@ static biquad_state_t s_character_residual_hpf[2][2]; /* [L/R][section] */
 /* Meter-only per-stage residual filters preserve attribution without changing
  * the shared production residual filter or the P3 control signal. */
 static biquad_state_t s_character_v8_stage_residual_hpf[2][2][2]; /* [stage][L/R][section] */
+static biquad_state_t s_character_v8_stage_source_state[2][2][2]; /* [stage][L/R][HPF,LPF] */
 static biquad_state_t s_character_v8_inband_state[2][2]; /* [L/R][HPF80, LPF1400] */
 static biquad_state_t s_character_v8_inband_harmonic_lpf[2]; /* core residual LPF1400 */
+/* Meter-only 2-5 kHz paths isolate source before Character and its added component. */
+static biquad_state_t s_character_v8_hf_pre_character_band_a[2];
+static biquad_state_t s_character_v8_hf_character_component_band_a[2];
 
 /* Audio-task-owned state; no allocation, locks, or NVS writes in the PCM path. */
 typedef struct {
@@ -382,10 +390,16 @@ static _Atomic uint32_t s_character_v8_p3_meter_blocks = 0;
 static _Atomic uint32_t s_character_v8_p3_dry_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_harmonic_rms_q = 0;
 static _Atomic uint32_t s_character_v8_p3_ratio_q = 0;
+static _Atomic uint32_t s_character_v8_stage1_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage1_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage1_ratio_q = 0;
+static _Atomic uint32_t s_character_v8_stage2_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_rms_q = 0;
 static _Atomic uint32_t s_character_v8_stage2_ratio_q = 0;
+static _Atomic uint32_t s_character_v8_hf_pre_character_source_rms_q = 0;
+static _Atomic uint32_t s_character_v8_hf_character_component_rms_q = 0;
+static _Atomic uint32_t s_character_v8_hf_character_to_pre_ratio_q = 0;
+static _Atomic uint32_t s_character_v8_hf_post_to_pre_ratio_q = 0;
 static _Atomic uint32_t s_character_v8_hf_air_source_rms_q = 0;
 static _Atomic uint32_t s_character_v8_hf_air_rms_q = 0;
 static _Atomic uint32_t s_character_v8_hf_air_ratio_q = 0;
@@ -408,11 +422,15 @@ static _Atomic uint32_t s_character_v8_p2_strength_pct = 50U;
 static _Atomic bool s_character_v8_p3_enabled = false;
 static _Atomic uint32_t s_character_v8_p3_budget_pct = 25U;
 static _Atomic uint32_t s_character_v8_p3_max_reduction_pct = 30U;
-#define CHARACTER_HARMONIC_DENSITY_MULTIPLIER 4.0f
+#define CHARACTER_HARMONIC_DENSITY_X100 400U
+/* V8.6 diagnostic sweep controls: process-local only, reset to 4x at boot. */
+static _Atomic uint32_t s_character_h2_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
+static _Atomic uint32_t s_character_h3_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
+static _Atomic uint32_t s_character_v8_meter_generation = 0U;
+static uint32_t s_character_v8_meter_generation_seen = UINT32_MAX;
 #define CHARACTER_HARMONIC_INTERACTION_MULTIPLIER 4.0f
 #define CHARACTER_DYNAMIC_SATURATION_SCALE 0.32f
 #define CHARACTER_HF_PRESENCE_GAIN 0.40f
-#define CHARACTER_HARMONIC_DENSITY_X100 400U
 #define CHARACTER_HF_TRANSIENT_GAIN_MULTIPLIER 4.0f
 
 /* Audio-task-owned state used to clear stale histories after a test bypass. */
@@ -1186,13 +1204,24 @@ static void reset_character_states(void)
     memset(&s_character_state, 0, sizeof(s_character_state));
     s_character_state.sag_gain = 1.0f;
     s_character_state.v8_p3_gain = 1.0f;
+    s_character_state.h2_density_scale =
+        (float)atomic_load_explicit(&s_character_h2_density_x100, memory_order_relaxed) * 0.01f;
+    s_character_state.h3_density_scale =
+        (float)atomic_load_explicit(&s_character_h3_density_x100, memory_order_relaxed) * 0.01f;
     memset(s_character_residual_hpf, 0, sizeof(s_character_residual_hpf));
     memset(s_character_v8_stage_residual_hpf, 0,
            sizeof(s_character_v8_stage_residual_hpf));
+    memset(s_character_v8_stage_source_state, 0,
+           sizeof(s_character_v8_stage_source_state));
     memset(s_character_v8_inband_state, 0,
            sizeof(s_character_v8_inband_state));
     memset(s_character_v8_inband_harmonic_lpf, 0,
            sizeof(s_character_v8_inband_harmonic_lpf));
+    memset(s_character_v8_hf_pre_character_band_a, 0,
+           sizeof(s_character_v8_hf_pre_character_band_a));
+    memset(s_character_v8_hf_character_component_band_a, 0,
+           sizeof(s_character_v8_hf_character_component_band_a));
+    s_character_v8_meter_generation_seen = UINT32_MAX;
     memset(&s_character_hf_state, 0, sizeof(s_character_hf_state));
     s_character_active_stage_mask = 0;
 }
@@ -2902,8 +2931,8 @@ esp_err_t dsp_engine_get_character_v8_config(
 
 static bool character_density_value_valid(uint16_t value)
 {
-    /* Independent A/B density sliders are retired; the fixed value is 4x. */
-    return value == CHARACTER_HARMONIC_DENSITY_X100;
+    return value == 100U || value == 200U ||
+           value == 300U || value == 400U;
 }
 
 esp_err_t dsp_engine_set_character_density(
@@ -2914,7 +2943,11 @@ esp_err_t dsp_engine_set_character_density(
         !character_density_value_valid(config->h3_density_x100))
         return ESP_ERR_INVALID_ARG;
 
-    /* Compatibility API: fixed 4x is immutable and has no runtime state. */
+    /* Diagnostic override only: these runtime atomics are deliberately not saved. */
+    atomic_store_explicit(&s_character_h2_density_x100,
+                          config->h2_density_x100, memory_order_release);
+    atomic_store_explicit(&s_character_h3_density_x100,
+                          config->h3_density_x100, memory_order_release);
     return ESP_OK;
 }
 
@@ -2922,8 +2955,10 @@ esp_err_t dsp_engine_get_character_density(dsp_character_density_t *out)
 {
     if (!out)
         return ESP_ERR_INVALID_ARG;
-    out->h2_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
-    out->h3_density_x100 = CHARACTER_HARMONIC_DENSITY_X100;
+    out->h2_density_x100 = (uint16_t)atomic_load_explicit(
+        &s_character_h2_density_x100, memory_order_acquire);
+    out->h3_density_x100 = (uint16_t)atomic_load_explicit(
+        &s_character_h3_density_x100, memory_order_acquire);
     return ESP_OK;
 }
 
@@ -2938,10 +2973,16 @@ esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
                           memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_p3_ratio_q, 0U,
                           memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_stage1_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage1_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage1_ratio_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_stage2_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_stage2_ratio_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_hf_pre_character_source_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_hf_character_component_rms_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_hf_character_to_pre_ratio_q, 0U, memory_order_relaxed);
+    atomic_store_explicit(&s_character_v8_hf_post_to_pre_ratio_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_hf_air_source_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_hf_air_rms_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_hf_air_ratio_q, 0U, memory_order_relaxed);
@@ -2950,6 +2991,8 @@ esp_err_t dsp_engine_set_character_v8_p3_meter(bool enabled)
     atomic_store_explicit(&s_character_v8_inband_ratio_q, 0U, memory_order_relaxed);
     atomic_store_explicit(&s_character_v8_p3_meter_enabled, enabled,
                           memory_order_release);
+    atomic_fetch_add_explicit(&s_character_v8_meter_generation, 1U,
+                              memory_order_release);
     return ESP_OK;
 }
 
@@ -2972,15 +3015,29 @@ esp_err_t dsp_engine_get_character_v8_p3_metrics(
     out->harmonic_to_dry_pct = (float)atomic_load_explicit(
         &s_character_v8_p3_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
+    out->stage1_source_rms = (float)atomic_load_explicit(
+        &s_character_v8_stage1_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage1_harmonic_rms = (float)atomic_load_explicit(
         &s_character_v8_stage1_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage1_to_band_pct = (float)atomic_load_explicit(
         &s_character_v8_stage1_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
+    out->stage2_source_rms = (float)atomic_load_explicit(
+        &s_character_v8_stage2_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage2_harmonic_rms = (float)atomic_load_explicit(
         &s_character_v8_stage2_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage2_to_band_pct = (float)atomic_load_explicit(
         &s_character_v8_stage2_ratio_q, memory_order_relaxed) *
+        (100.0f / CHARACTER_V8_METRIC_SCALE);
+    out->hf_air_pre_character_source_rms = (float)atomic_load_explicit(
+        &s_character_v8_hf_pre_character_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->hf_air_character_component_rms = (float)atomic_load_explicit(
+        &s_character_v8_hf_character_component_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->hf_air_character_to_pre_pct = (float)atomic_load_explicit(
+        &s_character_v8_hf_character_to_pre_ratio_q, memory_order_relaxed) *
+        (100.0f / CHARACTER_V8_METRIC_SCALE);
+    out->hf_air_post_to_pre_pct = (float)atomic_load_explicit(
+        &s_character_v8_hf_post_to_pre_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
     out->hf_air_source_rms = (float)atomic_load_explicit(
         &s_character_v8_hf_air_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
@@ -3452,6 +3509,21 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         &s_character_v8_p3_enabled, memory_order_acquire);
     const bool v8_p3_meter_enabled = atomic_load_explicit(
         &s_character_v8_p3_meter_enabled, memory_order_acquire);
+    const uint32_t meter_generation = atomic_load_explicit(
+        &s_character_v8_meter_generation, memory_order_acquire);
+    if (meter_generation != s_character_v8_meter_generation_seen) {
+        memset(s_character_v8_stage_source_state, 0,
+               sizeof(s_character_v8_stage_source_state));
+        memset(s_character_v8_hf_pre_character_band_a, 0,
+               sizeof(s_character_v8_hf_pre_character_band_a));
+        memset(s_character_v8_hf_character_component_band_a, 0,
+               sizeof(s_character_v8_hf_character_component_band_a));
+        s_character_v8_meter_generation_seen = meter_generation;
+    }
+    const uint32_t h2_density_target_q = atomic_load_explicit(
+        &s_character_h2_density_x100, memory_order_acquire);
+    const uint32_t h3_density_target_q = atomic_load_explicit(
+        &s_character_h3_density_x100, memory_order_acquire);
     const uint32_t v8_p1_strength_q = atomic_load_explicit(
         &s_character_v8_p1_strength_pct, memory_order_relaxed);
     const uint32_t v8_p2_strength_q = atomic_load_explicit(
@@ -3473,6 +3545,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         cs->v8_p3_stage2_dry_env = 0.0f;
         cs->v8_p3_hf_air_harmonic_env = 0.0f;
         cs->v8_p3_hf_air_source_env = 0.0f;
+        cs->v8_p3_hf_pre_character_source_env = 0.0f;
+        cs->v8_p3_hf_character_component_env = 0.0f;
         cs->v8_p3_inband_dry_env = 0.0f;
         cs->v8_p3_inband_harmonic_env = 0.0f;
         memset(s_character_v8_stage_residual_hpf, 0,
@@ -3488,6 +3562,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     float v8_p3_stage_dry_energy[CHARACTER_STAGE_COUNT] = {0.0f, 0.0f};
     float v8_p3_hf_air_energy = 0.0f;
     float v8_p3_hf_air_source_energy = 0.0f;
+    float v8_p3_hf_pre_character_source_energy = 0.0f;
+    float v8_p3_hf_character_component_energy = 0.0f;
     float v8_p3_inband_dry_energy = 0.0f;
     float v8_p3_inband_harmonic_energy = 0.0f;
 
@@ -3615,16 +3691,24 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     character_calculate_gain_coeffs(
         warmth_end, detail_end, drive_end,
         interaction_end, dynamic_end, diag_drive, &gain_end);
-    /*
-     * Fixed 4x density follows the complete Warmth/Detail/Drive coefficient
-     * calculation. It scales every generated core H2/H3 coefficient in both
-     * stages; P1/P2 reducers, IM guard and P3 remain downstream and unchanged.
-     */
+
+    /* Discrete 1x-4x audit settings ramp at block rate to avoid gain steps. */
+    const float h2_density_start = cs->h2_density_scale;
+    const float h3_density_start = cs->h3_density_scale;
+    const float h2_density_target = (float)h2_density_target_q * 0.01f;
+    const float h3_density_target = (float)h3_density_target_q * 0.01f;
+    const float h2_density_end = h2_density_start +
+        block_alpha * (h2_density_target - h2_density_start);
+    const float h3_density_end = h3_density_start +
+        block_alpha * (h3_density_target - h3_density_start);
+    cs->h2_density_scale = h2_density_end;
+    cs->h3_density_scale = h3_density_end;
+
     for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
-        gain_start.h2_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
-        gain_end.h2_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
-        gain_start.h3_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
-        gain_end.h3_gain[stage] *= CHARACTER_HARMONIC_DENSITY_MULTIPLIER;
+        gain_start.h2_gain[stage] *= h2_density_start;
+        gain_end.h2_gain[stage] *= h2_density_end;
+        gain_start.h3_gain[stage] *= h3_density_start;
+        gain_end.h3_gain[stage] *= h3_density_end;
     }
 
     float current_h2_gain[CHARACTER_STAGE_COUNT] = {
@@ -3796,6 +3880,19 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 inband_r, &character_filters.stage[1].input_lpf,
                 &s_character_v8_inband_state[1][1]);
             v8_p3_inband_dry_energy += inband_l * inband_l + inband_r * inband_r;
+
+            for (unsigned stage = 0; stage < CHARACTER_STAGE_COUNT; ++stage) {
+                for (unsigned ch = 0; ch < 2; ++ch) {
+                    float source = (ch == 0U) ? yl : yr;
+                    source = biquad_process_sample(
+                        source, &character_filters.stage[stage].input_hpf,
+                        &s_character_v8_stage_source_state[stage][ch][0]);
+                    source = biquad_process_sample(
+                        source, &character_filters.stage[stage].input_lpf,
+                        &s_character_v8_stage_source_state[stage][ch][1]);
+                    v8_p3_stage_dry_energy[stage] += source * source;
+                }
+            }
         }
 
         /*
@@ -3897,9 +3994,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                             dry[ch], &fc->input_hpf, &ss->input_hpf[ch]);
                         band = biquad_process_sample(
                             band, &fc->input_lpf, &ss->input_lpf[ch]);
-                        if (v8_p3_meter_enabled)
-                            v8_p3_stage_dry_energy[stage] += band * band;
-
                         const float band_power = band * band;
                         ss->mean_square[ch] += fc->ms_alpha *
                             (band_power - ss->mean_square[ch]);
@@ -4131,6 +4225,35 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                     s_character_active_stage_mask = 0;
                 }
             }
+        }
+
+        /* Meter-only split of the 2-5 kHz source before HF A/Presence.
+         * pre + Character-component reconstructs the post-Character source;
+         * this observation path never feeds the audio output. */
+        if (v8_p3_meter_enabled) {
+            const float pre_l = yl - v8_p3_core_harmonic_l;
+            const float pre_r = yr - v8_p3_core_harmonic_r;
+            const float pre_band_l = biquad_process_sample(
+                pre_l, &character_filters.hf_band_a,
+                &s_character_v8_hf_pre_character_band_a[0]);
+            const float pre_band_r = biquad_process_sample(
+                pre_r, &character_filters.hf_band_a,
+                &s_character_v8_hf_pre_character_band_a[1]);
+            const float character_band_l = biquad_process_sample(
+                v8_p3_core_harmonic_l, &character_filters.hf_band_a,
+                &s_character_v8_hf_character_component_band_a[0]);
+            const float character_band_r = biquad_process_sample(
+                v8_p3_core_harmonic_r, &character_filters.hf_band_a,
+                &s_character_v8_hf_character_component_band_a[1]);
+            const float post_band_l = pre_band_l + character_band_l;
+            const float post_band_r = pre_band_r + character_band_r;
+            v8_p3_hf_pre_character_source_energy +=
+                pre_band_l * pre_band_l + pre_band_r * pre_band_r;
+            v8_p3_hf_character_component_energy +=
+                character_band_l * character_band_l +
+                character_band_r * character_band_r;
+            v8_p3_hf_air_source_energy +=
+                post_band_l * post_band_l + post_band_r * post_band_r;
         }
 
         /*
@@ -4418,8 +4541,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
                     if (air_active) {
                         const float band_a_power = band_a_square[ch];
-                        if (v8_p3_meter_enabled)
-                            v8_p3_hf_air_source_energy += band_a_power;
                         hf->air_mean_square[ch] += character_filters.hf_air_alpha *
                             (band_a_power - hf->air_mean_square[ch]);
                         const float h2_residual = biquad_process_sample(
@@ -4616,6 +4737,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 sqrtf(v8_p3_stage_harmonic_energy[1] * inv_sample_count);
             const float stage2_dry_rms =
                 sqrtf(v8_p3_stage_dry_energy[1] * inv_sample_count);
+            const float hf_pre_character_source_rms =
+                sqrtf(v8_p3_hf_pre_character_source_energy * inv_sample_count);
+            const float hf_character_component_rms =
+                sqrtf(v8_p3_hf_character_component_energy * inv_sample_count);
             const float hf_air_source_rms =
                 sqrtf(v8_p3_hf_air_source_energy * inv_sample_count);
             const float hf_air_harmonic_rms =
@@ -4636,6 +4761,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (hf_air_harmonic_rms > cs->v8_p3_hf_air_harmonic_env) ? 0.30f : 0.08f;
             const float hf_air_source_alpha =
                 (hf_air_source_rms > cs->v8_p3_hf_air_source_env) ? 0.30f : 0.08f;
+            const float hf_pre_character_alpha =
+                (hf_pre_character_source_rms > cs->v8_p3_hf_pre_character_source_env)
+                    ? 0.30f : 0.08f;
+            const float hf_character_component_alpha =
+                (hf_character_component_rms > cs->v8_p3_hf_character_component_env)
+                    ? 0.30f : 0.08f;
             const float inband_dry_alpha =
                 (inband_dry_rms > cs->v8_p3_inband_dry_env) ? 0.30f : 0.08f;
             const float inband_harmonic_alpha =
@@ -4652,6 +4783,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 (hf_air_harmonic_rms - cs->v8_p3_hf_air_harmonic_env);
             cs->v8_p3_hf_air_source_env += hf_air_source_alpha *
                 (hf_air_source_rms - cs->v8_p3_hf_air_source_env);
+            cs->v8_p3_hf_pre_character_source_env += hf_pre_character_alpha *
+                (hf_pre_character_source_rms - cs->v8_p3_hf_pre_character_source_env);
+            cs->v8_p3_hf_character_component_env += hf_character_component_alpha *
+                (hf_character_component_rms - cs->v8_p3_hf_character_component_env);
             cs->v8_p3_inband_dry_env += inband_dry_alpha *
                 (inband_dry_rms - cs->v8_p3_inband_dry_env);
             cs->v8_p3_inband_harmonic_env += inband_harmonic_alpha *
@@ -4664,16 +4799,42 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
                 ? cs->v8_p3_inband_harmonic_env / cs->v8_p3_inband_dry_env : 0.0f;
             const float hf_air_ratio = (cs->v8_p3_hf_air_source_env > 1.0e-6f)
                 ? cs->v8_p3_hf_air_harmonic_env / cs->v8_p3_hf_air_source_env : 0.0f;
+            const float hf_character_to_pre_ratio =
+                (cs->v8_p3_hf_pre_character_source_env > 1.0e-6f)
+                    ? cs->v8_p3_hf_character_component_env /
+                      cs->v8_p3_hf_pre_character_source_env : 0.0f;
+            const float hf_post_to_pre_ratio =
+                (cs->v8_p3_hf_pre_character_source_env > 1.0e-6f)
+                    ? cs->v8_p3_hf_air_source_env /
+                      cs->v8_p3_hf_pre_character_source_env : 0.0f;
+            atomic_store_explicit(&s_character_v8_stage1_source_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_stage1_dry_env),
+                memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage1_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_stage1_harmonic_env),
                 memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage1_ratio_q,
                 character_v8_metric_to_q(stage1_ratio), memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_stage2_source_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_stage2_dry_env),
+                memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage2_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_stage2_harmonic_env),
                 memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_stage2_ratio_q,
                 character_v8_metric_to_q(stage2_ratio), memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_hf_pre_character_source_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_hf_pre_character_source_env),
+                memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_hf_character_component_rms_q,
+                character_v8_metric_to_q(cs->v8_p3_hf_character_component_env),
+                memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_hf_character_to_pre_ratio_q,
+                character_v8_metric_to_q(hf_character_to_pre_ratio),
+                memory_order_relaxed);
+            atomic_store_explicit(&s_character_v8_hf_post_to_pre_ratio_q,
+                character_v8_metric_to_q(hf_post_to_pre_ratio),
+                memory_order_relaxed);
             atomic_store_explicit(&s_character_v8_hf_air_source_rms_q,
                 character_v8_metric_to_q(cs->v8_p3_hf_air_source_env),
                 memory_order_relaxed);
