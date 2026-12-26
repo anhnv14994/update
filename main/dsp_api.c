@@ -2195,9 +2195,13 @@ static esp_err_t send_character_v8_p3_state(httpd_req_t *req)
                             metrics.harmonic_to_dry_pct);
     cJSON_AddNumberToObject(root, "stage1_source_rms", metrics.stage1_source_rms);
     cJSON_AddNumberToObject(root, "stage1_harmonic_rms", metrics.stage1_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage1_h2_component_rms", metrics.stage1_h2_component_rms);
+    cJSON_AddNumberToObject(root, "stage1_h3_component_rms", metrics.stage1_h3_component_rms);
     cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
     cJSON_AddNumberToObject(root, "stage2_source_rms", metrics.stage2_source_rms);
     cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage2_h2_component_rms", metrics.stage2_h2_component_rms);
+    cJSON_AddNumberToObject(root, "stage2_h3_component_rms", metrics.stage2_h3_component_rms);
     cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
     cJSON_AddNumberToObject(root, "hf_air_pre_character_source_rms",
                             metrics.hf_air_pre_character_source_rms);
@@ -2292,9 +2296,13 @@ static esp_err_t send_character_v8_state(httpd_req_t *req)
                             metrics.harmonic_to_dry_pct);
     cJSON_AddNumberToObject(root, "stage1_source_rms", metrics.stage1_source_rms);
     cJSON_AddNumberToObject(root, "stage1_harmonic_rms", metrics.stage1_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage1_h2_component_rms", metrics.stage1_h2_component_rms);
+    cJSON_AddNumberToObject(root, "stage1_h3_component_rms", metrics.stage1_h3_component_rms);
     cJSON_AddNumberToObject(root, "stage1_to_band_pct", metrics.stage1_to_band_pct);
     cJSON_AddNumberToObject(root, "stage2_source_rms", metrics.stage2_source_rms);
     cJSON_AddNumberToObject(root, "stage2_harmonic_rms", metrics.stage2_harmonic_rms);
+    cJSON_AddNumberToObject(root, "stage2_h2_component_rms", metrics.stage2_h2_component_rms);
+    cJSON_AddNumberToObject(root, "stage2_h3_component_rms", metrics.stage2_h3_component_rms);
     cJSON_AddNumberToObject(root, "stage2_to_band_pct", metrics.stage2_to_band_pct);
     cJSON_AddNumberToObject(root, "hf_air_pre_character_source_rms",
                             metrics.hf_air_pre_character_source_rms);
