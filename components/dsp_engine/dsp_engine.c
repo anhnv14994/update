@@ -3036,6 +3036,10 @@ esp_err_t dsp_engine_get_character_v8_p3_metrics(
         &s_character_v8_stage1_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage1_harmonic_rms = (float)atomic_load_explicit(
         &s_character_v8_stage1_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->stage1_h2_component_rms = (float)atomic_load_explicit(
+        &s_character_v8_stage1_h2_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->stage1_h3_component_rms = (float)atomic_load_explicit(
+        &s_character_v8_stage1_h3_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage1_to_band_pct = (float)atomic_load_explicit(
         &s_character_v8_stage1_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
@@ -3043,6 +3047,10 @@ esp_err_t dsp_engine_get_character_v8_p3_metrics(
         &s_character_v8_stage2_source_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage2_harmonic_rms = (float)atomic_load_explicit(
         &s_character_v8_stage2_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->stage2_h2_component_rms = (float)atomic_load_explicit(
+        &s_character_v8_stage2_h2_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
+    out->stage2_h3_component_rms = (float)atomic_load_explicit(
+        &s_character_v8_stage2_h3_rms_q, memory_order_relaxed) / CHARACTER_V8_METRIC_SCALE;
     out->stage2_to_band_pct = (float)atomic_load_explicit(
         &s_character_v8_stage2_ratio_q, memory_order_relaxed) *
         (100.0f / CHARACTER_V8_METRIC_SCALE);
