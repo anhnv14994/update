@@ -69,6 +69,7 @@ static char*	rsa_apply(unsigned char *input, int inlen, int *outlen, int mode);
 static int  	base64_pad(char *src, char **padded);
 static int 		base64_encode(const void *data, int size, char **str);
 static int 		base64_decode(const char *str, void *data);
+static bool 	base64_decode_bounded(const char *str, void *data, size_t capacity, size_t *decoded_len);
 
 enum { RSA_MODE_KEY, RSA_MODE_AUTH };
 
@@ -327,47 +328,62 @@ static void rtsp_thread(void *arg) {
 }
 
 /*----------------------------------------------------------------------------*/
-static void apple_challenge(raop_ctx_t *ctx, int sock, key_data_t *req_headers, key_data_t *resp_headers) {
+static bool apple_challenge(raop_ctx_t *ctx, int sock,
+                             key_data_t *req_headers, key_data_t *resp_headers) {
 	char *hdr = kd_lookup(req_headers, "Apple-Challenge");
-	if (!hdr)
-		return;
+	char data[32] = {0};
+	size_t decoded_len = 0;
+	int n = 0;
 
-	// try to re-acquire IP address if we were missing it
+	(void)sock;
+	if (!hdr) return true;
+
+	// The 32-byte response reserves 10 bytes for IPv4 + MAC.
+	// Reject oversized input before decoding into the fixed stack buffer.
+	size_t hdr_len = strnlen(hdr, 33U);
+	if (hdr_len == 0U || hdr_len > 32U ||
+	    !base64_decode_bounded(hdr, data, sizeof(data) - 10U, &decoded_len)) {
+		LOG_WARN("rejecting malformed or oversized Apple-Challenge", NULL);
+		return false;
+	}
+
 	if (S_ADDR(ctx->host) == INADDR_ANY) {
 		S_ADDR(ctx->host) = get_localhost(NULL);
 		LOG_INFO("[%p]: IP was missing, trying to get it %s", ctx, inet_ntoa(ctx->host));
 	}
 
-	char *buf_pad = NULL;
+	unsigned char *p = (unsigned char *)data + decoded_len;
+	memcpy(p, &S_ADDR(ctx->host), 4);
+	p += 4;
+	memcpy(p, ctx->mac, 6);
+	p += 6;
+	memset(p, 0, sizeof(data) - (size_t)(p - (unsigned char *)data));
 
-	// need to pad the base64 string as apple devices don't
-	base64_pad(hdr, &buf_pad);
-
-	char data[32];
-	char *p = data + min(base64_decode(buf_pad, data), 32-10);
-	p = (char*) memcpy(p, &S_ADDR(ctx->host), 4) + 4;
-	p = (char*) memcpy(p, ctx->mac, 6) + 6;
-	memset(p, 0, 32 - (p - data));
-
-	char hex_dump[65];
-	for (int j = 0; j < 32; j++) {
-			sprintf(hex_dump + (j * 2), "%02x", (unsigned char)data[j]);
+	char *rsa_result = rsa_apply((unsigned char *)data, sizeof(data), &n, RSA_MODE_AUTH);
+	if (!rsa_result || n <= 0) {
+		if (rsa_result) free(rsa_result);
+		LOG_ERROR("Apple-Challenge RSA operation failed", NULL);
+		return false;
 	}
-	hex_dump[64] = '\0';
-	int n;
-	char *rsa_result = rsa_apply((unsigned char*) data, 32, &n, RSA_MODE_AUTH);
 
 	char *data_b64 = NULL;
-	base64_encode(rsa_result, n, &data_b64);
+	if (base64_encode(rsa_result, n, &data_b64) < 0 || !data_b64) {
+		free(rsa_result);
+		if (data_b64) free(data_b64);
+		LOG_ERROR("Apple-Challenge response encoding failed", NULL);
+		return false;
+	}
 
-	// remove padding as well (seems to be optional now)
-	for (n = strlen(data_b64) - 1; n > 0 && data_b64[n] == '='; data_b64[n--] = '\0');
+	// Remove optional Base64 padding.
+	size_t encoded_len = strlen(data_b64);
+	while (encoded_len > 0U && data_b64[encoded_len - 1U] == '=') {
+		data_b64[--encoded_len] = '\0';
+	}
 
-	kd_add(resp_headers, "Apple-Response", data_b64);
-
-	if (rsa_result) free(rsa_result);
-	if (buf_pad) free(buf_pad);
-	if (data_b64) free(data_b64);
+	bool added = kd_add(resp_headers, "Apple-Response", data_b64);
+	free(rsa_result);
+	free(data_b64);
+	return added;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -377,20 +393,27 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 	key_data_t headers[32], resp[16] = { {NULL, NULL} };
 	int len;
 	bool success = true;
+	bool bad_request = false;
 
 	LOG_DEBUG("[%p]: received %s", ctx, method);
 
-	if (!http_parse(sock, method, headers, &body, &len)) {
+	if (!http_parse(sock, method, sizeof(method), headers, &body, &len)) {
 		if (body) free(body);
 		kd_free(headers);
 		return false;
 	}
 
-	// Handle Apple-Challenge
-	apple_challenge(ctx, sock, headers, resp);
+	// Reject malformed Apple-Challenge instead of processing the request.
+	if (!apple_challenge(ctx, sock, headers, resp)) {
+		if (body) free(body);
+		kd_free(resp);
+		kd_free(headers);
+		return false;
+	}
 
-	// standard headers
-	kd_add(resp, "CSeq", kd_lookup(headers, "CSeq"));
+	// CSeq is optional in incomplete requests.
+	buf = kd_lookup(headers, "CSeq");
+	if (buf) kd_add(resp, "CSeq", buf);
 	kd_add(resp, "Server", "AirTunes/105.1");
 
 	// method-specific headers
@@ -399,57 +422,87 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 		kd_add(resp, "Public", "ANNOUNCE, SETUP, RECORD, PAUSE, FLUSH, TEARDOWN, OPTIONS, GET_PARAMETER, SET_PARAMETER");
 
 	} else if (!strcmp(method, "ANNOUNCE")) {
-		char *padded, *p;
+		char *padded = NULL, *p = NULL;
+		char *dacp_id = kd_lookup(headers, "DACP-ID");
+		char *active_remote_id = kd_lookup(headers, "Active-Remote");
 
-		if (ctx->rtsp.aeskey) free(ctx->rtsp.aeskey);
-		if (ctx->rtsp.aesiv) free(ctx->rtsp.aesiv);
-		if (ctx->rtsp.fmtp) free(ctx->rtsp.fmtp);
-		ctx->rtsp.aeskey = NULL;
-		ctx->rtsp.aesiv = NULL;
-		ctx->rtsp.fmtp = NULL;
+		// ANNOUNCE must contain a non-empty SDP body. Validate fixed-size IDs
+		// before copying them into the RAOP context.
+		if (!body || len <= 0 ||
+		    (dacp_id && strlen(dacp_id) >= sizeof(ctx->active_remote.DACPid)) ||
+		    (active_remote_id && strlen(active_remote_id) >= sizeof(ctx->active_remote.id))) {
+			LOG_WARN("rejecting ANNOUNCE with missing body or oversized remote identifiers", NULL);
+			success = false;
+			bad_request = true;
+		} else {
+			if (ctx->rtsp.aeskey) free(ctx->rtsp.aeskey);
+			if (ctx->rtsp.aesiv) free(ctx->rtsp.aesiv);
+			if (ctx->rtsp.fmtp) free(ctx->rtsp.fmtp);
+			ctx->rtsp.aeskey = NULL;
+			ctx->rtsp.aesiv = NULL;
+			ctx->rtsp.fmtp = NULL;
 
-		if ((p = strcasestr(body, "rsaaeskey")) != NULL) {
-			unsigned char *aeskey;
-			int len, outlen;
+			if ((p = strcasestr(body, "rsaaeskey")) != NULL) {
+				unsigned char *aeskey = NULL;
+				int key_len, outlen = 0;
+				char *key_text = strextract(p, ":", "\r\n");
+				if (key_text && base64_pad(key_text, &padded) > 0 && padded) {
+					aeskey = malloc(strlen(padded) + 1U);
+					if (aeskey) {
+						key_len = base64_decode(padded, aeskey);
+						if (key_len > 0)
+							ctx->rtsp.aeskey = rsa_apply(aeskey, key_len, &outlen, RSA_MODE_KEY);
+					}
+				}
+				if (!ctx->rtsp.aeskey) {
+					LOG_WARN("invalid or undecodable rsaaeskey in ANNOUNCE", NULL);
+					success = false;
+					bad_request = true;
+				}
+				if (key_text) free(key_text);
+				if (aeskey) free(aeskey);
+				if (padded) { free(padded); padded = NULL; }
+			}
 
-			p = strextract(p, ":", "\r\n");
-			base64_pad(p, &padded);
-			aeskey = malloc(strlen(padded));
-			len = base64_decode(padded, aeskey);
-			ctx->rtsp.aeskey = rsa_apply(aeskey, len, &outlen, RSA_MODE_KEY);
+			if (success && (p = strcasestr(body, "aesiv")) != NULL) {
+				char *iv_text = strextract(p, ":", "\r\n");
+				if (iv_text && base64_pad(iv_text, &padded) > 0 && padded) {
+					ctx->rtsp.aesiv = malloc(strlen(padded) + 1U);
+					if (ctx->rtsp.aesiv && base64_decode(padded, ctx->rtsp.aesiv) <= 0) {
+						free(ctx->rtsp.aesiv);
+						ctx->rtsp.aesiv = NULL;
+					}
+				}
+				if (!ctx->rtsp.aesiv) {
+					LOG_WARN("invalid or undecodable aesiv in ANNOUNCE", NULL);
+					success = false;
+					bad_request = true;
+				}
+				if (iv_text) free(iv_text);
+				if (padded) { free(padded); padded = NULL; }
+			}
 
-			free(p);
-			free(aeskey);
-			free(padded);
+			if (success && (p = strcasestr(body, "fmtp")) != NULL) {
+				char *fmtp_text = strextract(p, ":", "\r\n");
+				if (fmtp_text) {
+					ctx->rtsp.fmtp = strdup(fmtp_text);
+					free(fmtp_text);
+				}
+			}
+
+			if (success) {
+				if (dacp_id) memcpy(ctx->active_remote.DACPid, dacp_id, strlen(dacp_id) + 1U);
+				if (active_remote_id) memcpy(ctx->active_remote.id, active_remote_id, strlen(active_remote_id) + 1U);
+
+				ctx->active_remote.running = true;
+				ctx->active_remote.destroy_mutex = xSemaphoreCreateBinary();
+				ctx->active_remote.xTaskBuffer = (StaticTask_t*) heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+				ctx->active_remote.thread = xTaskCreateStaticPinnedToCore((TaskFunction_t) search_remote, "search_remote", SEARCH_STACK_SIZE, ctx,
+															ESP_TASK_PRIO_MIN + 2, ctx->active_remote.xStack, ctx->active_remote.xTaskBuffer,
+															tskNO_AFFINITY);
+			}
+			if (padded) free(padded);
 		}
-
-		if ((p = strcasestr(body, "aesiv")) != NULL) {
-			p = strextract(p, ":", "\r\n");
-			base64_pad(p, &padded);
-			ctx->rtsp.aesiv = malloc(strlen(padded));
-			base64_decode(padded, ctx->rtsp.aesiv);
-
-			free(p);
-			free(padded);
-		}
-
-		if ((p = strcasestr(body, "fmtp")) != NULL) {
-			p = strextract(p, ":", "\r\n");
-			ctx->rtsp.fmtp = strdup(p);
-			free(p);
-		}
-
-		// on announce, search remote
-		if ((buf = kd_lookup(headers, "DACP-ID")) != NULL) strcpy(ctx->active_remote.DACPid, buf);
-		if ((buf = kd_lookup(headers, "Active-Remote")) != NULL) strcpy(ctx->active_remote.id, buf);
-
-		ctx->active_remote.running = true;
-		ctx->active_remote.destroy_mutex = xSemaphoreCreateBinary();
-		ctx->active_remote.xTaskBuffer = (StaticTask_t*) heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-		ctx->active_remote.thread = xTaskCreateStaticPinnedToCore( (TaskFunction_t) search_remote, "search_remote", SEARCH_STACK_SIZE, ctx,
-                                                            ESP_TASK_PRIO_MIN + 2, ctx->active_remote.xStack, ctx->active_remote.xTaskBuffer,
-                                                            tskNO_AFFINITY );
-
 	} else if (!strcmp(method, "SETUP") && ((buf = kd_lookup(headers, "Transport")) != NULL)) {
 		char *p;
 		rtp_resp_t rtp = { 0 };
@@ -503,8 +556,8 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 		char *p;
 
 		buf = kd_lookup(headers, "RTP-Info");
-		if ((p = strcasestr(buf, "seq")) != NULL) sscanf(p, "%*[^=]=%hu", &seqno);
-		if ((p = strcasestr(buf, "rtptime")) != NULL) sscanf(p, "%*[^=]=%u", &rtptime);
+		if (buf && (p = strcasestr(buf, "seq")) != NULL) sscanf(p, "%*[^=]=%hu", &seqno);
+		if (buf && (p = strcasestr(buf, "rtptime")) != NULL) sscanf(p, "%*[^=]=%u", &rtptime);
 
 		if (ctx->rtp && rtp_flush(ctx->rtp, seqno, rtptime, true)) {
 			success = ctx->cmd_cb(RAOP_INT_FLUSH);
@@ -574,8 +627,7 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 	if (success) {
 		buf = http_send(sock, "RTSP/1.0 200 OK", resp);
 	} else {
-		buf = http_send(sock, "RTSP/1.0 503 ERROR", NULL);
-		closesocket(sock);
+		buf = http_send(sock, bad_request ? "RTSP/1.0 400 Bad Request" : "RTSP/1.0 503 ERROR", NULL);
 	}
 
 	if (body) free(body);
@@ -583,7 +635,7 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 	kd_free(resp);
 	kd_free(headers);
 
-	return true;
+	return success;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -762,15 +814,20 @@ const static char base64_chars[] =
 /*----------------------------------------------------------------------------*/
 static int  base64_pad(char *src, char **padded)
 {
-	int n;
-
-	n = strlen(src) + strlen(src) % 4;
-	*padded = malloc(n + 1);
-	memset(*padded, '=', n);
-	memcpy(*padded, src, strlen(src));
+	if (!src || !padded) return -1;
+	size_t src_len = strlen(src);
+	size_t pad_len = (4U - (src_len % 4U)) % 4U;
+	int n = (int)(src_len + pad_len);
+	*padded = malloc((size_t)n + 1U);
+	if (!*padded) return -1;
+	memcpy(*padded, src, src_len);
+	memset(*padded + src_len, '=', pad_len);
 	(*padded)[n] = '\0';
+	return n;
+}
 
-	return strlen(*padded);
+/*----------------------------------------------------------------------------*/
+static int pos
 }
 
 /*----------------------------------------------------------------------------*/
@@ -781,6 +838,51 @@ static int pos(char c)
 	if (*p == c)
 		return p - base64_chars;
 	return -1;
+}
+
+/* Decode Base64 only after validating syntax and output capacity. */
+static bool base64_decode_bounded(const char *str, void *data,
+                                  size_t capacity, size_t *decoded_len)
+{
+	if (!str || !data || !decoded_len) return false;
+	*decoded_len = 0;
+
+	size_t len = strlen(str);
+	if (len == 0U || len > 32U || (len % 4U) == 1U) return false;
+
+	size_t data_len = len;
+	while (data_len > 0U && str[data_len - 1U] == '=') data_len--;
+	size_t padding = len - data_len;
+	if (padding > 2U) return false;
+	if (padding > 0U && (len % 4U) != 0U) return false;
+	if ((padding == 1U && (data_len % 4U) != 3U) ||
+	    (padding == 2U && (data_len % 4U) != 2U) ||
+	    (padding == 0U && (data_len % 4U) == 1U)) return false;
+
+	size_t expected = (data_len / 4U) * 3U;
+	size_t rem = data_len % 4U;
+	if (rem == 2U) expected += 1U;
+	else if (rem == 3U) expected += 2U;
+	if (expected > capacity) return false;
+
+	unsigned int accumulator = 0U;
+	unsigned int bits = 0U;
+	size_t out = 0U;
+	for (size_t i = 0U; i < data_len; ++i) {
+		int value = pos(str[i]);
+		if (value < 0) return false;
+		accumulator = (accumulator << 6) | (unsigned int)value;
+		bits += 6U;
+		if (bits >= 8U) {
+			bits -= 8U;
+			((unsigned char *)data)[out++] =
+				(unsigned char)((accumulator >> bits) & 0xffU);
+		}
+	}
+	if (bits != 0U && (accumulator & ((1U << bits) - 1U)) != 0U) return false;
+	if (out != expected) return false;
+	*decoded_len = out;
+	return true;
 }
 
 /*----------------------------------------------------------------------------*/
