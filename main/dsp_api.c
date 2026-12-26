@@ -1344,16 +1344,62 @@ static esp_err_t save_character_profile(dsp_character_mode_t mode)
     return err;
 }
 
+static esp_err_t save_active_character_mode(dsp_character_mode_t mode)
+{
+    if (mode != DSP_CHARACTER_CUSTOM &&
+        mode != DSP_CHARACTER_NEARFIELD &&
+        mode != DSP_CHARACTER_ROOM)
+        return ESP_ERR_INVALID_ARG;
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
+    if (err != ESP_OK)
+        return err;
+    err = nvs_set_u8(nvs, "char_active", (uint8_t)mode);
+    if (err == ESP_OK)
+        err = nvs_commit(nvs);
+    nvs_close(nvs);
+    return err;
+}
+
+static esp_err_t load_active_character_mode(dsp_character_mode_t *mode)
+{
+    if (!mode)
+        return ESP_ERR_INVALID_ARG;
+
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
+    if (err != ESP_OK)
+        return err;
+
+    uint8_t stored = (uint8_t)DSP_CHARACTER_CUSTOM;
+    err = nvs_get_u8(nvs, "char_active", &stored);
+    nvs_close(nvs);
+    if (err != ESP_OK)
+        return err;
+
+    if (stored > DSP_CHARACTER_ROOM)
+        return ESP_ERR_INVALID_STATE;
+    *mode = (dsp_character_mode_t)stored;
+    return ESP_OK;
+}
+
 static esp_err_t save_active_character_profile(void)
 {
     dsp_character_t character;
     esp_err_t err = dsp_engine_get_character(&character);
     if (err != ESP_OK)
         return err;
+    if (character.mode == DSP_CHARACTER_CUSTOM)
+        return save_active_character_mode(DSP_CHARACTER_CUSTOM);
     if (character.mode != DSP_CHARACTER_NEARFIELD &&
         character.mode != DSP_CHARACTER_ROOM)
-        return ESP_OK;
-    return save_character_profile(character.mode);
+        return ESP_ERR_INVALID_STATE;
+
+    err = save_character_profile(character.mode);
+    if (err == ESP_OK)
+        err = save_active_character_mode(character.mode);
+    return err;
 }
 
 static esp_err_t apply_character_profile_blob(
@@ -1408,23 +1454,51 @@ static esp_err_t apply_character_profile_blob(
  * an existing profile, seed its independent record from the current config. */
 static esp_err_t load_active_character_profile_or_seed(void)
 {
-    dsp_character_t character;
-    esp_err_t err = dsp_engine_get_character(&character);
-    if (err != ESP_OK)
-        return err;
-    if (character.mode != DSP_CHARACTER_NEARFIELD &&
-        character.mode != DSP_CHARACTER_ROOM)
+    dsp_character_mode_t active_mode = DSP_CHARACTER_CUSTOM;
+    esp_err_t err = load_active_character_mode(&active_mode);
+
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        /* Migrate older firmware: infer the active profile from the preset's
+         * Character mode only when no independent selection has been saved. */
+        dsp_character_t legacy_character;
+        err = dsp_engine_get_character(&legacy_character);
+        if (err != ESP_OK)
+            return err;
+        active_mode = legacy_character.mode;
+        if (active_mode == DSP_CHARACTER_CUSTOM)
+            return ESP_OK;
+        if (active_mode != DSP_CHARACTER_NEARFIELD &&
+            active_mode != DSP_CHARACTER_ROOM)
+            return ESP_OK;
+    } else if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Cannot read active Character profile selection: %s",
+                 esp_err_to_name(err));
+        return ESP_OK;
+    }
+
+    if (active_mode == DSP_CHARACTER_CUSTOM)
         return ESP_OK;
 
     dsp_character_profile_blob_t blob;
-    err = load_character_profile(character.mode, &blob);
+    err = load_character_profile(active_mode, &blob);
     if (err == ESP_OK)
         return apply_character_profile_blob(&blob);
+
     if (err == ESP_ERR_NVS_NOT_FOUND) {
-        esp_err_t save_err = save_character_profile(character.mode);
-        if (save_err != ESP_OK)
-            ESP_LOGW(TAG, "Could not seed Character profile snapshot: %s",
-                     esp_err_to_name(save_err));
+        /* This is a one-time migration for pre-profile NVS state. */
+        dsp_character_t current;
+        if (dsp_engine_get_character(&current) == ESP_OK &&
+            current.mode == active_mode) {
+            esp_err_t save_err = save_character_profile(active_mode);
+            if (save_err == ESP_OK)
+                save_err = save_active_character_mode(active_mode);
+            if (save_err != ESP_OK)
+                ESP_LOGW(TAG, "Could not seed Character profile snapshot: %s",
+                         esp_err_to_name(save_err));
+        } else {
+            ESP_LOGW(TAG, "Active Character profile %u has no snapshot; retaining current preset Character",
+                     (unsigned)active_mode);
+        }
         return ESP_OK;
     }
 
