@@ -296,7 +296,7 @@ static esp_err_t update_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No OTA partition");
         return ESP_FAIL;
     }
-    if (req->content_len <= 0 ||
+    if (req->content_len == 0U ||
         (size_t)req->content_len > update_partition->size) {
         ESP_LOGW(TAG, "Rejected OTA image size: %d (partition=%u)",
                  (int)req->content_len, (unsigned)update_partition->size);
