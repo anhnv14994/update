@@ -419,7 +419,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
-      <div class="peq-subtitle">Stage source là tín hiệu sau PEQ trước Character, kể cả khi Character OFF. HF pre / Character component / post là RMS riêng trong 2–5 kHz trước HF A/Presence; component/pre và post/pre là tỷ lệ biên độ RMS, không phải THD. HF Presence H/D là residual Presence / nguồn sau Character. Các RMS nhánh không cộng số học thành RMS tổng vì có thể tương quan pha.</div>
+      <div class="peq-subtitle">Stage source là tín hiệu sau PEQ trước Character, kể cả khi Character OFF. H2-shaped/H3-shaped là hai thành phần của polynomial residual (even/odd), đo riêng qua cùng residual HPF; đây không phải phép FFT xác nhận harmonic spectrum và hai RMS không cộng số học thành total vì có tương quan pha. HF pre / Character component / post là RMS riêng trong 2–5 kHz trước HF A/Presence; component/pre và post/pre là tỷ lệ biên độ RMS, không phải THD. HF Presence H/D là residual Presence / nguồn sau Character.</div>
     </div>
 
   </div>
@@ -2424,8 +2424,10 @@ function renderCharacterV8(){
     const fmtPct = value => Number(value ?? 0).toFixed(2) + "%";
     metrics.textContent =
       `Blocks ${blocks} · Full-band dry ${fmtRms(v.dry_rms)} · Residual ${fmtRms(v.harmonic_rms)} · H/D ${fmtPct(v.harmonic_to_dry_pct)}\n` +
-      `Stage 1 (80–450 Hz): source ${fmtRms(v.stage1_source_rms)} · residual ${fmtRms(v.stage1_harmonic_rms)} · H/D ${fmtPct(v.stage1_to_band_pct)}\n` +
-      `Stage 2 (250–1400 Hz): source ${fmtRms(v.stage2_source_rms)} · residual ${fmtRms(v.stage2_harmonic_rms)} · H/D ${fmtPct(v.stage2_to_band_pct)}\n` +
+      `Stage 1 (80–450 Hz): source ${fmtRms(v.stage1_source_rms)} · total residual ${fmtRms(v.stage1_harmonic_rms)}\n` +
+      `  H2-shaped ${fmtRms(v.stage1_h2_component_rms)} · H3-shaped ${fmtRms(v.stage1_h3_component_rms)} · total/source ${fmtPct(v.stage1_to_band_pct)}\n` +
+      `Stage 2 (250–1400 Hz): source ${fmtRms(v.stage2_source_rms)} · total residual ${fmtRms(v.stage2_harmonic_rms)}\n` +
+      `  H2-shaped ${fmtRms(v.stage2_h2_component_rms)} · H3-shaped ${fmtRms(v.stage2_h3_component_rms)} · total/source ${fmtPct(v.stage2_to_band_pct)}\n` +
       `HF 2–5 kHz: pre-Character ${fmtRms(v.hf_air_pre_character_source_rms)} · Character component ${fmtRms(v.hf_air_character_component_rms)} · post-Character ${fmtRms(v.hf_air_source_rms)}\n` +
       `HF source ratios: Character/pre ${fmtPct(v.hf_air_character_to_pre_pct)} · post/pre ${fmtPct(v.hf_air_post_to_pre_pct)}\n` +
       `HF Presence residual ${fmtRms(v.hf_air_harmonic_rms)} · H/D ${fmtPct(v.hf_air_to_band_pct)}\n` +
