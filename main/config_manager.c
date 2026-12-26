@@ -6,6 +6,31 @@
 #include <string.h>
 #include <ctype.h>
 
+static bool audio_pin_allowed(int pin)
+{
+    /* ESP32-S3 N16R8: avoid flash/PSRAM, strapping, USB and GPIO12 (PCM5102A XSMT). */
+    switch (pin) {
+        case 1: case 2:
+        case 4: case 5: case 6: case 7: case 8:
+        case 9: case 10: case 11:
+        case 13: case 14: case 15: case 16: case 17: case 18:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool audio_pin_map_valid(int bck_pin, int ws_pin, int dout_pin)
+{
+    return audio_pin_allowed(bck_pin) &&
+           audio_pin_allowed(ws_pin) &&
+           audio_pin_allowed(dout_pin) &&
+           bck_pin != ws_pin &&
+           bck_pin != dout_pin &&
+           ws_pin != dout_pin;
+}
+
+
 static const char *TAG = "config_manager";
 
 #define DEVICE_NAMESPACE  "device_config"
@@ -91,6 +116,15 @@ esp_err_t config_manager_load(app_config_t *config)
                  config->bck_pin, config->ws_pin, config->dout_pin);
     }
 
+    if (!audio_pin_map_valid(config->bck_pin, config->ws_pin, config->dout_pin)) {
+        ESP_LOGE(TAG, "Saved I2S pins are unsafe/invalid (BCK=%d WS=%d DOUT=%d); restoring GPIO9/11/10",
+                 config->bck_pin, config->ws_pin, config->dout_pin);
+        config->bck_pin = CONFIG_DEFAULT_BCK_PIN;
+        config->ws_pin = CONFIG_DEFAULT_WS_PIN;
+        config->dout_pin = CONFIG_DEFAULT_DOUT_PIN;
+        (void)config_manager_save_audio(config->bck_pin, config->ws_pin, config->dout_pin);
+    }
+
     // --- WLED sync ---
     nvs_handle_t wled_nvs;
     err = nvs_open(WLED_NAMESPACE, NVS_READONLY, &wled_nvs);
@@ -162,6 +196,12 @@ esp_err_t config_manager_save_device(const char *device_name)
 
 esp_err_t config_manager_save_audio(int bck_pin, int ws_pin, int dout_pin)
 {
+    if (!audio_pin_map_valid(bck_pin, ws_pin, dout_pin)) {
+        ESP_LOGE(TAG, "Rejected unsafe I2S pin map: BCK=%d WS=%d DOUT=%d",
+                 bck_pin, ws_pin, dout_pin);
+        return ESP_ERR_INVALID_ARG;
+    }
+
     nvs_handle_t nvs_handle;
     esp_err_t err = nvs_open(I2S_NAMESPACE, NVS_READWRITE, &nvs_handle);
     if (err != ESP_OK) {
