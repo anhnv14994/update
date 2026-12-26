@@ -196,7 +196,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
 
     <div class="section-head">
-      <span class="help-title" role="button" tabindex="0" data-help="Nearfield B&O dành cho khoảng nghe 60–80 cm: center chắc, vocal gần, sạch và mượt. Room B&O dành cho nghe trong phòng: đầy đặn hơn, âm trường mở tự nhiên nhưng vẫn giữ bass tập trung. Hai profile dùng chung preset PEQ nền.">Character Profile</span>
+      <span class="help-title" role="button" tabindex="0" data-help="Nearfield B&O ưu tiên AirPlay volume thấp (thường dưới 30%): body/vocal đầy hơn nhưng vẫn gọn. Room B&O dành cho AirPlay volume từ 50% trở lên: giữ độ sạch, ít gia cường hơn và mở không gian tự nhiên. Khoảng cách nghe vẫn có ý nghĩa âm học, nhưng profile được phân biệt chủ yếu bằng mức âm lượng AirPlay.">Character Profile</span>
       <span class="section-kicker">Nearfield · Room</span>
     </div>
     <div class="presets" id="characterProfiles">
@@ -210,7 +210,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       </div>
     </div>
 
-    <div class="profile-note">Hai profile B&O dùng PEQ làm nền, Character chỉ thêm harmonic rất nhẹ. <strong>A · Nearfield 60–80 cm:</strong> Warmth 12%, Detail 5%, Drive 6%; Interaction 5%, Dynamic Saturation OFF, HF A 10%, HF B/Air H2 OFF, Adaptive Bass tối đa 1 dB, Spatial OFF để giữ center chắc. <strong>B · Room:</strong> Warmth 24%, Detail 10%, Drive 6%; Interaction 10%, Dynamic Saturation OFF, HF A 25%, HF B/Air H2 OFF, Adaptive Bass tối đa 2 dB; Spatial Natural chỉ nâng nhẹ dải Side, không decorrelate pha. Preset PEQ vẫn độc lập; chỉnh tay chuyển sang <strong>Custom</strong>. Nhấn <strong>Save preset</strong> để lưu.</div>
+    <div class="profile-note">Hai profile B&O dùng chung PEQ nền. <strong>A · Nearfield / volume nhỏ (ưu tiên ≤30%):</strong> Warmth 12%, Detail 5%, Drive 6%; Dynamic Saturation 4/5 (22%), HF Harmonic Presence 2/5 (6%). <strong>B · Room / volume lớn (ưu tiên ≥50%):</strong> Warmth 24%, Detail 10%, Drive 6%; Dynamic Saturation 3/5 (16%), HF Harmonic Presence 1/5 (3%). Hai hiệu ứng tự giảm theo AirPlay volume trong vùng 30–50%, nhưng không tắt hẳn khi qua 50%. Các thiết lập khác của hai profile được giữ nguyên. Preset PEQ độc lập; chỉnh tay chuyển sang <strong>Custom</strong>. Nhấn <strong>Save preset</strong> để lưu.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -264,7 +264,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="feature">
       <div class="feature-text">
         <div class="feature-name">Dynamic Saturation</div>
-        <div class="feature-info">Lượng harmonic biến thiên theo năng lượng tín hiệu; không phải compressor.</div>
+        <div class="feature-info">Gia cường H2/H3 theo mức tín hiệu bằng soft-knee; có giảm nhẹ khi AirPlay volume tăng. Không phải compressor.</div>
       </div>
       <label class="switch">
         <input type="checkbox" id="characterDynamicEnabled">
@@ -274,7 +274,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="band">
       <div class="row-label"><span>Dynamic Saturation amount</span><b id="characterDynamicVal">OFF</b></div>
       <input class="exciter-range" type="range" id="characterDynamic" min="0" max="5" step="1" value="0">
-      <div class="peq-subtitle">Tăng để harmonic chuyển động rõ hơn theo mức tín hiệu, giúp tiếng sinh động. Hạ nếu transient dày/gắt hoặc tiếng bị sạn. Chỉ hoạt động khi switch ON.</div>
+      <div class="peq-subtitle">5 nấc: 1/5 = 5%, 2/5 = 10%, 3/5 = 16%, 4/5 = 22%, 5/5 = 28%. Soft-knee làm mức vừa/nhỏ có tác động hữu ích hơn; AirPlay ≤30% dùng đủ mức, 30–50% giảm dần về 80%, từ 50% giữ 80%. Không phải compressor.</div>
       <div class="level-hint" id="characterDynamicHint">OFF · Không thêm dynamic harmonic.</div>
     </div>
 
@@ -285,7 +285,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="exciter-note">
       <strong>A — Nearfield B&O:</strong> vocal gần, body vừa đủ, center ổn định và treble mượt.<br>
       <strong>B — Room B&O:</strong> đầy đặn hơn, âm trường tự nhiên rộng hơn, bass vẫn tập trung.<br>
-      Dynamic Saturation và HF Air H2 mặc định OFF; thay đổi áp dụng realtime,
+      Dynamic Saturation và HF Harmonic Presence được bật mặc định ở mức thấp; mức tác động tự thích ứng theo AirPlay volume. Thay đổi áp dụng realtime,
       nhấn <strong>Save preset</strong> để lưu vào NVS.
     </div>
 
@@ -326,18 +326,18 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <div class="feature-text"><div class="feature-name">Block Power Flux · 352-sample energy delta</div><div class="feature-info">ON = đo mức tăng năng lượng dải A/B giữa hai block 352 mẫu; gate làm dịu tối đa 30% khi tín hiệu ổn định. Không FFT, có độ trễ điều khiển một block.</div></div>
         <label class="switch"><input type="checkbox" id="characterHfSpectralFlux"><span class="slider-toggle"></span></label>
       </div>
-      <div class="hf-v2-note">Mặc định benchmark: Soft ON, Stereo Link OFF, Block Flux OFF. Thử từng công tắc riêng trước, sau đó mới thử tổ hợp. Block Flux là proxy năng lượng giữa hai block, có độ trễ điều khiển 1 block; không phải FFT. HF Air H2 vẫn là nhánh harmonic riêng.</div>
+      <div class="hf-v2-note">Mặc định profile: Soft ON, Stereo Link ON, Block Flux OFF. Thử từng công tắc riêng trước, sau đó mới thử tổ hợp. Block Flux là proxy năng lượng giữa hai block, có độ trễ điều khiển 1 block; không phải FFT. HF Harmonic Presence là nhánh tạo thành phần bậc hai riêng.</div>
 
       <div class="character-diag-title">HF harmonic refinement · lưu theo preset</div>
       <div class="band">
         <div class="band-head">
-          <span class="freq-role">HF AIR · H2</span>
-          <span class="gain-val" id="characterAirVal">OFF</span>
-          <button type="button" id="characterAirOff" style="padding:5px 10px;border:1px solid #777;border-radius:7px;background:#202329;color:#ddd;font-size:11px;font-weight:700;">OFF</button>
+          <span class="freq-role">HF HARMONIC PRESENCE</span>
+          <span class="gain-val" id="characterPresenceVal">OFF</span>
+          <button type="button" id="characterPresenceOff" style="padding:5px 10px;border:1px solid #777;border-radius:7px;background:#202329;color:#ddd;font-size:11px;font-weight:700;">OFF</button>
         </div>
-        <input type="range" min="0" max="5" step="1" value="0" id="characterAir">
-        <div class="peq-subtitle">5 nấc tạo H2 nhẹ từ dải 2–5 kHz, đầu ra quanh 4–6 kHz. Không phải high-shelf và không boost treble trực tiếp. Bắt đầu nấc 1–2; giảm nếu vocal/cymbal sạn hoặc sáng giả.</div>
-        <div class="level-hint" id="characterAirHint">OFF · Không thêm nhánh H2 Air.</div>
+        <input type="range" min="0" max="5" step="1" value="0" id="characterPresence">
+        <div class="peq-subtitle">Tạo thành phần bậc hai từ nguồn 2–5 kHz, lọc rộng khoảng 4–10 kHz. Residual được chuẩn hóa theo envelope nguồn để không suy giảm bình phương khi nghe nhỏ; không phải high-shelf. AirPlay ≤30% dùng đủ mức, 30–50% giảm dần về 65%, từ 50% giữ 65%. Bắt đầu 1–2/5; giảm nếu vocal/cymbal sạn hoặc sáng giả.</div>
+        <div class="level-hint" id="characterPresenceHint">OFF · Không thêm HF Harmonic Presence.</div>
       </div>
 
       <div class="character-diag-title">Adaptive Sub Bass · lưu theo preset</div>
@@ -365,7 +365,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="exciter-note">
         Character Stage 1: <strong id="charStage1Stats">0 / 0 µs</strong><br>
         Character Stage 2: <strong id="charStage2Stats">0 / 0 µs</strong><br>
-        HF A/B + Air H2: <strong id="charHfStats">0 / 0 µs</strong><br>
+        HF A/B + Harmonic Presence: <strong id="charHfStats">0 / 0 µs</strong><br>
         Character measured total: <strong id="charTotalStats">0 µs avg</strong><br>
         <span id="charDiagBlocks">0 measured frames</span>
       </div>
@@ -1541,7 +1541,7 @@ const characterControls = [
   ["characterWarmth", "warmth_pct", "characterWarmthVal"],
   ["characterDetail", "detail_pct", "characterDetailVal"],
   ["characterDrive", "drive_pct", "characterDriveVal"],
-  ["characterAir", "hf_air_pct", "characterAirVal"]];
+  ["characterPresence", "hf_presence_pct", "characterPresenceVal"]];
 
 const characterModifierControls = [
   ["characterInteraction", "harmonic_interaction_pct", "characterInteractionVal"],
@@ -1594,12 +1594,12 @@ const characterLevelSpecs = {
   characterDynamic: {
     values:[0,5,10,16,22,28],
     valueId:"characterDynamicVal", hintId:"characterDynamicHint",
-    hints:["OFF · Không thêm dynamic harmonic.",
-      "1/5 · Biến thiên harmonic rất nhẹ theo năng lượng.",
-      "2/5 · Tăng chút độ sống cho tín hiệu.",
-      "3/5 · Độ chuyển động vừa, giữ transient tự nhiên.",
-      "4/5 · Dynamic rõ; hạ nếu tiếng dày/gắt.",
-      "5/5 · Mức mạnh nhất; chỉ dùng khi vẫn mềm và không sạn."]
+    hints:["OFF · Không gia cường harmonic theo mức tín hiệu.",
+      "1/5 · Rất nhẹ; chỉ thêm chút chuyển động H2/H3.",
+      "2/5 · Gia cường nhẹ, ưu tiên nghe nhỏ.",
+      "3/5 · Mức Room khởi điểm; giữ tách lớp khi nghe lớn.",
+      "4/5 · Mức Nearfield khởi điểm; vocal sống và đầy hơn.",
+      "5/5 · Mạnh nhất; hạ nếu vocal dày, gắt hoặc mất tách lớp."]
   },
   characterHfAStrength: {
     values:[0,10,25,50,75,100],
@@ -1621,15 +1621,15 @@ const characterLevelSpecs = {
       "4/5 · Attack nổi; hạ nếu cymbal splashy.",
       "5/5 · Micro-transient ×4 tối đa; không tạo H2/H3 hay tăng H/D; hạ nếu âm xì."]
   },
-  characterAir: {
+  characterPresence: {
     values:[0,3,6,10,15,20],
-    valueId:"characterAirVal", hintId:"characterAirHint",
-    hints:["OFF · Không thêm nhánh H2 Air.",
-      "1/5 · Air harmonic rất tinh tế.",
-      "2/5 · Thêm chút độ thoáng phía trên vocal.",
-      "3/5 · Air vừa, bắt đầu nghe rõ độ mở.",
-      "4/5 · Air nổi hơn; hạ nếu cymbal/vocal sạn.",
-      "5/5 · H2 Air cao nhất; chỉ giữ nếu âm vẫn sạch và tự nhiên."]
+    valueId:"characterPresenceVal", hintId:"characterPresenceHint",
+    hints:["OFF · Không thêm HF Harmonic Presence.",
+      "1/5 · Rất nhẹ; làm rõ harmonic cao một chút.",
+      "2/5 · Nearfield mặc định; thêm sự hiện diện cho vocal.",
+      "3/5 · Thêm harmonic rõ hơn; kiểm tra độ sạn của giọng.",
+      "4/5 · Mức cao; chỉ dùng khi bản thu hơi tối.",
+      "5/5 · Mức tối đa; giảm nếu cymbal/vocal sáng giả hoặc sạn."]
   }
 };
 
@@ -1782,17 +1782,17 @@ characterControls.concat(characterModifierControls).forEach(([inputId, key, valu
   });
 });
 
-/* Explicit hard-OFF for HF H2; update only this field so other Character values remain untouched. */
-document.getElementById("characterAirOff").addEventListener("click", async () => {
+/* Explicit hard-OFF for HF Harmonic Presence; keep other Character values untouched. */
+document.getElementById("characterPresenceOff").addEventListener("click", async () => {
   clearTimeout(characterTimer);
-  const slider = document.getElementById("characterAir");
+  const slider = document.getElementById("characterPresence");
   slider.value = "0";
-  renderCharacterLevelFromInput(characterLevelSpecs.characterAir, 0);
+  renderCharacterLevelFromInput(characterLevelSpecs.characterPresence, 0);
   try {
-    state = await api("/api/dsp/character", {mode: 0, hf_air_pct: 0});
+    state = await api("/api/dsp/character", {mode: 0, hf_presence_pct: 0});
     renderCharacter();
-    const applied = Number(state?.character?.hf_air_pct ?? state?.character?.air_pct ?? 0);
-    setStatus(applied < 0.5 ? "HF Air H2 OFF" : "Không thể tắt HF Air H2");
+    const applied = Number(state?.character?.hf_presence_pct ?? state?.character?.hf_air_pct ?? state?.character?.air_pct ?? 0);
+    setStatus(applied < 0.5 ? "HF Harmonic Presence OFF" : "Không thể tắt HF Harmonic Presence");
   } catch (err) {
     console.error(err);
     setStatus("Không thể tắt HF Air H2");
@@ -2417,7 +2417,7 @@ function renderCharacterV8(){
       `Blocks ${blocks} · Full-band dry ${fmtRms(v.dry_rms)} · Residual ${fmtRms(v.harmonic_rms)} · H/D ${fmtPct(v.harmonic_to_dry_pct)}\n` +
       `Stage 1 (80–450 Hz): residual ${fmtRms(v.stage1_harmonic_rms)} · H/D band ${fmtPct(v.stage1_to_band_pct)}\n` +
       `Stage 2 (250–1400 Hz): residual ${fmtRms(v.stage2_harmonic_rms)} · H/D band ${fmtPct(v.stage2_to_band_pct)}\n` +
-      `HF Air (2–5 kHz source): ${fmtRms(v.hf_air_source_rms)} · H2 residual ${fmtRms(v.hf_air_harmonic_rms)} · H/D ${fmtPct(v.hf_air_to_band_pct)}\n` +
+      `HF Presence (2–5 kHz source): ${fmtRms(v.hf_air_source_rms)} · generated residual ${fmtRms(v.hf_air_harmonic_rms)} · H/D ${fmtPct(v.hf_air_to_band_pct)}\n` +
       `In-band 80–1400 Hz: dry ${fmtRms(v.inband_dry_rms)} · residual ${fmtRms(v.inband_harmonic_rms)} · H/D ${fmtPct(v.inband_harmonic_to_dry_pct)}`;
   }
 }
