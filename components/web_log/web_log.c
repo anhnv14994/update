@@ -21,6 +21,7 @@ static const char *TAG = "web_log";
 // AirPlay stutter while the device is actually in use, away from a PC.
 // ---------------------------------------------------------------------------
 #define LOG_RING_SIZE (32 * 1024)
+#define LOG_READ_CRITICAL_CHUNK 256U
 
 static char *s_ring = NULL;
 static size_t s_ring_capacity = 0;
@@ -66,7 +67,8 @@ static void ring_write(const char *data, size_t len)
     portEXIT_CRITICAL(&s_ring_lock);
 }
 
-// Copy the newest bytes that fit in out_capacity, in chronological order.
+// Snapshot the ring indices briefly, then copy in small guarded chunks.
+// Never hold a portMUX critical section across a 32 KB PSRAM memcpy.
 static size_t ring_read_tail(char *out, size_t out_capacity)
 {
     if (!s_ring || !out || out_capacity == 0 || s_ring_capacity == 0)
@@ -76,12 +78,23 @@ static size_t ring_read_tail(char *out, size_t out_capacity)
     const size_t available = s_filled ? s_ring_capacity : s_write_pos;
     const size_t n = available < out_capacity ? available : out_capacity;
     const size_t start = (s_write_pos + s_ring_capacity - n) % s_ring_capacity;
-    const size_t first_chunk = (n < (s_ring_capacity - start))
-        ? n : (s_ring_capacity - start);
-    memcpy(out, s_ring + start, first_chunk);
-    if (n > first_chunk)
-        memcpy(out + first_chunk, s_ring, n - first_chunk);
     portEXIT_CRITICAL(&s_ring_lock);
+
+    size_t copied = 0U;
+    while (copied < n) {
+        const size_t source_pos = (start + copied) % s_ring_capacity;
+        size_t chunk = n - copied;
+        const size_t contiguous = s_ring_capacity - source_pos;
+        if (chunk > contiguous) chunk = contiguous;
+        if (chunk > LOG_READ_CRITICAL_CHUNK)
+            chunk = LOG_READ_CRITICAL_CHUNK;
+
+        portENTER_CRITICAL(&s_ring_lock);
+        memcpy(out + copied, s_ring + source_pos, chunk);
+        portEXIT_CRITICAL(&s_ring_lock);
+        copied += chunk;
+    }
+
     return n;
 }
 
