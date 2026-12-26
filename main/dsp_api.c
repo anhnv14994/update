@@ -68,24 +68,20 @@ static void character_v8_defaults_for_mode(
         return;
 
     memset(config, 0, sizeof(*config));
-    /* P1/P2 are now profile-bound. P3 stays OFF until its residual budget is
-     * calibrated against the real device and programme material. */
+    /* P1/P2 gently manage Character-generated H2/H3; P3 stays OFF.
+     * Strength is intentionally lower than the former experimental presets. */
     config->p3_budget_pct = 80U;
     config->p3_max_reduction_pct = 0U;
-    if (mode == DSP_CHARACTER_TUBE) {
+    if (mode == DSP_CHARACTER_NEARFIELD) {
+        config->p1_enabled = true;
+        config->p1_strength_pct = 30U;
+        config->p2_enabled = true;
+        config->p2_strength_pct = 35U;
+    } else if (mode == DSP_CHARACTER_ROOM) {
         config->p1_enabled = true;
         config->p1_strength_pct = 40U;
         config->p2_enabled = true;
-        config->p2_strength_pct = 40U;
-        config->p3_budget_pct = 40U;
-        config->p3_max_reduction_pct = 10U;
-    } else if (mode == DSP_CHARACTER_BRITISH) {
-        config->p1_enabled = true;
-        config->p1_strength_pct = 60U;
-        config->p2_enabled = true;
-        config->p2_strength_pct = 60U;
-        config->p3_budget_pct = 32U;
-        config->p3_max_reduction_pct = 15U;
+        config->p2_strength_pct = 45U;
     } else {
         config->p1_strength_pct = 40U;
         config->p2_strength_pct = 40U;
@@ -232,11 +228,11 @@ static esp_err_t load_character_v8_options(dsp_preset_id_t id)
                     config.p3_budget_pct == 32U &&
                     config.p3_max_reduction_pct == 15U;
                 const bool old_tube_defaults =
-                    blob.version == 1U && character.mode == DSP_CHARACTER_TUBE && tube_tuple &&
+                    blob.version == 1U && character.mode == DSP_CHARACTER_NEARFIELD && tube_tuple &&
                     ((!config.p1_enabled && !config.p2_enabled && !config.p3_enabled) ||
                      (config.p1_enabled && config.p2_enabled && config.p3_enabled));
                 const bool old_british_defaults =
-                    blob.version == 1U && character.mode == DSP_CHARACTER_BRITISH && british_tuple &&
+                    blob.version == 1U && character.mode == DSP_CHARACTER_ROOM && british_tuple &&
                     ((!config.p1_enabled && !config.p2_enabled && !config.p3_enabled) ||
                      (config.p1_enabled && config.p2_enabled && config.p3_enabled));
                 if (old_tube_defaults || old_british_defaults) {
@@ -2143,6 +2139,53 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
  * Analog Character handler
  * ============================================================ */
 
+/* Profile values are deliberately conservative: PEQ remains the static tonal
+ * foundation; Character adds only a light B&O-style harmonic texture. */
+static void character_listening_profile_defaults(
+    dsp_character_t *character,
+    dsp_character_mode_t mode,
+    bool *hf_a_enabled,
+    bool *hf_b_enabled,
+    uint8_t *hf_a_strength,
+    uint8_t *hf_b_strength,
+    uint8_t *bass_max_db,
+    dsp_character_hf_v2_t *hf_v2)
+{
+    if (!character || !hf_a_enabled || !hf_b_enabled ||
+        !hf_a_strength || !hf_b_strength || !bass_max_db || !hf_v2)
+        return;
+
+    character->enabled = true;
+    character->mode = mode;
+    character->harmonic_interaction_enabled = true;
+    character->dynamic_saturation_enabled = false;
+    character->dynamic_saturation_pct = 0.0f;
+    character->air_pct = 0.0f;
+
+    *hf_a_enabled = true;
+    *hf_b_enabled = false;
+    *hf_b_strength = 0U;
+    hf_v2->soft_decision_enabled = true;
+    hf_v2->stereo_link_enabled = true;
+    hf_v2->spectral_flux_enabled = false;
+
+    if (mode == DSP_CHARACTER_NEARFIELD) {
+        character->warmth_pct = 12.0f;
+        character->detail_pct = 5.0f;
+        character->drive_pct = 6.0f;
+        character->harmonic_interaction_pct = 5.0f;
+        *hf_a_strength = 10U;
+        *bass_max_db = 1U;
+    } else {
+        character->warmth_pct = 24.0f;
+        character->detail_pct = 10.0f;
+        character->drive_pct = 6.0f;
+        character->harmonic_interaction_pct = 10.0f;
+        *hf_a_strength = 25U;
+        *bass_max_db = 2U;
+    }
+}
+
 static esp_err_t api_character_handler(httpd_req_t *req)
 {
     char buf[512];
@@ -2163,74 +2206,41 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     bool voicing_hf_b_enabled = false;
     uint8_t voicing_hf_a_strength = 0U;
     uint8_t voicing_hf_b_strength = 0U;
-    uint8_t voicing_bass_max_db = 3U;
-    dsp_character_hf_v2_t voicing_hf_v2 = {
-        .soft_decision_enabled = true,
-        .stereo_link_enabled = false,
-        .spectral_flux_enabled = false
-    };
+    uint8_t voicing_bass_max_db = 1U;
+    dsp_character_hf_v2_t voicing_hf_v2 = DSP_HF_V2_DEFAULTS;
 
     cJSON *profile = cJSON_GetObjectItem(body, "profile");
     if (profile) {
         if (!cJSON_IsNumber(profile) ||
-            (profile->valueint != DSP_CHARACTER_TUBE &&
-             profile->valueint != DSP_CHARACTER_BRITISH)) {
+            (profile->valueint != DSP_CHARACTER_NEARFIELD &&
+             profile->valueint != DSP_CHARACTER_ROOM)) {
             cJSON_Delete(body);
-            return send_error_json(req, 400, "profile must be 1 (Tube) or 2 (British)");
+            return send_error_json(req, 400,
+                "profile must be 1 (Nearfield 60-80 cm) or 2 (Room)");
         }
 
         apply_voicing_profile = true;
         v8_profile_selected = true;
         memset(&current, 0, sizeof(current));
-        current.enabled = true;
-        current.mode = (dsp_character_mode_t)profile->valueint;
-        current.harmonic_interaction_enabled = true;
-        current.dynamic_saturation_enabled = true;
-        voicing_hf_a_enabled = true;
-        voicing_hf_b_enabled = true;
-
-        if (current.mode == DSP_CHARACTER_TUBE) {
-            /* Warm vocal body, restrained H3, modest transient lift. */
-            current.warmth_pct = 50.0f;
-            current.detail_pct = 10.0f;
-            current.drive_pct = 26.0f;
-            current.harmonic_interaction_pct = 20.0f;
-            current.dynamic_saturation_pct = 16.0f;
-            current.air_pct = 6.0f;
-            voicing_hf_a_strength = 20U;
-            voicing_hf_b_strength = 5U;
-            voicing_bass_max_db = 3U;
-        } else {
-            /* More open and restrained than Tube; preserve vocal clarity. */
-            current.warmth_pct = 36.0f;
-            current.detail_pct = 15.0f;
-            current.drive_pct = 18.0f;
-            current.harmonic_interaction_pct = 10.0f;
-            current.dynamic_saturation_pct = 10.0f;
-            current.air_pct = 6.0f;
-            voicing_hf_a_strength = 10U;
-            voicing_hf_b_strength = 5U;
-            voicing_bass_max_db = 2U;
-        }
+        character_listening_profile_defaults(
+            &current, (dsp_character_mode_t)profile->valueint,
+            &voicing_hf_a_enabled, &voicing_hf_b_enabled,
+            &voicing_hf_a_strength, &voicing_hf_b_strength,
+            &voicing_bass_max_db, &voicing_hf_v2);
     }
 
     cJSON *mode = cJSON_GetObjectItem(body, "mode");
     if (mode && cJSON_IsNumber(mode)) {
-        int m = mode->valueint;
-        if (m == DSP_CHARACTER_TUBE) {
+        const int m = mode->valueint;
+        if (m == DSP_CHARACTER_NEARFIELD || m == DSP_CHARACTER_ROOM) {
+            apply_voicing_profile = true;
             v8_profile_selected = true;
-            current.enabled = true;
-            current.mode = DSP_CHARACTER_TUBE;
-            current.warmth_pct = 62.0f;
-            current.detail_pct = 10.0f;
-            current.drive_pct = 32.0f;
-        } else if (m == DSP_CHARACTER_BRITISH) {
-            v8_profile_selected = true;
-            current.enabled = true;
-            current.mode = DSP_CHARACTER_BRITISH;
-            current.warmth_pct = 34.0f;
-            current.detail_pct = 18.0f;
-            current.drive_pct = 18.0f;
+            memset(&current, 0, sizeof(current));
+            character_listening_profile_defaults(
+                &current, (dsp_character_mode_t)m,
+                &voicing_hf_a_enabled, &voicing_hf_b_enabled,
+                &voicing_hf_a_strength, &voicing_hf_b_strength,
+                &voicing_bass_max_db, &voicing_hf_v2);
         } else if (m == DSP_CHARACTER_CUSTOM) {
             current.mode = DSP_CHARACTER_CUSTOM;
         } else {
@@ -2367,6 +2377,16 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         err = dsp_engine_set_dynamic_loudness(true);
     if (err == ESP_OK && apply_voicing_profile)
         err = dsp_engine_set_dynamic_bass_max_db(voicing_bass_max_db);
+    if (err == ESP_OK && apply_voicing_profile && g_stereo_ctx) {
+        const bool room_profile = current.mode == DSP_CHARACTER_ROOM;
+        const stereo_spatial_config_t spatial_cfg = {
+            .mode = room_profile ? STEREO_SPATIAL_MODE_NATURAL
+                                 : STEREO_SPATIAL_MODE_OFF,
+            .enable_width_eq = room_profile,
+            .enable_decorrelator = false
+        };
+        stereo_spatial_set_config(g_stereo_ctx, &spatial_cfg);
+    }
     if (err == ESP_OK && apply_voicing_profile)
         err = dsp_engine_set_character_diagnostics(
             DSP_CHARACTER_STAGE_MASK_ALL, DSP_CHARACTER_FEATURE_MASK_ALL);
