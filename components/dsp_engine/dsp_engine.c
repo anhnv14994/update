@@ -234,7 +234,7 @@ typedef struct {
     character_stage_filter_t stage[CHARACTER_STAGE_COUNT];
     /* The identical residual HPF is shared after summing both stage outputs. */
     biquad_coef_t residual_hpf[2]; /* 80 Hz, 4th-order Linkwitz-Riley */
-    /* HF source bands for transient A/B and the separate gated H2 Air path. */
+    /* HF source bands for transient A/B and the separate gated HF Harmonic Presence path. */
     biquad_coef_t hf_band_a; /* 2–5 kHz, centered at 3.16 kHz */
     biquad_coef_t hf_band_b; /* 5–10 kHz, centered at 7.07 kHz */
     biquad_coef_t hf_air_band; /* Legacy name: HF Presence window centered at 6.32 kHz, Q=0.80. */
