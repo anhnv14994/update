@@ -1458,7 +1458,8 @@ static cJSON *build_state_json(void)
         cJSON_AddNumberToObject(ch, "drive_pct", character.drive_pct);
         cJSON_AddNumberToObject(ch, "softness_pct", character.softness_pct);
         cJSON_AddNumberToObject(ch, "air_pct", character.air_pct);
-        cJSON_AddNumberToObject(ch, "hf_air_pct", character.air_pct);
+        cJSON_AddNumberToObject(ch, "hf_presence_pct", character.air_pct);
+        cJSON_AddNumberToObject(ch, "hf_air_pct", character.air_pct); /* legacy alias */
         cJSON_AddNumberToObject(ch, "memory_pct", character.memory_pct);
         cJSON_AddNumberToObject(ch, "spectral_pct", character.spectral_pct);
         cJSON_AddBoolToObject(ch, "harmonic_interaction_enabled",
@@ -2158,9 +2159,9 @@ static void character_listening_profile_defaults(
     character->enabled = true;
     character->mode = mode;
     character->harmonic_interaction_enabled = true;
-    character->dynamic_saturation_enabled = false;
-    character->dynamic_saturation_pct = 0.0f;
-    character->air_pct = 0.0f;
+    character->dynamic_saturation_enabled = true;
+    character->dynamic_saturation_pct = (mode == DSP_CHARACTER_NEARFIELD) ? 22.0f : 16.0f;
+    character->air_pct = (mode == DSP_CHARACTER_NEARFIELD) ? 6.0f : 3.0f;
 
     *hf_a_enabled = true;
     *hf_b_enabled = false;
@@ -2259,7 +2260,8 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (v && cJSON_IsNumber(v)) current.detail_pct = (float)v->valuedouble;
     v = cJSON_GetObjectItem(body, "drive_pct");
     if (v && cJSON_IsNumber(v)) current.drive_pct = (float)v->valuedouble;
-    v = cJSON_GetObjectItem(body, "hf_air_pct");
+    v = cJSON_GetObjectItem(body, "hf_presence_pct");
+    if (!v) v = cJSON_GetObjectItem(body, "hf_air_pct"); /* legacy API alias */
     if (v && cJSON_IsNumber(v)) current.air_pct = (float)v->valuedouble;
 
     v = cJSON_GetObjectItem(body, "harmonic_interaction_enabled");
