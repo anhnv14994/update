@@ -98,13 +98,19 @@ typedef struct {
     float dry_rms;              /* Smoothed post-PEQ programme reference, linear full scale. */
     float harmonic_rms;         /* Smoothed core residual after 80 Hz LR4 HPF/sag plus HF Presence. */
     float harmonic_to_dry_pct;  /* Smoothed generated-residual RMS / dry RMS * 100; not THD. */
+    float stage1_source_rms;    /* Post-PEQ 80-450 Hz RMS, measured even with Character OFF. */
     float stage1_harmonic_rms;  /* Stage 1 residual RMS after the 80 Hz HPF and sag. */
     float stage1_to_band_pct;   /* Stage 1 residual RMS / its 80-450 Hz source-band RMS. */
+    float stage2_source_rms;    /* Post-PEQ 250-1400 Hz RMS, measured even with Character OFF. */
     float stage2_harmonic_rms;  /* Stage 2 residual RMS after the 80 Hz HPF and sag. */
     float stage2_to_band_pct;   /* Stage 2 residual RMS / its 250-1400 Hz source-band RMS. */
-    float hf_air_source_rms;    /* Legacy metric name: source RMS in the HF A 2-5 kHz band. */
-    float hf_air_harmonic_rms;  /* Legacy metric name: HF Presence residual RMS; HF A/B excluded. */
-    float hf_air_to_band_pct;   /* Legacy metric name: HF Presence residual RMS / source RMS. */
+    float hf_air_pre_character_source_rms; /* 2-5 kHz post-PEQ RMS before Character. */
+    float hf_air_character_component_rms; /* Character-generated component in 2-5 kHz. */
+    float hf_air_character_to_pre_pct; /* Character component RMS / pre-Character source RMS. */
+    float hf_air_post_to_pre_pct; /* Post-Character 2-5 kHz RMS / pre-Character RMS. */
+    float hf_air_source_rms;    /* Post-Character 2-5 kHz source RMS before HF A/Presence. */
+    float hf_air_harmonic_rms;  /* HF Presence residual RMS; HF A/B transient emphasis excluded. */
+    float hf_air_to_band_pct;   /* HF Presence residual RMS / post-Character 2-5 kHz source RMS. */
     float inband_dry_rms;       /* Post-PEQ dry RMS filtered to 80-1400 Hz. */
     float inband_harmonic_rms;  /* Character core residual RMS in the 80-1400 Hz band. */
     float inband_harmonic_to_dry_pct; /* Core residual / 80-1400 Hz dry RMS * 100. */
@@ -126,8 +132,8 @@ typedef struct {
 } dsp_character_v8_config_t;
 
 typedef struct {
-    uint16_t h2_density_x100; /* Fixed at 400 (4x) for Character H2 output. */
-    uint16_t h3_density_x100; /* Fixed at 400 (4x) for Character H3 output. */
+    uint16_t h2_density_x100; /* Temporary V8.6 audit override: 100..400, resets to 400 at boot. */
+    uint16_t h3_density_x100; /* Temporary V8.6 audit override: 100..400, resets to 400 at boot. */
 } dsp_character_density_t;
 
 /* Runtime controls; per-preset NVS persistence is owned by dsp_api. */
@@ -136,7 +142,7 @@ esp_err_t dsp_engine_set_character_v8_config(
 esp_err_t dsp_engine_get_character_v8_config(
     dsp_character_v8_config_t *out);
 
-/* Compatibility API: density is immutable at 4x; setter accepts only 400/400. */
+/* Diagnostic-only runtime sweep: H2/H3 accept 100/200/300/400; never persisted. */
 esp_err_t dsp_engine_set_character_density(
     const dsp_character_density_t *config);
 esp_err_t dsp_engine_get_character_density(
