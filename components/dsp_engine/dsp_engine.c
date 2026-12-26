@@ -3560,8 +3560,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     if (!v8_p3_meter_enabled) {
         cs->v8_p3_stage1_harmonic_env = 0.0f;
         cs->v8_p3_stage1_dry_env = 0.0f;
+        cs->v8_p3_stage1_h2_env = 0.0f;
+        cs->v8_p3_stage1_h3_env = 0.0f;
         cs->v8_p3_stage2_harmonic_env = 0.0f;
         cs->v8_p3_stage2_dry_env = 0.0f;
+        cs->v8_p3_stage2_h2_env = 0.0f;
+        cs->v8_p3_stage2_h3_env = 0.0f;
         cs->v8_p3_hf_air_harmonic_env = 0.0f;
         cs->v8_p3_hf_air_source_env = 0.0f;
         cs->v8_p3_hf_pre_character_source_env = 0.0f;
