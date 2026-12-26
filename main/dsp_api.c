@@ -9,11 +9,15 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 extern stereo_spatial_ctx_t *g_stereo_ctx;
 void stereo_spatial_get_config(const stereo_spatial_ctx_t *ctx, stereo_spatial_config_t *cfg);
 
 static const char *TAG = "dsp_api";
+static TaskHandle_t s_character_profile_save_task = NULL;
+#define CHARACTER_PROFILE_SAVE_DEBOUNCE_MS 650U
 
 #define DSP_OPTIONS_MAGIC   0x4453504FU /* "DSPO" */
 #define DSP_OPTIONS_VERSION 6U
@@ -1402,6 +1406,36 @@ static esp_err_t save_active_character_profile(void)
     return err;
 }
 
+static void character_profile_save_worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        /* Coalesce slider drags and rapid switch changes into one NVS commit
+         * after the controls have been quiet for the debounce interval. */
+        while (ulTaskNotifyTake(
+                   pdTRUE,
+                   pdMS_TO_TICKS(CHARACTER_PROFILE_SAVE_DEBOUNCE_MS)) > 0U) {
+        }
+
+        esp_err_t err = save_active_character_profile();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Deferred Character profile save failed: %s",
+                     esp_err_to_name(err));
+        }
+    }
+}
+
+static esp_err_t schedule_active_character_profile_save(void)
+{
+    if (!s_character_profile_save_task)
+        return save_active_character_profile();
+
+    xTaskNotifyGive(s_character_profile_save_task);
+    return ESP_OK;
+}
+
 static esp_err_t apply_character_profile_blob(
     const dsp_character_profile_blob_t *blob)
 {
@@ -2210,7 +2244,7 @@ static esp_err_t api_character_v8_p3_handler(httpd_req_t *req)
     esp_err_t err = dsp_engine_set_character_v8_p3_meter(value);
     if (err != ESP_OK)
         return send_error_json(req, 500, "cannot update V8 P3 meter");
-    err = save_active_character_profile();
+    err = schedule_active_character_profile_save();
     if (err != ESP_OK)
         return send_error_json(req, 500, "cannot persist active Character profile");
     return send_character_v8_p3_state(req);
@@ -2385,7 +2419,7 @@ static esp_err_t api_character_v8_handler(httpd_req_t *req)
         if (err != ESP_OK)
             return send_error_json(req, 500, "cannot update V8 P3 meter");
     }
-    esp_err_t profile_err = save_active_character_profile();
+    esp_err_t profile_err = schedule_active_character_profile_save();
     if (profile_err != ESP_OK)
         return send_error_json(req, 500, "cannot persist active Character profile");
     return send_character_v8_state(req);
@@ -2493,7 +2527,7 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
 
     if (err != ESP_OK)
         return send_error_json(req, 400, "cannot update Adaptive Sub Bass settings");
-    err = save_active_character_profile();
+    err = schedule_active_character_profile_save();
     if (err != ESP_OK)
         return send_error_json(req, 500, "cannot persist active Character profile");
     return send_state(req);
@@ -2655,6 +2689,15 @@ static esp_err_t api_character_handler(httpd_req_t *req)
                 "profile must be 1 (Nearfield 60-80 cm) or 2 (Room)");
         }
 
+        if ((current.mode == DSP_CHARACTER_NEARFIELD ||
+             current.mode == DSP_CHARACTER_ROOM) &&
+            current.mode != (dsp_character_mode_t)profile->valueint) {
+            err = save_character_profile(current.mode);
+            if (err != ESP_OK) {
+                cJSON_Delete(body);
+                return send_error_json(req, 500, "cannot save previous Character profile");
+            }
+        }
         apply_voicing_profile = true;
         v8_profile_selected = true;
         err = character_profile_selection_state(
@@ -2674,6 +2717,15 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (mode && cJSON_IsNumber(mode)) {
         const int m = mode->valueint;
         if (m == DSP_CHARACTER_NEARFIELD || m == DSP_CHARACTER_ROOM) {
+            if ((current.mode == DSP_CHARACTER_NEARFIELD ||
+                 current.mode == DSP_CHARACTER_ROOM) &&
+                current.mode != (dsp_character_mode_t)m) {
+                err = save_character_profile(current.mode);
+                if (err != ESP_OK) {
+                    cJSON_Delete(body);
+                    return send_error_json(req, 500, "cannot save previous Character profile");
+                }
+            }
             apply_voicing_profile = true;
             v8_profile_selected = true;
             err = character_profile_selection_state(
@@ -2688,6 +2740,14 @@ static esp_err_t api_character_handler(httpd_req_t *req)
                 return send_error_json(req, 500, "cannot load Character profile");
             }
         } else if (m == DSP_CHARACTER_CUSTOM) {
+            if (current.mode == DSP_CHARACTER_NEARFIELD ||
+                current.mode == DSP_CHARACTER_ROOM) {
+                err = save_character_profile(current.mode);
+                if (err != ESP_OK) {
+                    cJSON_Delete(body);
+                    return send_error_json(req, 500, "cannot save previous Character profile");
+                }
+            }
             current.mode = DSP_CHARACTER_CUSTOM;
         } else {
             cJSON_Delete(body);
@@ -2835,7 +2895,9 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (err != ESP_OK)
         return send_error_json(req, 400, "invalid Character/HF parameters");
 
-    err = save_active_character_profile();
+    err = apply_voicing_profile
+        ? save_active_character_profile()
+        : schedule_active_character_profile_save();
     if (err != ESP_OK)
         return send_error_json(req, 500, "cannot persist active Character profile");
 
@@ -2959,7 +3021,7 @@ static esp_err_t api_spatial_handler(
 
     cJSON_Delete(body);
 
-    esp_err_t profile_err = save_active_character_profile();
+    esp_err_t profile_err = schedule_active_character_profile_save();
     if (profile_err != ESP_OK)
         return send_error_json(req, 500, "cannot persist active Character profile");
     return send_state(req);
@@ -3014,8 +3076,13 @@ static esp_err_t api_select_handler(
 
 
     const dsp_preset_id_t selected = (dsp_preset_id_t)preset->valueint;
+    esp_err_t err = save_active_character_profile();
+    if (err != ESP_OK) {
+        cJSON_Delete(body);
+        return send_error_json(req, 500, "cannot save active Character profile before preset switch");
+    }
     begin_audio_config_transition();
-    esp_err_t err = dsp_engine_select_preset(selected);
+    err = dsp_engine_select_preset(selected);
     if (err == ESP_OK)
         err = apply_preset_options(selected);
     if (err == ESP_OK)
@@ -3369,6 +3436,21 @@ esp_err_t dsp_api_register(
 {
     if (!server)
         return ESP_ERR_INVALID_ARG;
+
+    if (!s_character_profile_save_task) {
+        BaseType_t task_ok = xTaskCreatePinnedToCore(
+            character_profile_save_worker,
+            "char_profile_nvs",
+            3072,
+            NULL,
+            tskIDLE_PRIORITY + 1,
+            &s_character_profile_save_task,
+            0);
+        if (task_ok != pdPASS) {
+            s_character_profile_save_task = NULL;
+            ESP_LOGW(TAG, "Character profile worker unavailable; saves will be synchronous");
+        }
+    }
 
     /* Capture the old shared Character once for V1/missing-preset migration. */
     s_legacy_character_valid =
