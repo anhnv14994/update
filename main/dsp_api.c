@@ -1207,9 +1207,6 @@ static bool character_profile_blob_valid(
         blob->character.mode != expected_mode ||
         blob->hf_a_enabled > 1U || blob->hf_b_enabled > 1U ||
         blob->hf_a_strength_pct > 100U || blob->hf_b_strength_pct > 100U ||
-        blob->hf_v2.soft_decision_enabled > 1 ||
-        blob->hf_v2.stereo_link_enabled > 1 ||
-        blob->hf_v2.spectral_flux_enabled > 1 ||
         blob->dynamic_loudness_enabled > 1U ||
         blob->dynamic_bass_max_db > 5U ||
         blob->spatial_mode > STEREO_SPATIAL_MODE_WIDE ||
@@ -2128,6 +2125,9 @@ static esp_err_t api_character_v8_p3_handler(httpd_req_t *req)
     esp_err_t err = dsp_engine_set_character_v8_p3_meter(value);
     if (err != ESP_OK)
         return send_error_json(req, 500, "cannot update V8 P3 meter");
+    err = save_active_character_profile();
+    if (err != ESP_OK)
+        return send_error_json(req, 500, "cannot persist active Character profile");
     return send_character_v8_p3_state(req);
 }
 
@@ -2300,6 +2300,9 @@ static esp_err_t api_character_v8_handler(httpd_req_t *req)
         if (err != ESP_OK)
             return send_error_json(req, 500, "cannot update V8 P3 meter");
     }
+    esp_err_t profile_err = save_active_character_profile();
+    if (profile_err != ESP_OK)
+        return send_error_json(req, 500, "cannot persist active Character profile");
     return send_character_v8_state(req);
 }
 
@@ -2405,6 +2408,9 @@ static esp_err_t api_loudness_handler(httpd_req_t *req)
 
     if (err != ESP_OK)
         return send_error_json(req, 400, "cannot update Adaptive Sub Bass settings");
+    err = save_active_character_profile();
+    if (err != ESP_OK)
+        return send_error_json(req, 500, "cannot persist active Character profile");
     return send_state(req);
 }
 
@@ -2552,6 +2558,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         .enable_width_eq = false,
         .enable_decorrelator = false
     };
+    esp_err_t err = ESP_OK;
 
     cJSON *profile = cJSON_GetObjectItem(body, "profile");
     if (profile) {
@@ -2712,7 +2719,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (needs_transition)
         begin_audio_config_transition();
 
-    esp_err_t err = dsp_engine_set_character(&current);
+    err = dsp_engine_set_character(&current);
     if (err == ESP_OK && v8_profile_selected)
         err = dsp_engine_set_character_v8_config(&voicing_v8);
     if (err == ESP_OK &&
@@ -2867,6 +2874,9 @@ static esp_err_t api_spatial_handler(
 
     cJSON_Delete(body);
 
+    esp_err_t profile_err = save_active_character_profile();
+    if (profile_err != ESP_OK)
+        return send_error_json(req, 500, "cannot persist active Character profile");
     return send_state(req);
 }
 
@@ -2923,6 +2933,8 @@ static esp_err_t api_select_handler(
     esp_err_t err = dsp_engine_select_preset(selected);
     if (err == ESP_OK)
         err = apply_preset_options(selected);
+    if (err == ESP_OK)
+        err = load_active_character_profile_or_seed();
     end_audio_config_transition();
 
     cJSON_Delete(body);
@@ -3282,6 +3294,12 @@ esp_err_t dsp_api_register(
     if (options_err != ESP_OK)
         ESP_LOGW(TAG, "Active preset options load failed: %s",
                  esp_err_to_name(options_err));
+    else {
+        options_err = load_active_character_profile_or_seed();
+        if (options_err != ESP_OK)
+            ESP_LOGW(TAG, "Active Character profile restore failed: %s",
+                     esp_err_to_name(options_err));
+    }
 
     static const httpd_uri_t routes[] = {
 
