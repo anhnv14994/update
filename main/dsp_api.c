@@ -1476,8 +1476,19 @@ static esp_err_t load_active_character_profile_or_seed(void)
         return ESP_OK;
     }
 
-    if (active_mode == DSP_CHARACTER_CUSTOM)
+    if (active_mode == DSP_CHARACTER_CUSTOM) {
+        /* Custom is an explicit persistent selection, even if the newly
+         * selected PEQ preset contains a legacy Nearfield/Room mode. */
+        dsp_character_t current;
+        err = dsp_engine_get_character(&current);
+        if (err != ESP_OK)
+            return err;
+        if (current.mode != DSP_CHARACTER_CUSTOM) {
+            current.mode = DSP_CHARACTER_CUSTOM;
+            return dsp_engine_set_character(&current);
+        }
         return ESP_OK;
+    }
 
     dsp_character_profile_blob_t blob;
     err = load_character_profile(active_mode, &blob);
