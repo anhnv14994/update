@@ -268,12 +268,43 @@ static void dns_recv_callback(void *arg, struct udp_pcb *pcb, struct pbuf *p,
 
 static void start_dns_server(void)
 {
+    if (dns_pcb) return;
     dns_pcb = udp_new();
     if (dns_pcb) {
-        udp_bind(dns_pcb, IP_ADDR_ANY, 53);
-        udp_recv(dns_pcb, dns_recv_callback, NULL);
-        ESP_LOGI(TAG, "DNS server started on port 53");
+        if (udp_bind(dns_pcb, IP_ADDR_ANY, 53) == ERR_OK) {
+            udp_recv(dns_pcb, dns_recv_callback, NULL);
+            ESP_LOGI(TAG, "DNS server started on port 53");
+        } else {
+            udp_remove(dns_pcb);
+            dns_pcb = NULL;
+            ESP_LOGE(TAG, "Failed to bind captive portal DNS server");
+        }
+    } else {
+        ESP_LOGE(TAG, "Failed to allocate captive portal DNS PCB");
     }
+}
+
+static void mark_ota_valid_after_startup(bool web_ready, bool airplay_ready)
+{
+    if (!web_ready || !airplay_ready) {
+        ESP_LOGW(TAG, "OTA image remains pending verification (web=%d airplay=%d)",
+                 web_ready ? 1 : 0, airplay_ready ? 1 : 0);
+        return;
+    }
+
+    esp_ota_img_states_t ota_state;
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    if (!running ||
+        esp_ota_get_state_partition(running, &ota_state) != ESP_OK ||
+        ota_state != ESP_OTA_IMG_PENDING_VERIFY) {
+        return;
+    }
+
+    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err == ESP_OK)
+        ESP_LOGI(TAG, "OTA image marked valid after web/network services started");
+    else
+        ESP_LOGE(TAG, "Failed to confirm OTA image: %s", esp_err_to_name(err));
 }
 
 void app_main(void)
@@ -313,50 +344,41 @@ void app_main(void)
     wifi_manager_init();
     ESP_LOGI(TAG, "WiFi manager initialized");
 
-    // Mark firmware as valid now that core systems are up
-    // This confirms the OTA update was successful and prevents rollback
-    esp_ota_img_states_t ota_state;
-    const esp_partition_t *running = esp_ota_get_running_partition();
-    if (esp_ota_get_state_partition(running, &ota_state) == ESP_OK) {
-        if (ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
-            ESP_LOGI(TAG, "OTA image pending verify, marking valid");
-            esp_ota_mark_app_valid_cancel_rollback();
+    /* Wait for STA, but stop waiting as soon as the WiFi manager gives up
+     * and returns to its setup AP. The portal must work in either path. */
+    if (!wifi_manager_is_ap_mode()) {
+        ESP_LOGI(TAG, "Waiting for WiFi connection...");
+        int retry = 0;
+        while (!wifi_manager_is_connected() &&
+               !wifi_manager_is_ap_mode() && retry < 240) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            retry++;
+
+            if (wifi_manager_is_connected() || wifi_manager_is_ap_mode())
+                break;
+
+            if (retry % 4 == 0) {
+                ESP_LOGI(TAG, "Still waiting for IP... (%d/120)", retry / 2);
+            }
+        }
+
+        if (!wifi_manager_is_connected() && !wifi_manager_is_ap_mode()) {
+            ESP_LOGW(TAG, "WiFi still unavailable; background reconnect remains active");
         }
     }
 
     if (wifi_manager_is_ap_mode()) {
         start_dns_server();
         ESP_LOGI(TAG, "Captive portal DNS server started (AP mode)");
-    } else {
-        ESP_LOGI(TAG, "Waiting for WiFi connection...");
-        int retry = 0;
-        while (!wifi_manager_is_connected() && retry < 240) {
-            vTaskDelay(pdMS_TO_TICKS(500));
-            retry++;
-
-            /* GOT_IP can arrive while this task sleeps; re-check before logging. */
-            if (wifi_manager_is_connected()) {
-                break;
-            }
-
-            if (retry % 4 == 0) {  // Log every 2 seconds; timeout is 120 seconds.
-                ESP_LOGI(TAG, "Still waiting for IP... (%d/120)", retry / 2);
-            }
-        }
-
-        if (!wifi_manager_is_connected()) {
-            ESP_LOGW(TAG, "WiFi not connected after 120 seconds; background reconnect remains active");
-        }
     }
 
     // Start web server for configuration and register all feature routes.
     web_server = web_server_start();
+    bool web_server_ready = false;
 
     if (!web_server) {
         ESP_LOGE(TAG, "Web server unavailable; /log and /dsp routes not registered");
     } else {
-        // Register log endpoints first so they keep their slots if the URI
-        // handler limit is ever reduced accidentally.
         esp_err_t log_err = web_log_register(web_server);
         if (log_err != ESP_OK) {
             ESP_LOGE(TAG, "Web log registration failed: %s", esp_err_to_name(log_err));
@@ -366,6 +388,7 @@ void app_main(void)
         if (dsp_err != ESP_OK) {
             ESP_LOGE(TAG, "DSP API registration failed: %s", esp_err_to_name(dsp_err));
         }
+        web_server_ready = (log_err == ESP_OK && dsp_err == ESP_OK);
     }
     bool airplay_started = false;
 
@@ -391,6 +414,11 @@ void app_main(void)
     }
 
     ESP_LOGI(TAG, "System ready!");
+    /* In setup AP mode the web portal is the intended ready service. In STA
+     * mode, require the RAOP receiver too before confirming an OTA image. */
+    mark_ota_valid_after_startup(
+        web_server_ready,
+        wifi_manager_is_ap_mode() || airplay_started);
 
     if (wifi_manager_is_connected()) {
         ESP_LOGI(TAG, "Connected to WiFi");
@@ -412,6 +440,7 @@ void app_main(void)
             vTaskDelay(pdMS_TO_TICKS(1000));
             start_airplay_receiver(&app_config);
             airplay_started = (raop_handle != NULL);
+            mark_ota_valid_after_startup(web_server_ready, airplay_started);
         }
 
         // Periodic status log
