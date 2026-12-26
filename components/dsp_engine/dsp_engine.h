@@ -136,8 +136,8 @@ typedef struct {
 } dsp_character_v8_config_t;
 
 typedef struct {
-    uint16_t h2_density_x100; /* Temporary V8.6 audit override: 100..400, resets to 400 at boot. */
-    uint16_t h3_density_x100; /* Temporary V8.6 audit override: 100..400, resets to 400 at boot. */
+    uint16_t h2_density_x100; /* Fixed at 400 (4x); retained for API/NVS compatibility. */
+    uint16_t h3_density_x100; /* Fixed at 400 (4x); retained for API/NVS compatibility. */
 } dsp_character_density_t;
 
 /* Runtime controls; per-preset NVS persistence is owned by dsp_api. */
