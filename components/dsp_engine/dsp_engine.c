@@ -3799,6 +3799,8 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         /* Meter-only stage filters must restart with the same source topology. */
         memset(s_character_v8_stage_residual_hpf, 0,
                sizeof(s_character_v8_stage_residual_hpf));
+        memset(s_character_v8_stage_order_residual_hpf, 0,
+               sizeof(s_character_v8_stage_order_residual_hpf));
         memset(s_character_v8_inband_harmonic_lpf, 0,
                sizeof(s_character_v8_inband_harmonic_lpf));
     }
