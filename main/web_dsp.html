@@ -397,16 +397,29 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <div class="diag-stats" id="v8AhcMetrics">AHC telemetry đang chờ audio...</div>
       <div class="peq-subtitle">Activity/dominance là tín hiệu detector; H2/H3 reduction là mức giảm gain harmonic P1+P2 thực tế sau giới hạn an toàn. P3 applied là mức giảm gain trên harmonic residual, không phải THD.</div>
 
+      <div class="character-diag-title">Harmonic Density Calibration · temporary</div>
+      <div class="band">
+        <div class="row-label"><span>H2 density multiplier</span><b id="v8H2DensityVal">4x</b></div>
+        <input class="exciter-range" type="range" id="v8H2Density" min="1" max="4" step="1" value="4">
+        <div class="level-hint">Thử 1x / 2x / 3x / 4x cho H2. Đây là hệ số nhân đầu ra H2 hiện có, không phải hiệu ứng mới.</div>
+      </div>
+      <div class="band">
+        <div class="row-label"><span>H3 density multiplier</span><b id="v8H3DensityVal">4x</b></div>
+        <input class="exciter-range" type="range" id="v8H3Density" min="1" max="4" step="1" value="4">
+        <div class="level-hint">Thử độc lập H3. Thay đổi được ramp mượt và chỉ có hiệu lực trong phiên hiện tại; reboot trở về 4x, không ghi vào profile A/B hoặc NVS.</div>
+      </div>
+      <div class="peq-subtitle">Mục tiêu: tìm mức density đủ tự nhiên, không dùng thay đổi này như preset nghe cuối cùng. Giữ PEQ, volume và track không đổi khi so sánh.</div>
+
       <div class="character-diag-title">Character Harmonic Meter · measurement only</div>
       <div class="feature">
         <div class="feature-text">
           <div class="feature-name">Enable harmonic meter</div>
-          <div class="feature-info">Đo residual Stage 1, Stage 2, HF Presence và H/D. In-band core H/D dùng dải 80–1400 Hz; HF Presence có meter nguồn 2–5 kHz và residual riêng. Chỉ bật telemetry, không đổi thuật toán audio.</div>
+          <div class="feature-info">Đo nguồn PEQ và residual Stage 1/2; đồng thời tách nguồn 2–5 kHz trước Character, phần Character đóng góp và tổng sau Character trước HF A/Presence. Chỉ bật telemetry, không đổi thuật toán audio.</div>
         </div>
         <label class="switch"><input type="checkbox" id="v8P3MeterEnabled"><span class="slider-toggle"></span></label>
       </div>
       <div class="diag-stats" id="v8P3Metrics">Meter OFF · Bật để đo baseline.</div>
-      <div class="peq-subtitle">Full H/D là residual tổng (core + HF Presence) / dry full-band. Stage H/D so RMS residual riêng với năng lượng dry ở dải nguồn tương ứng. In-band H/D lọc dry và core residual trong 80–1400 Hz. HF Presence có nguồn 2–5 kHz và residual riêng; HF A/B transient không tính vào harmonic. Các RMS riêng từng Stage không cộng số học thành RMS tổng vì hai nhánh có thể tương quan pha.</div>
+      <div class="peq-subtitle">Stage source là tín hiệu sau PEQ trước Character, kể cả khi Character OFF. HF pre / Character component / post là RMS riêng trong 2–5 kHz trước HF A/Presence; component/pre và post/pre là tỷ lệ biên độ RMS, không phải THD. HF Presence H/D là residual Presence / nguồn sau Character. Các RMS nhánh không cộng số học thành RMS tổng vì có thể tương quan pha.</div>
     </div>
 
   </div>
@@ -2381,6 +2394,12 @@ function renderV8Level(id, value){
 function renderCharacterV8(){
   if(!characterV8State) return;
   const v = characterV8State;
+  const densityH2 = Math.max(1, Math.min(4, Math.round((v.h2_density_x100 ?? 400) / 100)));
+  const densityH3 = Math.max(1, Math.min(4, Math.round((v.h3_density_x100 ?? 400) / 100)));
+  document.getElementById("v8H2Density").value = densityH2;
+  document.getElementById("v8H2DensityVal").textContent = densityH2 + "x";
+  document.getElementById("v8H3Density").value = densityH3;
+  document.getElementById("v8H3DensityVal").textContent = densityH3 + "x";
   const p1 = v.p1_enabled ? nearestV8Level(v.p1_strength_pct ?? 0, v8P1Levels) : 0;
   const p2 = v.p2_enabled ? nearestV8Level(v.p2_strength_pct ?? 0, v8P2Levels) : 0;
   const p3 = v.p3_enabled
@@ -2405,9 +2424,11 @@ function renderCharacterV8(){
     const fmtPct = value => Number(value ?? 0).toFixed(2) + "%";
     metrics.textContent =
       `Blocks ${blocks} · Full-band dry ${fmtRms(v.dry_rms)} · Residual ${fmtRms(v.harmonic_rms)} · H/D ${fmtPct(v.harmonic_to_dry_pct)}\n` +
-      `Stage 1 (80–450 Hz): residual ${fmtRms(v.stage1_harmonic_rms)} · H/D band ${fmtPct(v.stage1_to_band_pct)}\n` +
-      `Stage 2 (250–1400 Hz): residual ${fmtRms(v.stage2_harmonic_rms)} · H/D band ${fmtPct(v.stage2_to_band_pct)}\n` +
-      `HF Presence (2–5 kHz source): ${fmtRms(v.hf_air_source_rms)} · generated residual ${fmtRms(v.hf_air_harmonic_rms)} · H/D ${fmtPct(v.hf_air_to_band_pct)}\n` +
+      `Stage 1 (80–450 Hz): source ${fmtRms(v.stage1_source_rms)} · residual ${fmtRms(v.stage1_harmonic_rms)} · H/D ${fmtPct(v.stage1_to_band_pct)}\n` +
+      `Stage 2 (250–1400 Hz): source ${fmtRms(v.stage2_source_rms)} · residual ${fmtRms(v.stage2_harmonic_rms)} · H/D ${fmtPct(v.stage2_to_band_pct)}\n` +
+      `HF 2–5 kHz: pre-Character ${fmtRms(v.hf_air_pre_character_source_rms)} · Character component ${fmtRms(v.hf_air_character_component_rms)} · post-Character ${fmtRms(v.hf_air_source_rms)}\n` +
+      `HF source ratios: Character/pre ${fmtPct(v.hf_air_character_to_pre_pct)} · post/pre ${fmtPct(v.hf_air_post_to_pre_pct)}\n` +
+      `HF Presence residual ${fmtRms(v.hf_air_harmonic_rms)} · H/D ${fmtPct(v.hf_air_to_band_pct)}\n` +
       `In-band 80–1400 Hz: dry ${fmtRms(v.inband_dry_rms)} · residual ${fmtRms(v.inband_harmonic_rms)} · H/D ${fmtPct(v.inband_harmonic_to_dry_pct)}`;
   }
 }
@@ -2476,6 +2497,25 @@ function initCharacterV8Controls(){
     p3_budget_pct:v8P3Levels[level].budget,
     p3_max_reduction_pct:v8P3Levels[level].reduction
   }), "P3 level updated");
+
+  const densityH2 = document.getElementById("v8H2Density");
+  const densityH3 = document.getElementById("v8H3Density");
+  const renderDensityLabels = () => {
+    document.getElementById("v8H2DensityVal").textContent = Number(densityH2.value) + "x";
+    document.getElementById("v8H3DensityVal").textContent = Number(densityH3.value) + "x";
+  };
+  densityH2.addEventListener("input", renderDensityLabels);
+  densityH3.addEventListener("input", renderDensityLabels);
+  const applyDensitySweep = async () => {
+    const h2 = Number(densityH2.value);
+    const h3 = Number(densityH3.value);
+    await updateCharacterV8({
+      h2_density_x100: h2 * 100,
+      h3_density_x100: h3 * 100
+    }, "Temporary density H2 " + h2 + "x / H3 " + h3 + "x");
+  };
+  densityH2.addEventListener("change", applyDensitySweep);
+  densityH3.addEventListener("change", applyDensitySweep);
 
   document.getElementById("v8P3MeterEnabled").addEventListener("change", e => {
     updateCharacterV8({p3_meter_enabled:e.target.checked}, "Character harmonic meter updated");
