@@ -55,7 +55,7 @@ static esp_err_t load_analog_device_model(void)
     esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_LEGACY_CHARACTER);
+            DSP_ANALOG_DEVICE_NATURAL);
     }
     if (err != ESP_OK) {
         (void)dsp_engine_set_analog_device_model(
