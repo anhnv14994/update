@@ -4577,9 +4577,10 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
          * ----------------------------------------------------
          * Analog Device Model
          * ----------------------------------------------------
-         * One topology-inspired model replaces Generic Character when selected.
-         * A 10 ms crossfade is owned by the audio task; PEQ, protection,
-         * master/headroom and output stages remain independent.
+         * Optional topology-specific signature layer. Character has already
+         * processed the signal above; Natural bypasses only this device stage.
+         * A 10 ms crossfade is owned by the audio task; PEQ, Character,
+         * protection, master/headroom and output stages remain independent.
          */
         analog_device_model_process_frame(analog_device_model, &yl, &yr);
 
