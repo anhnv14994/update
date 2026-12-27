@@ -67,19 +67,13 @@ typedef struct {
  *
  * ECC83: asymmetric common-cathode voltage-gain stage, H2 forward, soft
  * overload and a slower supply/bias recovery.
- * ECC82: cathode-follower buffer, near-unity gain, low nonlinear contribution,
- * broad bandwidth and very mild overload.
- * JFET: single-ended Class-A common-source line stage, stronger H2/H3 mixture
- * and moderate source-degeneration compression.
- * NE5532: closed-loop feedback line stage, very low normal-level distortion,
- * high overload threshold and fast recovery.
- * BJT: single-ended Class-A transistor gain stage, mixed H2/H3 and a firmer
- * asymmetric knee than the triode model.
+ * JFET: single-ended Class-A common-source line stage, a distinct mixed
+ * H2/H3 transfer and source-network dynamics.
+ *
+ * The former ECC82, NE5532 and BJT candidates were removed because they did
+ * not justify separate user-facing profiles beside Natural/Character.
  */
 static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
-    [DSP_ANALOG_DEVICE_LEGACY_CHARACTER] = {
-        .input_gain = 1.0f, .output_gain = 1.0f
-    },
     [DSP_ANALOG_DEVICE_ECC83_TRIODE] = {
         .input_gain = 1.18f, .output_gain = 0.8474576f,
         .h2 = 0.245f, .h3 = -0.055f, .sag_amount = 0.17f,
@@ -89,16 +83,6 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
         .bandwidth_hz = 20500.0f,
         .envelope_attack_ms = 3.0f, .envelope_release_ms = 95.0f,
         .dc_block_hz = 4.0f
-    },
-    [DSP_ANALOG_DEVICE_ECC82_CATHODE_FOLLOWER] = {
-        .input_gain = 1.035f, .output_gain = 0.9661836f,
-        .h2 = 0.032f, .h3 = 0.010f, .sag_amount = 0.015f,
-        .source_degeneration = 0.0f, .harmonic_blend = 0.28f,
-        .positive_knee = 0.98f, .negative_knee = 0.96f,
-        .clip_range = 0.42f, .coupling_hz = 5.0f,
-        .bandwidth_hz = 32000.0f,
-        .envelope_attack_ms = 1.0f, .envelope_release_ms = 32.0f,
-        .dc_block_hz = 3.0f
     },
     [DSP_ANALOG_DEVICE_JFET_CLASS_A] = {
         .input_gain = 1.13f, .output_gain = 0.8849558f,
@@ -110,26 +94,6 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
         .envelope_attack_ms = 2.0f, .envelope_release_ms = 72.0f,
         .dc_block_hz = 4.0f
     },
-    [DSP_ANALOG_DEVICE_NE5532_FEEDBACK] = {
-        .input_gain = 1.0f, .output_gain = 1.0f,
-        .h2 = 0.0020f, .h3 = 0.0015f, .sag_amount = 0.002f,
-        .source_degeneration = 0.0f, .harmonic_blend = 1.0f,
-        .positive_knee = 1.08f, .negative_knee = 1.08f,
-        .clip_range = 0.16f, .coupling_hz = 2.0f,
-        .bandwidth_hz = 38000.0f,
-        .envelope_attack_ms = 0.20f, .envelope_release_ms = 8.0f,
-        .dc_block_hz = 2.0f
-    },
-    [DSP_ANALOG_DEVICE_BJT_CLASS_A] = {
-        .input_gain = 1.10f, .output_gain = 0.9090909f,
-        .h2 = 0.070f, .h3 = 0.125f, .sag_amount = 0.045f,
-        .source_degeneration = 0.06f, .harmonic_blend = 1.0f,
-        .positive_knee = 0.90f, .negative_knee = 0.83f,
-        .clip_range = 0.22f, .coupling_hz = 9.0f,
-        .bandwidth_hz = 27000.0f,
-        .envelope_attack_ms = 1.5f, .envelope_release_ms = 60.0f,
-        .dc_block_hz = 4.0f
-    }
 };
 
 static analog_model_coefficients_t s_coefficients[DSP_ANALOG_DEVICE_MAX];
@@ -137,9 +101,9 @@ static analog_model_channel_state_t
     s_state[DSP_ANALOG_DEVICE_MAX][2];
 
 static dsp_analog_device_model_t s_active_model =
-    DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
+    DSP_ANALOG_DEVICE_NATURAL;
 static dsp_analog_device_model_t s_previous_model =
-    DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
+    DSP_ANALOG_DEVICE_NATURAL;
 static uint32_t s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 static bool s_initialized;
 
@@ -190,6 +154,10 @@ void analog_device_model_init(void)
     memset(s_state, 0, sizeof(s_state));
 
     for (unsigned model = 1U; model < DSP_ANALOG_DEVICE_MAX; ++model) {
+        if (model != DSP_ANALOG_DEVICE_ECC83_TRIODE &&
+            model != DSP_ANALOG_DEVICE_JFET_CLASS_A) {
+            continue;
+        }
         const analog_model_design_t *design = &s_design[model];
         analog_model_coefficients_t *coeff = &s_coefficients[model];
 
@@ -206,8 +174,8 @@ void analog_device_model_init(void)
             ANALOG_MODEL_SAMPLE_RATE_HZ);
     }
 
-    s_active_model = DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
-    s_previous_model = DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
+    s_active_model = DSP_ANALOG_DEVICE_NATURAL;
+    s_previous_model = DSP_ANALOG_DEVICE_NATURAL;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
     s_initialized = true;
 }
@@ -217,8 +185,8 @@ static float process_model_sample(
     unsigned channel,
     float input)
 {
-    if (model <= DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
-        model >= DSP_ANALOG_DEVICE_MAX) {
+    if (model != DSP_ANALOG_DEVICE_ECC83_TRIODE &&
+        model != DSP_ANALOG_DEVICE_JFET_CLASS_A) {
         return input;
     }
 
@@ -341,9 +309,10 @@ void analog_device_model_process_frame(
     if (!s_initialized)
         analog_device_model_init();
 
-    if (model < DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
-        model >= DSP_ANALOG_DEVICE_MAX) {
-        model = DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
+    if (model != DSP_ANALOG_DEVICE_NATURAL &&
+        model != DSP_ANALOG_DEVICE_ECC83_TRIODE &&
+        model != DSP_ANALOG_DEVICE_JFET_CLASS_A) {
+        model = DSP_ANALOG_DEVICE_NATURAL;
     }
 
     if (model != s_active_model) {
