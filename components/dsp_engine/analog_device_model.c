@@ -48,6 +48,7 @@ typedef struct {
     float transient_gate;
     float program_density;
     float program_drive;
+    uint32_t telemetry_publish_counter;
 } program_adaptive_state_t;
 
 static triode_channel_state_t s_triode_state[2];
@@ -209,10 +210,14 @@ static inline float program_adaptive_drive_update(float left, float right)
     state->program_drive +=
         drive_alpha * (drive_target - state->program_drive);
 
-    publish_program_telemetry(
-        state->program_density,
-        state->transient_gate,
-        applied_drive);
+    /* The controller runs per sample; UI telemetry only needs a 10 Hz snapshot. */
+    if (++state->telemetry_publish_counter >= 4410U) {
+        state->telemetry_publish_counter = 0U;
+        publish_program_telemetry(
+            state->program_density,
+            state->transient_gate,
+            applied_drive);
+    }
     return applied_drive;
 }
 
