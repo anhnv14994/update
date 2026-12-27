@@ -1251,7 +1251,9 @@ async function refreshAnalogAdaptiveTelemetry(){
 
 function syncAnalogAdaptivePolling(){
   const meter = document.getElementById("analogAdaptiveMeter");
-  const enabled = !!state && Number(state.analog_device_model) === 1;
+  const enabled = !!state &&
+    state.enabled !== false &&
+    Number(state.analog_device_model) === 1;
   if(meter) meter.hidden = !enabled;
 
   if(!enabled){
