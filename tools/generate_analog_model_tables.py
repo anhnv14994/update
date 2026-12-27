@@ -114,7 +114,10 @@ def jfet_drain_current(vgs: float, vds: float) -> float:
     if vds <= 0.0 or vov <= 0.0:
         return 0.0
 
-    modulation = (1.0 + p["lambda"] * vds) / (\n        1.0 + p["lambda"] * p["lambda_reference_vds"]\n    )
+    modulation = (
+        (1.0 + p["lambda"] * vds)
+        / (1.0 + p["lambda"] * p["lambda_reference_vds"])
+    )
     if vds < vov:
         # Ohmic/linear region, continuous with the Shockley saturation law.
         return p["beta"] * modulation * vds * (2.0 * vov - vds)
