@@ -460,8 +460,19 @@ static inline float triode_process_sample(unsigned channel,
         (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
     const float linear_input =
         grid_voltage / TRIODE_INPUT_VOLTS_PER_FS;
+    const float residual_now = instantaneous_transfer - linear_input;
 
-    /* Residual-only ADAA with shared cathode coordinates and row pointers. */
+    /*
+     * Exact ADAA fast path for the piecewise-linear LUT:
+     * - Same grid cell: the residual is linear, so its interval average is
+     *   exactly the mean of the two endpoint residuals.
+     * - Adjacent grid cells: integrate the two linear pieces around their
+     *   shared node with two trapezoids.
+     *
+     * Both cases evaluate the previous endpoint at the current cathode axis,
+     * matching the quasi-static cathode freeze used by the full primitive.
+     * Larger jumps retain the original antiderivative implementation.
+     */
     const float delta_grid =
         grid_voltage - state->previous_grid_voltage;
     float stage_output;
@@ -470,13 +481,85 @@ static inline float triode_process_sample(unsigned channel,
     } else {
         const triode_lut_axis_t previous_grid_axis =
             triode_grid_axis(state->previous_grid_voltage);
-        const float residual_area_delta =
-            triode_antiderivative_difference(
-                grid_axis, previous_grid_axis, cathode_axis);
-        const float inverse_delta = reciprocal_positive_approx(
-            fabsf(delta_grid)) * (delta_grid < 0.0f ? -1.0f : 1.0f);
-        stage_output = linear_input +
-            residual_area_delta * inverse_delta;
+        const uint32_t index_distance =
+            grid_axis.index > previous_grid_axis.index
+                ? grid_axis.index - previous_grid_axis.index
+                : previous_grid_axis.index - grid_axis.index;
+
+        if (index_distance <= 1U) {
+            const float previous_plate_current = triode_lookup_2d_at(
+                s_triode_current_lut,
+                previous_grid_axis,
+                cathode_axis);
+            const float previous_transfer =
+                (previous_plate_current - TRIODE_IQ_A) /
+                (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+            const float previous_linear =
+                state->previous_grid_voltage /
+                TRIODE_INPUT_VOLTS_PER_FS;
+            const float residual_previous =
+                previous_transfer - previous_linear;
+
+            float residual_average;
+            if (index_distance == 0U) {
+                residual_average =
+                    0.5f * (residual_previous + residual_now);
+            } else {
+                const uint32_t boundary_index =
+                    (grid_axis.index < previous_grid_axis.index
+                        ? grid_axis.index
+                        : previous_grid_axis.index) + 1U;
+                const float *current_row0 =
+                    s_triode_current_lut[cathode_axis.index];
+                const float *current_row1 =
+                    s_triode_current_lut[cathode_axis.index + 1U];
+                const float boundary_plate_current =
+                    current_row0[boundary_index] +
+                    cathode_axis.fraction *
+                        (current_row1[boundary_index] -
+                         current_row0[boundary_index]);
+                const float boundary_voltage =
+                    TRIODE_GRID_MIN_V +
+                    (float)boundary_index *
+                        (1.0f / TRIODE_GRID_SCALE);
+                const float boundary_transfer =
+                    (boundary_plate_current - TRIODE_IQ_A) /
+                    (TRIODE_GM_A_PER_V *
+                     TRIODE_INPUT_VOLTS_PER_FS);
+                const float boundary_residual =
+                    boundary_transfer -
+                    boundary_voltage / TRIODE_INPUT_VOLTS_PER_FS;
+
+                const bool rising = delta_grid > 0.0f;
+                const float low_voltage = rising
+                    ? state->previous_grid_voltage : grid_voltage;
+                const float high_voltage = rising
+                    ? grid_voltage : state->previous_grid_voltage;
+                const float low_residual = rising
+                    ? residual_previous : residual_now;
+                const float high_residual = rising
+                    ? residual_now : residual_previous;
+                const float lower_area =
+                    0.5f * (low_residual + boundary_residual) *
+                    (boundary_voltage - low_voltage);
+                const float upper_area =
+                    0.5f * (boundary_residual + high_residual) *
+                    (high_voltage - boundary_voltage);
+                residual_average =
+                    (lower_area + upper_area) *
+                    reciprocal_positive_approx(fabsf(delta_grid));
+            }
+
+            stage_output = linear_input + residual_average;
+        } else {
+            const float residual_area_delta =
+                triode_antiderivative_difference(
+                    grid_axis, previous_grid_axis, cathode_axis);
+            const float inverse_delta = reciprocal_positive_approx(
+                fabsf(delta_grid)) * (delta_grid < 0.0f ? -1.0f : 1.0f);
+            stage_output = linear_input +
+                residual_area_delta * inverse_delta;
+        }
     }
     state->previous_grid_voltage = grid_voltage;
 
