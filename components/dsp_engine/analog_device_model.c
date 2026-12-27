@@ -305,8 +305,11 @@ static inline float triode_process_sample(unsigned channel,
 
     /* Previous-sample grid current charges Cin; with the present 0.25 V/FS
      * calibration, conduction remains an overload-only operating condition. */
+    /* Ig0 is the fitted leakage/stability floor, not excess blocking charge. */
+    const float excess_grid_current = fmaxf(
+        state->previous_grid_current - TRIODE_GRID_CURRENT_I0_A, 0.0f);
     const float grid_charge =
-        state->previous_grid_current *
+        excess_grid_current *
         TRIODE_GRID_CHARGE_GAIN_V_PER_A /
         TRIODE_INPUT_VOLTS_PER_FS;
     const float input_hp =
