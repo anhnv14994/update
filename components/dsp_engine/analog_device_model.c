@@ -303,7 +303,8 @@ static inline float triode_process_sample(unsigned channel,
     if (!state->initialized)
         triode_channel_reset(state, driven_input);
 
-    /* Previous-sample grid current charges the 10 nF input coupling cap. */
+    /* Previous-sample grid current charges Cin; with the present 0.25 V/FS
+     * calibration, conduction remains an overload-only operating condition. */
     const float grid_charge =
         state->previous_grid_current *
         TRIODE_GRID_CHARGE_GAIN_V_PER_A /
