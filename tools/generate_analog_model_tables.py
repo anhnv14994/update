@@ -159,6 +159,14 @@ def make_transfer_table(solver, quiescent_current: float,
     if any(transfer[i] < transfer[i - 1] - 1.0e-5
            for i in range(1, POINTS)):
         raise RuntimeError("non-monotonic transfer curve")
+    center = POINTS // 2
+    measured_gain = (
+        transfer[center + 1] - transfer[center - 1]
+    ) / (2.0 * DX)
+    if abs(measured_gain - 1.0) > 0.02:
+        raise RuntimeError(
+            f"small-signal slope is not unity: {measured_gain:.6f}"
+        )
     return transfer, antiderivative
 
 
