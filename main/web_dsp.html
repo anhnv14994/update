@@ -29,6 +29,17 @@ button,input{font:inherit}
 .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--muted-2);flex:none}
 .preset-btn.active .dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px rgba(10,132,255,.55)}
 .preset-name{min-width:0;font-size:12px;font-weight:650;letter-spacing:.35px;line-height:1.25}
+#analogModels .preset-btn{min-height:112px;align-items:flex-start;flex-direction:column;gap:7px;padding:12px}
+#analogModels .model-head{display:flex;align-items:center;gap:8px;min-width:0}
+#analogModels .model-topology{font-size:9px;letter-spacing:.55px;color:var(--accent);text-transform:uppercase;font-weight:700}
+#analogModels .model-desc{font-size:10px;line-height:1.45;color:var(--muted);text-align:left}
+#analogModels .preset-name{font-size:11px}
+#legacyCharacterSection.legacy-inactive{opacity:.42;filter:grayscale(.35)}
+#legacyCharacterSection.legacy-inactive input,
+#legacyCharacterSection.legacy-inactive button,
+#legacyCharacterSection.legacy-inactive select,
+#legacyCharacterSection.legacy-inactive .preset-btn{pointer-events:none}
+#peqMemory{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;color:var(--text);padding:7px 9px;font-size:11px}
 .row-label{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11px;color:var(--muted);margin-bottom:9px;letter-spacing:.65px;text-transform:uppercase}
 .row-label b{color:var(--text);font-size:12px;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
 input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:5px;border-radius:99px;background:rgba(255,255,255,.14);outline:none;accent-color:var(--accent);touch-action:pan-y}
@@ -141,7 +152,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
   <div class="titlebar">
     DSP <span>SOUND</span>
     <div style="font-size:9px;letter-spacing:1.5px;color:#e0b155;margin-top:6px;">
-      V8.5.1 · FLOAT32 PIPELINE · HF V2 HYBRID · ADAPTIVE SUB BASS
+      V9.1 · ANALOG DEVICE MODELS · FLOAT32 PIPELINE · ADAPTIVE SUB BASS
     </div>
   </div>
 
@@ -150,17 +161,18 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
   </a>
 
 
-  <!-- PRESETS -->
+  <!-- ANALOG DEVICE MODELS -->
 
   <div class="section">
-
     <div class="section-head">
-      <span class="help-title" role="button" tabindex="0" data-help="Chọn một preset âm thanh để nạp bộ PEQ, master gain và toàn bộ tuỳ chỉnh DSP đã lưu. Mọi thay đổi áp dụng realtime; chọn Save preset để ghi lại vào bộ nhớ thiết bị. Reset preset chỉ khôi phục preset đang chọn.">Sound Presets</span>
-      <span class="section-kicker">4 sound profiles</span>
+      <span class="help-title" role="button" tabindex="0"
+        data-help="Chọn một topology analog để thay thế Generic Character. Mỗi model có đáp tuyến ghép tầng, H2/H3, đặc tính overload và thời gian hồi phục riêng. Chọn một model tại một thời điểm; đổi model được crossfade 10 ms.">Analog Device Models</span>
+      <span class="section-kicker">5 circuit topologies + v8.5.1 reference</span>
     </div>
-    <div class="presets" id="presets"></div>
-    <div class="exciter-note">Mỗi preset lưu riêng DSP ON/OFF, PEQ, master gain và thiết lập DSP nền. Character Profile A · Nearfield và B · Room lưu riêng Character, HF A/B, HF Harmonic Presence, V8, Adaptive Sub Bass và Stereo Spatial; mọi chỉnh sửa được tự lưu vào profile đang chọn. Nhấn <strong>Save preset</strong> để ghi PEQ/preset chung; Reset preset chỉ khôi phục preset đó, không xóa hai Character Profile.</div>
-
+    <div class="presets" id="analogModels"></div>
+    <div class="profile-note">
+      Chọn một model duy nhất. Khi chọn model analog, Generic Character và HF Character V8.5.1 tự bypass để tránh cộng màu; PEQ, Stereo Spatial, Adaptive Sub Bass, HPF 30 Hz, master và limiter vẫn độc lập. Các model v9.1 là mô hình behavioral theo topology tham chiếu, không phải bản sao đo đạc của một thiết bị thương mại cụ thể.
+    </div>
   </div>
 
 
@@ -187,12 +199,12 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 
   <!-- ANALOG CHARACTER -->
 
-  <div class="section">
+  <div class="section" id="legacyCharacterSection">
 
-    <div class="peq-title">Analog Character <span style="font-size:12px;opacity:.65;">V5.1 Lite + V8.5.1 HF</span></div>
+    <div class="peq-title">Legacy Analog Character <span style="font-size:12px;opacity:.65;">V8.5.1 reference</span></div>
 
     <div class="peq-subtitle">
-      Hai tầng harmonic hoạt động trên 80–450 Hz và 250 Hz–1.4 kHz. H2/H3 Density cố định 4×, tích hợp trực tiếp vào Warmth, Detail và Drive. Harmonic Interaction cũng được nhân 4× nhưng là nhánh điều tiết Stage 2 theo năng lượng Stage 1, không phải bộ tạo harmonic. Thay đổi Character được tự lưu vào profile A/B đang chọn; PEQ vẫn dùng nút <strong>Save preset</strong>.
+      Đường xử lý Generic Character gốc của v8.5.1: hai stage 80–450 Hz và 250 Hz–1.4 kHz, H2/H3 cố định 4×. Chỉ hoạt động khi chọn model <strong>V8.5.1 Character Reference</strong>. Khi chọn ECC83, ECC82, JFET, NE5532 hoặc BJT, toàn bộ khối Generic Character/HF Character được bypass để không chồng màu.
     </div>
 
     <div class="section-head">
@@ -202,15 +214,15 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="presets" id="characterProfiles">
       <div class="preset-btn" id="characterNearfield">
         <span class="dot"></span>
-        <span class="preset-name">A · NEARFIELD B&O</span>
+        <span class="preset-name">A · NEARFIELD</span>
       </div>
       <div class="preset-btn" id="characterRoom">
         <span class="dot"></span>
-        <span class="preset-name">B · ROOM B&O</span>
+        <span class="preset-name">B · ROOM</span>
       </div>
     </div>
 
-    <div class="profile-note">Hai profile B&O dùng chung PEQ nền nhưng lưu Character độc lập. <strong>A · Nearfield / volume nhỏ (ưu tiên ≤30%):</strong> Warmth 12%, Detail 5%, Drive 6%; Dynamic Saturation 4/5 (22%), HF Harmonic Presence 2/5 (6%). <strong>B · Room / volume lớn (ưu tiên ≥50%):</strong> Warmth 24%, Detail 10%, Drive 6%; Dynamic Saturation 3/5 (16%), HF Harmonic Presence 1/5 (3%). Hai hiệu ứng tự giảm theo AirPlay volume trong vùng 30–50%, nhưng không tắt hẳn khi qua 50%. Chỉnh tay ở profile nào sẽ tự lưu vào profile đó sau một nhịp ngắn; đổi A/B không ghi đè cấu hình còn lại. <strong>Save preset</strong> vẫn lưu snapshot preset; bản A/B riêng được giữ độc lập và nạp ưu tiên khi chọn profile.</div>
+    <div class="profile-note">Hai profile Legacy Character dùng chung PEQ nền nhưng lưu Character độc lập. <strong>A · Nearfield / volume nhỏ (ưu tiên ≤30%):</strong> Warmth 12%, Detail 5%, Drive 6%; Dynamic Saturation 4/5 (22%), HF Harmonic Presence 2/5 (6%). <strong>B · Room / volume lớn (ưu tiên ≥50%):</strong> Warmth 24%, Detail 10%, Drive 6%; Dynamic Saturation 3/5 (16%), HF Harmonic Presence 1/5 (3%). Hai hiệu ứng tự giảm theo AirPlay volume trong vùng 30–50%, nhưng không tắt hẳn khi qua 50%. Chỉnh tay ở profile nào sẽ tự lưu vào profile đó sau một nhịp ngắn; đổi A/B không ghi đè cấu hình còn lại. <strong>Save PEQ</strong> vẫn lưu snapshot preset; bản A/B riêng được giữ độc lập và nạp ưu tiên khi chọn profile.</div>
 
     <div class="feature">
       <div class="feature-text">
@@ -424,6 +436,11 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       Đồ thị đáp tuyến cộng dồn của 10 band PEQ và High Shelf. Kéo điểm để đổi Frequency/Gain; chọn điểm để chỉnh Q chính xác. Đường cong dùng đúng công thức RBJ trong firmware.
     </div>
 
+    <div class="row-label">
+      <span>PEQ Memory · independent from analog model</span>
+      <select id="peqMemory" aria-label="Select PEQ memory"></select>
+    </div>
+
     <div class="peq-graph-shell">
       <div class="peq-chart-top">
         <span id="peqChartPreset">Đáp tuyến preset</span>
@@ -540,7 +557,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <button
       class="btn"
       id="resetBtn">
-      Reset preset
+      Reset PEQ
     </button>
 
     <button
@@ -590,11 +607,38 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 <script>
 
 const presetNames = {
-  0:"B&O",
-  1:"DEVIALET",
-  2:"BOSE",
-  3:"DIY PURE"
+  0:"PEQ A",
+  1:"PEQ B",
+  2:"PEQ C",
+  3:"PEQ D"
 };
+
+const analogModelCards = [
+  {
+    id:0, name:"V8.5.1 Character", topology:"Legacy reference",
+    desc:"Giữ nguyên đường Generic Character đã quen thuộc; dùng làm mốc đối chiếu."
+  },
+  {
+    id:1, name:"ECC83 / 12AX7", topology:"Common-cathode triode",
+    desc:"H2 trội, bất đối xứng rõ hơn, nén mềm và hồi phục chậm hơn ở mức tín hiệu lớn."
+  },
+  {
+    id:2, name:"ECC82 / 12AU7", topology:"Cathode-follower buffer",
+    desc:"Gần unity, harmonic thấp, đáp tuyến rộng và overload nhẹ; thiên về độ sạch, liền lạc."
+  },
+  {
+    id:3, name:"JFET Class-A", topology:"Common-source line stage",
+    desc:"H2/H3 cân bằng hơn triode, độ nén vừa và đặc tính bias phụ thuộc mức tín hiệu."
+  },
+  {
+    id:4, name:"NE5532", topology:"Feedback line stage",
+    desc:"Hồi tiếp mạnh, méo thấp ở mức thường, headroom lớn và phục hồi nhanh."
+  },
+  {
+    id:5, name:"Discrete BJT Class-A", topology:"Single-ended transistor",
+    desc:"H2 và H3 cùng hiện diện, knee cứng hơn tube model và sắc thái mid rõ hơn."
+  }
+];
 
 const spatialModeNames = {
   0:"OFF",
@@ -915,7 +959,7 @@ function renderPeqGraph() {
     handles + shelfHandle +
     '<text class="peq-axis-text" x="' + PEQ_GRAPH.right + '" y="296" text-anchor="end">Hz · logarithmic</text></svg>';
   const title = document.getElementById("peqChartPreset");
-  if (title) title.textContent = (p.name || "Preset") + " · đáp tuyến";
+  if (title) title.textContent = (presetNames[p.id] || "PEQ") + " · đáp tuyến";
   renderPeqSelectedControl();
 }
 async function commitPeqSelectedFields(e) {
@@ -1096,52 +1140,75 @@ function activePreset(){
 
 
 /* =========================================================
-   PRESETS
+   ANALOG DEVICE MODELS
    ========================================================= */
 
-function renderPresets(){
-
-  const el =
-    document.getElementById("presets");
-
+function renderAnalogModels(){
+  const el = document.getElementById("analogModels");
+  if(!el || !state) return;
   el.innerHTML = "";
 
-  if(!state || !state.presets)
-    return;
-
-  state.presets.forEach(p => {
-
-    const div =
-      document.createElement("div");
-
-    div.className =
-      "preset-btn" +
-      (
-        Number(p.id) === Number(state.active)
-        ? " active"
-        : ""
-      );
-
-    div.innerHTML = `
-      <span class="dot"></span>
-      <span class="preset-name">
-        ${p.name || presetNames[p.id] || "PRESET"}
+  const active = Number(state.analog_device_model ?? 0);
+  analogModelCards.forEach(model => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "preset-btn" + (model.id === active ? " active" : "");
+    card.setAttribute("aria-pressed", model.id === active ? "true" : "false");
+    card.innerHTML = `
+      <span class="model-head">
+        <span class="dot"></span>
+        <span class="preset-name">${model.name}</span>
       </span>
+      <span class="model-topology">${model.topology}</span>
+      <span class="model-desc">${model.desc}</span>
     `;
-
-    div.onclick = () => {
-      selectPreset(Number(p.id));
-    };
-
-    el.appendChild(div);
-
+    card.addEventListener("click", () => selectAnalogDeviceModel(model.id));
+    el.appendChild(card);
   });
+}
+
+function renderPeqMemory(){
+  const el = document.getElementById("peqMemory");
+  if(!el || !state || !Array.isArray(state.presets)) return;
+  el.innerHTML = "";
+  state.presets.forEach(p => {
+    const option = document.createElement("option");
+    option.value = String(p.id);
+    option.textContent = presetNames[p.id] || ("PEQ " + p.id);
+    el.appendChild(option);
+  });
+  el.value = String(state.active);
+  el.onchange = () => selectPreset(Number(el.value));
+}
+
+function renderLegacyCharacterMode(){
+  const section = document.getElementById("legacyCharacterSection");
+  if(!section || !state) return;
+  const active = Number(state.analog_device_model ?? 0) === 0;
+  section.classList.toggle("legacy-inactive", !active);
+  section.setAttribute("aria-disabled", active ? "false" : "true");
+  section.querySelectorAll("input,button,select").forEach(control => {
+    control.disabled = !active;
+  });
+}
+
+async function selectAnalogDeviceModel(id){
+  try{
+    state = await api("/api/dsp/analog_model", {model:id});
+    renderAll();
+    await refreshCharacterV8();
+    setStatus("Analog Device Model: " + analogModelCards[id].name);
+  }catch(err){
+    console.error(err);
+    setStatus("Không thể đổi Analog Device Model");
+    await refresh();
+  }
 }
 
 
 /* =========================================================
-   SELECT PRESET
-   ========================================================= */
+   SELECT PEQ MEMORY
+   =========================================================
 
 async function selectPreset(id){
 
@@ -1159,7 +1226,7 @@ async function selectPreset(id){
     await refreshCharacterDiagnostics();
 
     setStatus(
-      `Đang dùng preset ${presetNames[id] || id} — đã nạp cấu hình đã lưu`
+      `Đang dùng ${presetNames[id] || id} — đã nạp cấu hình EQ đã lưu`
     );
 
   }catch(err){
@@ -2243,7 +2310,7 @@ document
         );
 
         setStatus(
-          "Đã lưu toàn bộ cấu hình âm thanh của preset vào flash (NVS)"
+          "Đã lưu PEQ Memory vào flash (NVS)"
         );
 
       }catch(err){
@@ -2275,7 +2342,7 @@ document
 
       if(
         !confirm(
-          `Khôi phục preset ${presetNames[id] || id} về mặc định gốc?`
+          `Khôi phục ${presetNames[id] || id} về mặc định gốc?`
         )
       ){
         return;
@@ -2294,7 +2361,7 @@ document
         renderAll();
 
         setStatus(
-          "Đã khôi phục về mặc định"
+          "Đã khôi phục PEQ Memory về mặc định"
         );
 
       }catch(err){
@@ -2518,7 +2585,9 @@ async function refresh(){
 
 function renderAll(){
 
-  renderPresets();
+  renderAnalogModels();
+  renderPeqMemory();
+  renderLegacyCharacterMode();
   renderBands();
   renderMaster();
   renderCharacter();
