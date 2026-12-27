@@ -1,5 +1,6 @@
 #include "dsp_api.h"
 #include "dsp_engine.h"
+#include "analog_device_model.h"
 #include "stereo_spatial.h"
 #include "i2s_output.h"
 #include "esp_log.h"
@@ -2252,18 +2253,68 @@ static esp_err_t api_analog_device_model_handler(httpd_req_t *req)
         (dsp_analog_device_model_t)item->valueint;
     cJSON_Delete(body);
 
-    esp_err_t err = dsp_engine_set_analog_device_model(model);
-    if (err != ESP_OK)
-        return send_error_json(req, 400, "analog device model rejected");
-
-    err = save_analog_device_model(model);
+    /*
+     * Persist first so a storage failure cannot leave the runtime mode changed
+     * while reboot would restore the previous mode. The engine setter is
+     * deterministic for the two IDs validated above.
+     */
+    const dsp_analog_device_model_t previous_model =
+        dsp_engine_get_analog_device_model();
+    esp_err_t err = save_analog_device_model(model);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Analog Device Model NVS save failed: %s",
                  esp_err_to_name(err));
-        return send_error_json(req, 500, "analog device model active but NVS save failed");
+        return send_error_json(req, 500,
+                               "analog device model not changed; NVS save failed");
+    }
+
+    err = dsp_engine_set_analog_device_model(model);
+    if (err != ESP_OK) {
+        const esp_err_t rollback_err =
+            save_analog_device_model(previous_model);
+        if (rollback_err != ESP_OK) {
+            ESP_LOGE(TAG, "Analog Device Model NVS rollback failed: %s",
+                     esp_err_to_name(rollback_err));
+        }
+        return send_error_json(req, 500, "analog device model activation failed");
     }
 
     return send_state(req);
+}
+
+/* Read-only Program-Adaptive telemetry; no controls or engine mutation. */
+static esp_err_t api_analog_device_diag_handler(httpd_req_t *req)
+{
+    analog_device_model_telemetry_t telemetry;
+    analog_device_model_get_telemetry(&telemetry);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+
+    cJSON_AddBoolToObject(root, "triode_selected",
+                          telemetry.triode_selected);
+    cJSON_AddNumberToObject(root, "density_pct",
+                            (double)telemetry.program_density * 100.0);
+    cJSON_AddNumberToObject(root, "transient_pct",
+                            (double)telemetry.transient_guard * 100.0);
+    cJSON_AddNumberToObject(root, "drive_pct",
+                            (double)telemetry.drive_gain * 100.0);
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    const esp_err_t send_err = httpd_resp_send(
+        req, json, HTTPD_RESP_USE_STRLEN);
+    free(json);
+    return send_err;
 }
 
 
@@ -3643,6 +3694,12 @@ esp_err_t dsp_api_register(
             .uri = "/api/dsp/analog_model",
             .method = HTTP_POST,
             .handler = api_analog_device_model_handler
+        },
+
+        {
+            .uri = "/api/dsp/analog_diag",
+            .method = HTTP_GET,
+            .handler = api_analog_device_diag_handler
         },
 
         {
