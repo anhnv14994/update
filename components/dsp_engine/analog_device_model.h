@@ -10,7 +10,6 @@ extern "C" {
 
 /* Audio-task-owned, allocation-free analog circuit behavioral models. */
 typedef struct {
-    bool triode_selected;
     float program_density;
     float transient_guard;
     float drive_gain;
