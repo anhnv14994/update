@@ -70,11 +70,11 @@ def solve_triode_current(v_grid: float) -> float:
     p = TRIODE
 
     def residual(current: float) -> float:
-        vpk = p["bplus"] - current * p["ra"]
+        vpk = p["bplus"] - current * (p["ra"] + p["rk"])
         vgk = v_grid - current * p["rk"]
         return current - triode_plate_current(vpk, vgk)
 
-    return bisect(residual, 0.0, p["bplus"] / p["ra"])
+    return bisect(residual, 0.0, p["bplus"] / (p["ra"] + p["rk"]))
 
 
 # 2N5457 nominal reference. VP and lambda are provisional model anchors,
