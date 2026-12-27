@@ -208,7 +208,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
 
     <div class="section-head">
-      <span class="help-title" role="button" tabindex="0" data-help="Nearfield B&O ưu tiên AirPlay volume thấp (thường dưới 30%): body/vocal đầy hơn nhưng vẫn gọn. Room B&O dành cho AirPlay volume từ 50% trở lên: giữ độ sạch, ít gia cường hơn và mở không gian tự nhiên. Khoảng cách nghe vẫn có ý nghĩa âm học, nhưng profile được phân biệt chủ yếu bằng mức âm lượng AirPlay.">Character Profile</span>
+      <span class="help-title" role="button" tabindex="0" data-help="Nearfield profile ưu tiên nghe gần và volume AirPlay thấp: body/vocal đầy vừa đủ, center ổn định. Room profile dành cho volume lớn hơn: giảm gia cường harmonic và giữ độ sạch. Hai profile chỉ có hiệu lực khi chọn V8.5.1 Character Reference.">Legacy Character Profile</span>
       <span class="section-kicker">Nearfield · Room</span>
     </div>
     <div class="presets" id="characterProfiles">
@@ -1780,8 +1780,8 @@ async function selectCharacterProfile(mode){
     syncCharacterV8MeterPolling();
     renderSpatial();
     setStatus(mode === 1
-      ? "Nearfield B&O · ưu tiên AirPlay volume nhỏ"
-      : "Room B&O · ưu tiên AirPlay volume từ 50% trở lên");
+      ? "Nearfield Character · AirPlay volume nhỏ"
+      : "Room Character · AirPlay volume lớn");
   }catch(err){
     console.error(err);
     setStatus("Không thể đổi Character / V8 profile");
