@@ -76,13 +76,15 @@ static inline float lut_lookup_antiderivative(
         (input - ANALOG_MODEL_LUT_MIN) * ANALOG_MODEL_LUT_SCALE;
     const uint32_t index = (uint32_t)position;
     const float fraction = position - (float)index;
-    const float f0 = transfer[index];
-    const float f1 = transfer[index + 1U];
     const float interval = 1.0f / ANALOG_MODEL_LUT_SCALE;
+    const float x0 = ANALOG_MODEL_LUT_MIN + (float)index * interval;
+    const float x1 = x0 + interval;
+    const float g0 = transfer[index] - x0;
+    const float g1 = transfer[index + 1U] - x1;
 
     return antiderivative[index] + interval *
-        (fraction * f0 +
-         0.5f * fraction * fraction * (f1 - f0));
+        (fraction * g0 +
+         0.5f * fraction * fraction * (g1 - g0));
 }
 
 static inline void model_tables(
@@ -133,13 +135,16 @@ static inline float process_nonlinear_sample(
     float output;
 
     if (fabsf(delta) < ANALOG_MODEL_ADAA_EPSILON) {
-        output = lut_lookup_transfer(transfer, midpoint);
+        output = input +
+            (lut_lookup_transfer(transfer, midpoint) - midpoint);
     } else {
         const float area_now = lut_lookup_antiderivative(
             transfer, antiderivative, input);
         const float area_previous = lut_lookup_antiderivative(
             transfer, antiderivative, previous);
-        output = (area_now - area_previous) / delta;
+        const float nonlinear_residual =
+            (area_now - area_previous) / delta;
+        output = input + nonlinear_residual;
     }
 
     state->previous_input = input;
