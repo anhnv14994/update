@@ -1,16 +1,15 @@
 /*
- * V9.1 Analog Device Models — circuit-derived ECC83 and JFET stages.
+ * V9.1 Analog Device Model — circuit-derived ECC83 Triode stage.
  *
  * The nonlinear transfer tables are generated offline from:
  *   - ECC83 common-cathode Koren plate-current model + B+/Ra/Rk load line.
- *   - 2N5457 nominal Shockley model + RD/RS load line and real source feedback.
  *
  * Runtime uses first-order ADAA over each table's precomputed antiderivative.
  * No iterative circuit solve, allocation, lock, NVS, logging, pow/exp/sqrt or
  * envelope-controlled pseudo-feedback is performed in the sample loop.
  *
  * These are explicit reference-circuit models, not a calibration of a
- * particular physical tube/JFET. See V9.1_ANALOG_DEVICE_MODEL_DEVELOPMENT_STANDARD.md.
+ * a particular physical ECC83 tube. See V9.1_ANALOG_DEVICE_MODEL_DEVELOPMENT_STANDARD.md.
  */
 
 #include "analog_device_model.h"
@@ -89,17 +88,11 @@ static inline float lut_lookup_antiderivative(
 }
 
 static inline void model_tables(
-    dsp_analog_device_model_t model,
     const float **transfer,
     const float **antiderivative)
 {
-    if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
-        *transfer = s_triode_f;
-        *antiderivative = s_triode_a;
-    } else {
-        *transfer = s_jfet_f;
-        *antiderivative = s_jfet_a;
-    }
+    *transfer = s_triode_f;
+    *antiderivative = s_triode_a;
 }
 
 static inline float process_nonlinear_sample(
@@ -120,7 +113,7 @@ static inline float process_nonlinear_sample(
 
     const float *transfer;
     const float *antiderivative;
-    model_tables(model, &transfer, &antiderivative);
+    model_tables(&transfer, &antiderivative);
 
     analog_model_channel_state_t *state = &s_state[model][channel];
 
@@ -180,8 +173,7 @@ void analog_device_model_process_frame(
         analog_device_model_init();
 
     if (model != DSP_ANALOG_DEVICE_NATURAL &&
-        model != DSP_ANALOG_DEVICE_ECC83_TRIODE &&
-        model != DSP_ANALOG_DEVICE_JFET_CLASS_A) {
+        model != DSP_ANALOG_DEVICE_ECC83_TRIODE) {
         model = DSP_ANALOG_DEVICE_NATURAL;
     }
 
