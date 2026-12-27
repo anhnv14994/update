@@ -177,7 +177,7 @@ typedef struct {
 
 static const dsp_character_hf_v2_t DSP_HF_V2_DEFAULTS = {
     .soft_decision_enabled = true,
-    .stereo_link_enabled = false,
+    .stereo_link_enabled = true,
     .spectral_flux_enabled = false
 };
 
