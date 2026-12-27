@@ -193,7 +193,9 @@ def main() -> None:
         solve_triode_current(SLOPE_DELTA_V)
         - solve_triode_current(-SLOPE_DELTA_V)
     ) / (2.0 * SLOPE_DELTA_V)
-    triode_vq = TRIODE["bplus"] - triode_iq * TRIODE["ra"]
+    triode_va = TRIODE["bplus"] - triode_iq * TRIODE["ra"]
+    triode_vk = triode_iq * TRIODE["rk"]
+    triode_vak = triode_va - triode_vk
 
     jfet_iq = solve_jfet_current(0.0)
     jfet_gm = (
@@ -233,8 +235,9 @@ def main() -> None:
     print(
         "ECC83: "
         f"IQ={triode_iq * 1e3:.6f} mA, "
-        f"VAK={triode_vq:.3f} V, "
-        f"VK={triode_iq * TRIODE['rk']:.3f} V, "
+        f"VA={triode_va:.3f} V, "
+        f"VK={triode_vk:.3f} V, "
+        f"VAK={triode_vak:.3f} V, "
         f"gm={triode_gm * 1e3:.6f} mA/V"
     )
     print(
