@@ -20,6 +20,7 @@
 #include "analog_device_model_tables.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
@@ -36,10 +37,10 @@ typedef struct {
 } triode_channel_state_t;
 
 typedef struct {
-    float low_180_hz;
-    float low_3200_hz;
-    float band_envelope[3];
-    float previous_band_envelope[3];
+    float low_180_hz[2];
+    float low_3200_hz[2];
+    float band_envelope[2][3];
+    float previous_band_envelope[2][3];
     float spectral_flux;
     float fast_energy;
     float slow_energy;
@@ -58,6 +59,39 @@ static dsp_analog_device_model_t s_previous_model =
     DSP_ANALOG_DEVICE_NATURAL;
 static uint32_t s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 static bool s_initialized;
+
+/* Float telemetry is published as atomic IEEE-754 bit patterns. This avoids
+ * locks and keeps the audio task independent from HTTP/control task timing. */
+static _Atomic uint32_t s_telemetry_density_bits = 0U;
+static _Atomic uint32_t s_telemetry_transient_bits = 0U;
+static _Atomic uint32_t s_telemetry_drive_bits = 0x3f800000U;
+static _Atomic bool s_telemetry_triode_selected = false;
+
+static inline uint32_t float_to_bits(float value)
+{
+    uint32_t bits = 0U;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static inline float bits_to_float(uint32_t bits)
+{
+    float value = 0.0f;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static inline void publish_program_telemetry(float density,
+                                             float transient,
+                                             float drive)
+{
+    atomic_store_explicit(&s_telemetry_density_bits,
+                          float_to_bits(density), memory_order_relaxed);
+    atomic_store_explicit(&s_telemetry_transient_bits,
+                          float_to_bits(transient), memory_order_relaxed);
+    atomic_store_explicit(&s_telemetry_drive_bits,
+                          float_to_bits(drive), memory_order_relaxed);
+}
 
 static inline float clamp_triode(float value, float low, float high)
 {
@@ -81,6 +115,7 @@ static inline void program_adaptive_reset(void)
 {
     memset(&s_program_state, 0, sizeof(s_program_state));
     s_program_state.program_drive = 1.0f;
+    publish_program_telemetry(0.0f, 0.0f, 1.0f);
 }
 
 static inline float program_adaptive_drive_update(float left, float right)
@@ -93,33 +128,50 @@ static inline float program_adaptive_drive_update(float left, float right)
     if (!isfinite(left)) left = 0.0f;
     if (!isfinite(right)) right = 0.0f;
 
-    const float mono = 0.5f * (left + right);
+    const float channel_input[2] = {left, right};
     const float energy = 0.5f * (left * left + right * right);
     const float peak = fmaxf(fabsf(left), fabsf(right));
 
-    state->low_180_hz += 0.02531960f * (mono - state->low_180_hz);
-    state->low_3200_hz += 0.36613719f * (mono - state->low_3200_hz);
-    const float bands[3] = {
-        state->low_180_hz,
-        state->low_3200_hz - state->low_180_hz,
-        mono - state->low_3200_hz
-    };
-
+    /*
+     * Analyze each channel before linking the descriptors. A direct L+R
+     * average can cancel anti-phase stereo content and falsely report silence.
+     * Averaging the resulting magnitudes preserves the previous detector scale
+     * for dual-mono material while remaining insensitive to inter-channel phase.
+     */
     float positive_flux = 0.0f;
     float band_energy = 0.0f;
-    for (unsigned band = 0; band < 3U; ++band) {
-        const float magnitude = fabsf(bands[band]);
-        const float alpha = magnitude > state->band_envelope[band]
-            ? 0.00226500f : 0.00045341f;
-        state->band_envelope[band] +=
-            alpha * (magnitude - state->band_envelope[band]);
-        const float increase =
-            state->band_envelope[band] - state->previous_band_envelope[band];
-        if (increase > 0.0f) positive_flux += increase;
-        state->previous_band_envelope[band] =
-            state->band_envelope[band];
-        band_energy += state->band_envelope[band];
+    for (unsigned channel = 0; channel < 2U; ++channel) {
+        const float input = channel_input[channel];
+        state->low_180_hz[channel] +=
+            0.02531960f * (input - state->low_180_hz[channel]);
+        state->low_3200_hz[channel] +=
+            0.36613719f * (input - state->low_3200_hz[channel]);
+
+        const float bands[3] = {
+            state->low_180_hz[channel],
+            state->low_3200_hz[channel] - state->low_180_hz[channel],
+            input - state->low_3200_hz[channel]
+        };
+
+        for (unsigned band = 0; band < 3U; ++band) {
+            const float magnitude = fabsf(bands[band]);
+            const float alpha = magnitude >
+                state->band_envelope[channel][band]
+                ? 0.00226500f : 0.00045341f;
+            state->band_envelope[channel][band] +=
+                alpha * (magnitude -
+                         state->band_envelope[channel][band]);
+            const float increase =
+                state->band_envelope[channel][band] -
+                state->previous_band_envelope[channel][band];
+            if (increase > 0.0f) positive_flux += increase;
+            state->previous_band_envelope[channel][band] =
+                state->band_envelope[channel][band];
+            band_energy += state->band_envelope[channel][band];
+        }
     }
+    positive_flux *= 0.5f;
+    band_energy *= 0.5f;
 
     const float flux_raw = clamp_triode(
         positive_flux * 441.0f / (band_energy + 0.015f), 0.0f, 1.0f);
@@ -154,6 +206,11 @@ static inline float program_adaptive_drive_update(float left, float right)
         ? 0.00008000f : 0.00002000f;
     state->program_drive +=
         drive_alpha * (drive_target - state->program_drive);
+
+    publish_program_telemetry(
+        state->program_density,
+        state->transient_gate,
+        applied_drive);
     return applied_drive;
 }
 
@@ -396,6 +453,10 @@ void analog_device_model_reset(void)
 {
     memset(s_triode_state, 0, sizeof(s_triode_state));
     program_adaptive_reset();
+    atomic_store_explicit(
+        &s_telemetry_triode_selected,
+        s_active_model == DSP_ANALOG_DEVICE_ECC83_TRIODE,
+        memory_order_relaxed);
     s_previous_model = s_active_model;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 }
@@ -406,8 +467,26 @@ void analog_device_model_init(void)
     program_adaptive_reset();
     s_active_model = DSP_ANALOG_DEVICE_NATURAL;
     s_previous_model = DSP_ANALOG_DEVICE_NATURAL;
+    atomic_store_explicit(&s_telemetry_triode_selected, false,
+                          memory_order_relaxed);
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
     s_initialized = true;
+}
+
+void analog_device_model_get_telemetry(
+    analog_device_model_telemetry_t *telemetry)
+{
+    if (!telemetry)
+        return;
+
+    telemetry->triode_selected = atomic_load_explicit(
+        &s_telemetry_triode_selected, memory_order_relaxed);
+    telemetry->program_density = bits_to_float(atomic_load_explicit(
+        &s_telemetry_density_bits, memory_order_relaxed));
+    telemetry->transient_guard = bits_to_float(atomic_load_explicit(
+        &s_telemetry_transient_bits, memory_order_relaxed));
+    telemetry->drive_gain = bits_to_float(atomic_load_explicit(
+        &s_telemetry_drive_bits, memory_order_relaxed));
 }
 
 void analog_device_model_process_frame(
@@ -429,10 +508,12 @@ void analog_device_model_process_frame(
     if (model != s_active_model) {
         s_previous_model = s_active_model;
         s_active_model = model;
-        if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
-            memset(s_triode_state, 0, sizeof(s_triode_state));
-            program_adaptive_reset();
-        }
+        memset(s_triode_state, 0, sizeof(s_triode_state));
+        program_adaptive_reset();
+        atomic_store_explicit(
+            &s_telemetry_triode_selected,
+            model == DSP_ANALOG_DEVICE_ECC83_TRIODE,
+            memory_order_relaxed);
         s_fade_remaining = 0U;
     }
 
