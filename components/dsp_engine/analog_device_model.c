@@ -37,20 +37,52 @@ static dsp_analog_device_model_t s_previous_model =
 static uint32_t s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 static bool s_initialized;
 
-static inline float lut_lookup(const float *table, float input)
+/* Interpolate the piecewise-linear transfer F(x). */
+static inline float lut_lookup_transfer(
+    const float *transfer,
+    float input)
 {
     if (input <= ANALOG_MODEL_LUT_MIN)
-        return table[0];
+        return transfer[0];
     if (input >= ANALOG_MODEL_LUT_MAX)
-        return table[ANALOG_MODEL_LUT_POINTS - 1U];
+        return transfer[ANALOG_MODEL_LUT_POINTS - 1U];
 
     const float position =
         (input - ANALOG_MODEL_LUT_MIN) * ANALOG_MODEL_LUT_SCALE;
     const uint32_t index = (uint32_t)position;
     const float fraction = position - (float)index;
 
-    return table[index] +
-        fraction * (table[index + 1U] - table[index]);
+    return transfer[index] +
+        fraction * (transfer[index + 1U] - transfer[index]);
+}
+
+/*
+ * Evaluate A(x) consistently with the same piecewise-linear F(x).
+ * Each interval's primitive is quadratic, not linearly interpolated:
+ * integral(F) = A[i] + dx * (t*F[i] + 0.5*t^2*(F[i+1]-F[i])).
+ * This makes the divided-difference ADAA exact for the represented LUT curve.
+ */
+static inline float lut_lookup_antiderivative(
+    const float *transfer,
+    const float *antiderivative,
+    float input)
+{
+    if (input <= ANALOG_MODEL_LUT_MIN)
+        return antiderivative[0];
+    if (input >= ANALOG_MODEL_LUT_MAX)
+        return antiderivative[ANALOG_MODEL_LUT_POINTS - 1U];
+
+    const float position =
+        (input - ANALOG_MODEL_LUT_MIN) * ANALOG_MODEL_LUT_SCALE;
+    const uint32_t index = (uint32_t)position;
+    const float fraction = position - (float)index;
+    const float f0 = transfer[index];
+    const float f1 = transfer[index + 1U];
+    const float interval = 1.0f / ANALOG_MODEL_LUT_SCALE;
+
+    return antiderivative[index] + interval *
+        (fraction * f0 +
+         0.5f * fraction * fraction * (f1 - f0));
 }
 
 static inline void model_tables(
@@ -75,6 +107,7 @@ static inline float process_nonlinear_sample(
     if (model == DSP_ANALOG_DEVICE_NATURAL)
         return input;
 
+    /* Bound the model input to the generated, physically solved load line. */
     if (input > ANALOG_MODEL_LUT_MAX)
         input = ANALOG_MODEL_LUT_MAX;
     else if (input < ANALOG_MODEL_LUT_MIN)
@@ -91,7 +124,7 @@ static inline float process_nonlinear_sample(
     if (!state->previous_valid) {
         state->previous_input = input;
         state->previous_valid = true;
-        return lut_lookup(transfer, input);
+        return lut_lookup_transfer(transfer, input);
     }
 
     const float previous = state->previous_input;
@@ -100,11 +133,12 @@ static inline float process_nonlinear_sample(
     float output;
 
     if (fabsf(delta) < ANALOG_MODEL_ADAA_EPSILON) {
-        output = lut_lookup(transfer, midpoint);
+        output = lut_lookup_transfer(transfer, midpoint);
     } else {
-        const float area_now = lut_lookup(antiderivative, input);
-        const float area_previous =
-            lut_lookup(antiderivative, previous);
+        const float area_now = lut_lookup_antiderivative(
+            transfer, antiderivative, input);
+        const float area_previous = lut_lookup_antiderivative(
+            transfer, antiderivative, previous);
         output = (area_now - area_previous) / delta;
     }
 
