@@ -22,8 +22,6 @@
 #include <string.h>
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
-#define TRIODE_OVERSAMPLE 2U
-#define TRIODE_CATHODE_RESISTOR_OHM 1500.0f
 
 typedef struct {
     float cathode_voltage;
