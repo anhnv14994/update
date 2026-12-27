@@ -28,6 +28,8 @@ typedef struct {
     float h2;
     float h3;
     float sag_amount;
+    float source_degeneration;
+    float harmonic_blend;
     float positive_knee;
     float negative_knee;
     float clip_range;
@@ -81,6 +83,7 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
     [DSP_ANALOG_DEVICE_ECC83_TRIODE] = {
         .input_gain = 1.18f, .output_gain = 0.8474576f,
         .h2 = 0.245f, .h3 = -0.055f, .sag_amount = 0.17f,
+        .source_degeneration = 0.0f, .harmonic_blend = 1.0f,
         .positive_knee = 0.82f, .negative_knee = 0.69f,
         .clip_range = 0.23f, .coupling_hz = 8.0f,
         .bandwidth_hz = 20500.0f,
@@ -90,6 +93,7 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
     [DSP_ANALOG_DEVICE_ECC82_CATHODE_FOLLOWER] = {
         .input_gain = 1.035f, .output_gain = 0.9661836f,
         .h2 = 0.032f, .h3 = 0.010f, .sag_amount = 0.015f,
+        .source_degeneration = 0.0f, .harmonic_blend = 0.28f,
         .positive_knee = 0.98f, .negative_knee = 0.96f,
         .clip_range = 0.42f, .coupling_hz = 5.0f,
         .bandwidth_hz = 32000.0f,
@@ -98,7 +102,8 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
     },
     [DSP_ANALOG_DEVICE_JFET_CLASS_A] = {
         .input_gain = 1.13f, .output_gain = 0.8849558f,
-        .h2 = 0.105f, .h3 = 0.165f, .sag_amount = 0.105f,
+        .h2 = 0.105f, .h3 = 0.165f, .sag_amount = 0.025f,
+        .source_degeneration = 0.22f, .harmonic_blend = 1.0f,
         .positive_knee = 0.91f, .negative_knee = 0.79f,
         .clip_range = 0.29f, .coupling_hz = 11.0f,
         .bandwidth_hz = 24500.0f,
@@ -108,6 +113,7 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
     [DSP_ANALOG_DEVICE_NE5532_FEEDBACK] = {
         .input_gain = 1.0f, .output_gain = 1.0f,
         .h2 = 0.0020f, .h3 = 0.0015f, .sag_amount = 0.002f,
+        .source_degeneration = 0.0f, .harmonic_blend = 1.0f,
         .positive_knee = 1.08f, .negative_knee = 1.08f,
         .clip_range = 0.16f, .coupling_hz = 2.0f,
         .bandwidth_hz = 38000.0f,
@@ -116,7 +122,8 @@ static const analog_model_design_t s_design[DSP_ANALOG_DEVICE_MAX] = {
     },
     [DSP_ANALOG_DEVICE_BJT_CLASS_A] = {
         .input_gain = 1.10f, .output_gain = 0.9090909f,
-        .h2 = 0.070f, .h3 = 0.125f, .sag_amount = 0.075f,
+        .h2 = 0.070f, .h3 = 0.125f, .sag_amount = 0.045f,
+        .source_degeneration = 0.06f, .harmonic_blend = 1.0f,
         .positive_knee = 0.90f, .negative_knee = 0.83f,
         .clip_range = 0.22f, .coupling_hz = 9.0f,
         .bandwidth_hz = 27000.0f,
@@ -239,10 +246,21 @@ static float process_model_sample(
 
     const float level = clamp01(sqrtf(state->mean_square) * 1.8f);
     const float sag_gain = 1.0f - design->sag_amount * level;
-    const float driven = band * design->input_gain * sag_gain;
+
+    /*
+     * Topology-specific slow gain behavior:
+     * - triode/BJT: supply or bias movement;
+     * - JFET: source degeneration behaves as local negative feedback;
+     * - cathode follower/op-amp: very small level-dependent gain movement.
+     * The detector is envelope-rate, not an audio-rate waveshaper.
+     */
+    const float source_feedback_gain =
+        1.0f / (1.0f + design->source_degeneration * level);
+    const float stage_gain =
+        design->input_gain * sag_gain * source_feedback_gain;
+    const float driven = band * stage_gain;
     const float driven_mean_square =
-        state->mean_square * design->input_gain * design->input_gain *
-        sag_gain * sag_gain;
+        state->mean_square * stage_gain * stage_gain;
 
     /* Different models have different H2/H3 balance and level response. */
     const float h2_scale = design->h2 * (0.55f + 0.45f * level);
@@ -287,6 +305,14 @@ static float process_model_sample(
     state->previous_mean_square = driven_mean_square;
     state->previous_h2 = h2_scale;
     state->previous_h3 = h3_scale;
+
+    /*
+     * Cathode-follower voltage gain is intentionally close to unity:
+     * preserve the dry waveform and use only a small fraction of the
+     * nonlinear residual. Other models retain their full topology-specific
+     * transfer curve.
+     */
+    shaped = driven + design->harmonic_blend * (shaped - driven);
 
     /* Distinct asymmetric or symmetric overload knees by topology. */
     shaped = soft_clip_asymmetric(
