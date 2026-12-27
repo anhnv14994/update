@@ -1,15 +1,18 @@
 /*
- * V9.1 Analog Device Model — circuit-derived ECC83 Triode stage.
+ * V9.1 ECC83 dynamic reference stage.
  *
- * The nonlinear transfer tables are generated offline from:
- *   - ECC83 common-cathode Koren plate-current model + B+/Ra/Rk load line.
+ * Reference circuit:
+ *   B+ 350 V, Ra 220 kOhm, Rk 1.5 kOhm || 50 uF,
+ *   grid leak 1 MOhm, input/output coupling 10 nF,
+ *   following-stage load 680 kOhm.
  *
- * Runtime uses first-order ADAA over each table's precomputed antiderivative.
- * No iterative circuit solve, allocation, lock, NVS, logging, pow/exp/sqrt or
- * envelope-controlled pseudo-feedback is performed in the sample loop.
+ * Offline Koren/load-line solving creates a 2D current LUT indexed by
+ * instantaneous grid voltage and cathode-capacitor state. Runtime models
+ * input/output coupling and cathode memory with explicit one-pole RC states.
  *
- * These are explicit reference-circuit models, not a calibration of a
- * a particular physical ECC83 tube. See V9.1_ANALOG_DEVICE_MODEL_DEVELOPMENT_STANDARD.md.
+ * The nonlinear core is evaluated at 2x using linear input interpolation.
+ * No per-sample circuit iteration, allocation, lock, NVS, logging, pow/exp/
+ * sqrt or RMS-envelope imitation is performed in the audio task.
  */
 
 #include "analog_device_model.h"
@@ -19,15 +22,20 @@
 #include <string.h>
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
-#define ANALOG_MODEL_ADAA_EPSILON 1.0e-5f
+#define TRIODE_OVERSAMPLE 2U
+#define TRIODE_CATHODE_RESISTOR_OHM 1500.0f
 
 typedef struct {
+    float cathode_voltage;
     float previous_input;
-    bool previous_valid;
-} analog_model_channel_state_t;
+    float input_hp_previous_input;
+    float input_hp_previous_output;
+    float previous_stage_output;
+    float output_hp_previous_output;
+    bool initialized;
+} triode_channel_state_t;
 
-static analog_model_channel_state_t
-    s_state[DSP_ANALOG_DEVICE_MAX][2];
+static triode_channel_state_t s_triode_state[2];
 
 static dsp_analog_device_model_t s_active_model =
     DSP_ANALOG_DEVICE_NATURAL;
@@ -36,125 +44,147 @@ static dsp_analog_device_model_t s_previous_model =
 static uint32_t s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 static bool s_initialized;
 
-/* Interpolate the piecewise-linear transfer F(x). */
-static inline float lut_lookup_transfer(
-    const float *transfer,
-    float input)
+static inline float clamp_triode(float value, float low, float high)
 {
-    if (input <= ANALOG_MODEL_LUT_MIN)
-        return transfer[0];
-    if (input >= ANALOG_MODEL_LUT_MAX)
-        return transfer[ANALOG_MODEL_LUT_POINTS - 1U];
-
-    const float position =
-        (input - ANALOG_MODEL_LUT_MIN) * ANALOG_MODEL_LUT_SCALE;
-    const uint32_t index = (uint32_t)position;
-    const float fraction = position - (float)index;
-
-    return transfer[index] +
-        fraction * (transfer[index + 1U] - transfer[index]);
+    if (!(value == value))
+        return 0.0f;
+    if (value < low)
+        return low;
+    if (value > high)
+        return high;
+    return value;
 }
 
-/*
- * Evaluate A(x)=integral(F(x)-x) consistently with the piecewise-linear
- * nonlinear residual G(x)=F(x)-x. Each interval's primitive is quadratic:
- * A(x) = A[i] + dx * (t*G[i] + 0.5*t^2*(G[i+1]-G[i])).
- * This makes residual-only ADAA exact for the represented LUT curve while
- * the unity linear path remains the current input sample.
- */
-static inline float lut_lookup_antiderivative(
-    const float *transfer,
-    const float *antiderivative,
-    float input)
+static inline float triode_current_lookup(float grid_voltage,
+                                          float cathode_voltage)
 {
-    if (input <= ANALOG_MODEL_LUT_MIN)
-        return antiderivative[0];
-    if (input >= ANALOG_MODEL_LUT_MAX)
-        return antiderivative[ANALOG_MODEL_LUT_POINTS - 1U];
+    grid_voltage = clamp_triode(
+        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
+    cathode_voltage = clamp_triode(
+        cathode_voltage, TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
-    const float position =
-        (input - ANALOG_MODEL_LUT_MIN) * ANALOG_MODEL_LUT_SCALE;
-    const uint32_t index = (uint32_t)position;
-    const float fraction = position - (float)index;
-    const float interval = 1.0f / ANALOG_MODEL_LUT_SCALE;
-    const float x0 = ANALOG_MODEL_LUT_MIN + (float)index * interval;
-    const float x1 = x0 + interval;
-    const float g0 = transfer[index] - x0;
-    const float g1 = transfer[index + 1U] - x1;
+    const float grid_position =
+        (grid_voltage - TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
+    const float cathode_position =
+        (cathode_voltage - TRIODE_CATHODE_MIN_V) *
+        TRIODE_CATHODE_SCALE;
 
-    return antiderivative[index] + interval *
-        (fraction * g0 +
-         0.5f * fraction * fraction * (g1 - g0));
+    const uint32_t grid_index = (uint32_t)grid_position;
+    const uint32_t cathode_index = (uint32_t)cathode_position;
+    const float grid_fraction =
+        grid_position - (float)grid_index;
+    const float cathode_fraction =
+        cathode_position - (float)cathode_index;
+
+    const float *row0 = s_triode_current_lut[cathode_index];
+    const float *row1 = s_triode_current_lut[cathode_index + 1U];
+
+    const float current_row0 =
+        row0[grid_index] +
+        grid_fraction * (row0[grid_index + 1U] - row0[grid_index]);
+    const float current_row1 =
+        row1[grid_index] +
+        grid_fraction * (row1[grid_index + 1U] - row1[grid_index]);
+
+    return current_row0 +
+        cathode_fraction * (current_row1 - current_row0);
 }
 
-static inline void model_tables(
-    const float **transfer,
-    const float **antiderivative)
+static inline void triode_channel_reset(triode_channel_state_t *state,
+                                        float current_input)
 {
-    *transfer = s_triode_f;
-    *antiderivative = s_triode_a;
+    memset(state, 0, sizeof(*state));
+    state->cathode_voltage = TRIODE_VKQ_V;
+    state->previous_input = current_input;
+    state->input_hp_previous_input = current_input;
+    state->initialized = true;
 }
 
-static inline float process_nonlinear_sample(
-    dsp_analog_device_model_t model,
-    unsigned channel,
-    float input)
+static inline float triode_process_sample(unsigned channel, float input)
 {
-    if (model == DSP_ANALOG_DEVICE_NATURAL)
-        return input;
+    triode_channel_state_t *state = &s_triode_state[channel];
 
-    /* Bound the model input to the generated, physically solved load line. */
-    if (input > ANALOG_MODEL_LUT_MAX)
-        input = ANALOG_MODEL_LUT_MAX;
-    else if (input < ANALOG_MODEL_LUT_MIN)
-        input = ANALOG_MODEL_LUT_MIN;
-    else if (!(input == input))
+    if (!isfinite(input))
         input = 0.0f;
 
-    const float *transfer;
-    const float *antiderivative;
-    model_tables(&transfer, &antiderivative);
+    if (!state->initialized)
+        triode_channel_reset(state, input);
 
-    analog_model_channel_state_t *state = &s_state[model][channel];
+    const float midpoint_input =
+        0.5f * (state->previous_input + input);
+    float stage_output = 0.0f;
 
-    if (!state->previous_valid) {
-        state->previous_input = input;
-        state->previous_valid = true;
-        return lut_lookup_transfer(transfer, input);
-    }
+    for (unsigned sub = 0; sub < TRIODE_OVERSAMPLE; ++sub) {
+        const float source_sample =
+            (sub == 0U) ? midpoint_input : input;
 
-    const float previous = state->previous_input;
-    const float delta = input - previous;
-    const float midpoint = 0.5f * (input + previous);
-    float output;
+        /* Philips 10 nF input coupling capacitor + 1 MOhm grid leak. */
+        const float input_hp =
+            TRIODE_INPUT_HPF_ALPHA_2X *
+            (state->input_hp_previous_output +
+             source_sample - state->input_hp_previous_input);
+        state->input_hp_previous_input = source_sample;
+        state->input_hp_previous_output = input_hp;
 
-    if (fabsf(delta) < ANALOG_MODEL_ADAA_EPSILON) {
-        output = input +
-            (lut_lookup_transfer(transfer, midpoint) - midpoint);
-    } else {
-        const float area_now = lut_lookup_antiderivative(
-            transfer, antiderivative, input);
-        const float area_previous = lut_lookup_antiderivative(
-            transfer, antiderivative, previous);
-        const float nonlinear_residual =
-            (area_now - area_previous) / delta;
-        output = input + nonlinear_residual;
+        const float grid_voltage =
+            TRIODE_INPUT_VOLTS_PER_FS * input_hp;
+
+        const float cathode_voltage = clamp_triode(
+            state->cathode_voltage,
+            TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+
+        const float plate_current =
+            triode_current_lookup(grid_voltage, cathode_voltage);
+
+        /*
+         * Common-cathode inversion is polarity-corrected for the DSP chain.
+         * Normalize the high-frequency small-signal slope to unity.
+         */
+        stage_output =
+            (plate_current - TRIODE_IQ_A) /
+            (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+
+        /* Cathode current charges/discharges the 50 uF bypass capacitor. */
+        state->cathode_voltage =
+            TRIODE_CATHODE_LPF_ALPHA_2X * cathode_voltage +
+            (1.0f - TRIODE_CATHODE_LPF_ALPHA_2X) *
+                (TRIODE_CATHODE_RESISTOR_OHM * plate_current);
+        state->cathode_voltage = clamp_triode(
+            state->cathode_voltage,
+            TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+
+        /* 10 nF output coupling capacitor driving the 680 kOhm next stage. */
+        const float output_hp =
+            TRIODE_OUTPUT_HPF_ALPHA_2X *
+            (state->output_hp_previous_output +
+             stage_output - state->previous_stage_output);
+        state->previous_stage_output = stage_output;
+        state->output_hp_previous_output = output_hp;
     }
 
     state->previous_input = input;
-    return output;
+    return state->output_hp_previous_output;
+}
+
+static inline float process_device_sample(dsp_analog_device_model_t model,
+                                           unsigned channel,
+                                           float input)
+{
+    if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE)
+        return triode_process_sample(channel, input);
+    return input;
 }
 
 void analog_device_model_reset(void)
 {
-    memset(s_state, 0, sizeof(s_state));
+    memset(s_triode_state, 0, sizeof(s_triode_state));
     s_previous_model = s_active_model;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 }
 
 void analog_device_model_init(void)
 {
-    memset(s_state, 0, sizeof(s_state));
+    memset(s_triode_state, 0, sizeof(s_triode_state));
     s_active_model = DSP_ANALOG_DEVICE_NATURAL;
     s_previous_model = DSP_ANALOG_DEVICE_NATURAL;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
@@ -180,24 +210,25 @@ void analog_device_model_process_frame(
     if (model != s_active_model) {
         s_previous_model = s_active_model;
         s_active_model = model;
-        memset(s_state[model], 0, sizeof(s_state[model]));
+        if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE)
+            memset(s_triode_state, 0, sizeof(s_triode_state));
         s_fade_remaining = 0U;
     }
 
     if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
-        *left = process_nonlinear_sample(model, 0U, *left);
-        *right = process_nonlinear_sample(model, 1U, *right);
+        *left = process_device_sample(model, 0U, *left);
+        *right = process_device_sample(model, 1U, *right);
         return;
     }
 
-    const float old_left = process_nonlinear_sample(
-        s_previous_model, 0U, *left);
-    const float old_right = process_nonlinear_sample(
-        s_previous_model, 1U, *right);
-    const float new_left = process_nonlinear_sample(
-        s_active_model, 0U, *left);
-    const float new_right = process_nonlinear_sample(
-        s_active_model, 1U, *right);
+    const float old_left =
+        process_device_sample(s_previous_model, 0U, *left);
+    const float old_right =
+        process_device_sample(s_previous_model, 1U, *right);
+    const float new_left =
+        process_device_sample(s_active_model, 0U, *left);
+    const float new_right =
+        process_device_sample(s_active_model, 1U, *right);
 
     const float mix = (float)(s_fade_remaining + 1U) /
         (float)ANALOG_MODEL_SWITCH_FADE_SAMPLES;
