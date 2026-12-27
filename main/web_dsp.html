@@ -183,7 +183,8 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
       <strong>Triode</strong> = mô hình ECC83 với tụ ghép và cathode memory. <strong>Natural</strong> = bypass riêng lớp mô hình Triode. Character V8.5.1, PEQ, Spatial, Adaptive Sub Bass, HPF, master và limiter vẫn hoạt động theo thiết lập độc lập. Đây là mô hình mạch tham chiếu, chưa hiệu chuẩn theo một bóng đèn vật lý cụ thể.
     </div>
     <div class="analog-adaptive-meter" id="analogAdaptiveMeter" hidden aria-live="polite">
-      <span class="analog-adaptive-title">PROGRAM-ADAPTIVE · READ ONLY</span>
+      <span class="analog-adaptive-title help-title" role="button" tabindex="0"
+        data-help="Density là mức hoạt động chương trình đã làm mượt; Transient là mức guard transient; Drive là hệ số drive đang áp dụng. Drive 100% nghĩa là không giảm drive. Đây chỉ là telemetry, không phải điều khiển.">PROGRAM-ADAPTIVE · READ ONLY</span>
       <span class="analog-adaptive-values" id="analogAdaptiveValues">Density 0% · Transient 0% · Drive 100%</span>
     </div>
   </div>
@@ -1224,12 +1225,15 @@ async function selectAnalogDeviceModel(id){
 async function refreshAnalogAdaptiveTelemetry(){
   if(analogAdaptivePollInFlight ||
      !state ||
+     state.enabled === false ||
      Number(state.analog_device_model) !== 1) return;
 
   analogAdaptivePollInFlight = true;
   try{
     const diag = await api("/api/dsp/analog_diag");
-    if(!state || Number(state.analog_device_model) !== 1) return;
+    if(!state ||
+       state.enabled === false ||
+       Number(state.analog_device_model) !== 1) return;
 
     const safePct = value => Number.isFinite(Number(value))
       ? Math.max(0, Math.min(100, Number(value))) : 0;
