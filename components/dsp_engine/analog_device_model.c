@@ -43,6 +43,11 @@ typedef struct {
     float coupling_y;
     float bandwidth_y;
     float mean_square;
+    float previous_driven;
+    float previous_mean_square;
+    float previous_h2;
+    float previous_h3;
+    bool antiderivative_valid;
     float dc_x;
     float dc_y;
 } analog_model_channel_state_t;
@@ -239,20 +244,49 @@ static float process_model_sample(
         state->mean_square * design->input_gain * design->input_gain *
         sag_gain * sag_gain;
 
-    const float driven2 = driven * driven;
-    const float driven3 = driven2 * driven;
-
-    /* Centered polynomial components prevent a static DC term for steady audio. */
-    const float h2_component = driven2 - driven_mean_square;
-    const float h3_component =
-        driven3 - 1.5f * driven_mean_square * driven;
-
     /* Different models have different H2/H3 balance and level response. */
     const float h2_scale = design->h2 * (0.55f + 0.45f * level);
     const float h3_scale = design->h3 * (0.45f + 0.55f * level);
-    float shaped = driven +
-        h2_scale * h2_component +
-        h3_scale * h3_component;
+
+    /*
+     * First-order ADAA for the centered polynomial core. This reduces alias
+     * energy from H2/H3 generation. Slowly varying envelope/gain values are
+     * averaged between adjacent samples; the overload knee below remains a
+     * separate bounded stage and is validated independently.
+     */
+    float shaped;
+    if (!state->antiderivative_valid) {
+        const float driven2 = driven * driven;
+        const float driven3 = driven2 * driven;
+        shaped = driven +
+            h2_scale * (driven2 - driven_mean_square) +
+            h3_scale * (driven3 - 1.5f * driven_mean_square * driven);
+        state->antiderivative_valid = true;
+    } else {
+        const float previous = state->previous_driven;
+        const float mean_square = 0.5f *
+            (driven_mean_square + state->previous_mean_square);
+        const float h2 = 0.5f * (h2_scale + state->previous_h2);
+        const float h3 = 0.5f * (h3_scale + state->previous_h3);
+        const float x2 = driven * driven;
+        const float p2 = previous * previous;
+        const float x3 = x2 * driven;
+        const float p3 = p2 * previous;
+        const float divided_x3 =
+            (x2 + driven * previous + p2) * (1.0f / 3.0f);
+        const float divided_x4 =
+            (x3 + x2 * previous + driven * p2 + p3) * 0.25f;
+
+        shaped = 0.5f * (driven + previous) +
+            h2 * (divided_x3 - mean_square) +
+            h3 * (divided_x4 -
+                0.75f * mean_square * (driven + previous));
+    }
+
+    state->previous_driven = driven;
+    state->previous_mean_square = driven_mean_square;
+    state->previous_h2 = h2_scale;
+    state->previous_h3 = h3_scale;
 
     /* Distinct asymmetric or symmetric overload knees by topology. */
     shaped = soft_clip_asymmetric(
