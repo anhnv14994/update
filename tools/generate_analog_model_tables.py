@@ -83,8 +83,8 @@ def make_transfer_table(solver, quiescent_current: float,
     for index in range(POINTS):
         x = X_MIN + index * DX
         current = solver(x * volts_per_full_scale)
-        # The common-source/common-cathode inversion is corrected here:
-        # rising device current creates a positive output signal.
+        # The common-cathode inversion is corrected here:
+        # rising anode current creates a positive output signal.
         transfer.append(
             (current - quiescent_current)
             / (small_signal_gm * volts_per_full_scale)
