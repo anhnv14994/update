@@ -2313,6 +2313,7 @@ static esp_err_t api_analog_device_diag_handler(httpd_req_t *req)
     }
 
     httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     const esp_err_t send_err = httpd_resp_send(
         req, json, HTTPD_RESP_USE_STRLEN);
     free(json);
