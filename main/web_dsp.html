@@ -176,7 +176,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
     <div class="presets" id="analogModels"></div>
     <div class="profile-note">
-      <strong>Triode</strong> = mô hình phi tuyến ECC83 / 12AX7. <strong>Natural</strong> = bypass riêng lớp mô hình Triode. Character V8.5.1, PEQ, Spatial, Adaptive Sub Bass, HPF, master và limiter vẫn hoạt động theo thiết lập độc lập. Đây là mô hình mạch tham chiếu, chưa hiệu chuẩn theo một bóng đèn vật lý cụ thể.
+      <strong>Triode</strong> = mô hình ECC83 với tụ ghép và cathode memory. <strong>Natural</strong> = bypass riêng lớp mô hình Triode. Character V8.5.1, PEQ, Spatial, Adaptive Sub Bass, HPF, master và limiter vẫn hoạt động theo thiết lập độc lập. Đây là mô hình mạch tham chiếu, chưa hiệu chuẩn theo một bóng đèn vật lý cụ thể.
     </div>
   </div>
 
@@ -621,7 +621,7 @@ const presetNames = {
 const analogModelCards = [
   {
     id:1, key:"triode", name:"Triode", topology:"ECC83 · 12AX7",
-    desc:"Koren load-line · nonlinear signature"
+    desc:"ECC83 · coupling + cathode memory"
   },
   {
     id:0, key:"natural", name:"Natural", topology:"Triode OFF",
