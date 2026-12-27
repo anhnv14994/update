@@ -32,8 +32,15 @@ static TaskHandle_t s_character_profile_save_task = NULL;
 #define DSP_CHARACTER_DENSITY_VERSION 1U
 
 #define DSP_ANALOG_MODEL_MAGIC   0x41444D31U /* "ADM1" */
-#define DSP_ANALOG_MODEL_VERSION 1U
+#define DSP_ANALOG_MODEL_VERSION 2U
 #define DSP_ANALOG_MODEL_KEY     "analog_model"
+
+static bool analog_model_id_supported(int model)
+{
+    return model == DSP_ANALOG_DEVICE_NATURAL ||
+           model == DSP_ANALOG_DEVICE_ECC83_TRIODE ||
+           model == DSP_ANALOG_DEVICE_JFET_CLASS_A;
+}
 
 typedef struct {
     uint32_t magic;
@@ -68,21 +75,36 @@ static esp_err_t load_analog_device_model(void)
     }
     if (err != ESP_OK || length != sizeof(blob) ||
         blob.magic != DSP_ANALOG_MODEL_MAGIC ||
-        blob.version != DSP_ANALOG_MODEL_VERSION ||
         blob.model >= DSP_ANALOG_DEVICE_MAX) {
-        ESP_LOGW(TAG, "Analog Device Model NVS invalid; using v8.5.1 baseline");
-        return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_LEGACY_CHARACTER);
+        ESP_LOGW(TAG, "Analog Device Model NVS invalid; using Natural");
+        return dsp_engine_set_analog_device_model(DSP_ANALOG_DEVICE_NATURAL);
+    }
+
+    /*
+     * v1 stored IDs 0..5. Preserve the two selected models (1 and 3);
+     * migrate the old Character default and retired 2/4/5 profiles to Natural.
+     * v2 accepts only the three current modes.
+     */
+    int selected_model = DSP_ANALOG_DEVICE_NATURAL;
+    if (blob.version == 1U) {
+        if (blob.model == DSP_ANALOG_DEVICE_ECC83_TRIODE ||
+            blob.model == DSP_ANALOG_DEVICE_JFET_CLASS_A) {
+            selected_model = blob.model;
+        }
+    } else if (blob.version == DSP_ANALOG_MODEL_VERSION &&
+               analog_model_id_supported(blob.model)) {
+        selected_model = blob.model;
+    } else {
+        ESP_LOGW(TAG, "Analog Device Model version/ID retired; using Natural");
     }
 
     return dsp_engine_set_analog_device_model(
-        (dsp_analog_device_model_t)blob.model);
+        (dsp_analog_device_model_t)selected_model);
 }
 
 static esp_err_t save_analog_device_model(dsp_analog_device_model_t model)
 {
-    if (model < DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
-        model >= DSP_ANALOG_DEVICE_MAX)
+    if (!analog_model_id_supported((int)model))
         return ESP_ERR_INVALID_ARG;
 
     nvs_handle_t nvs;
@@ -1847,8 +1869,7 @@ static cJSON *build_state_json(void)
     cJSON_AddNumberToObject(root, "analog_device_model", (int)analog_model);
     cJSON_AddStringToObject(root, "analog_device_model_name",
                             dsp_engine_analog_device_model_name(analog_model));
-    cJSON_AddBoolToObject(root, "legacy_character_active",
-                          analog_model == DSP_ANALOG_DEVICE_LEGACY_CHARACTER);
+    cJSON_AddBoolToObject(root, "legacy_character_active", false);
 
     cJSON_AddNumberToObject(
         root,
@@ -2224,8 +2245,7 @@ static esp_err_t api_analog_device_model_handler(httpd_req_t *req)
     cJSON *item = cJSON_GetObjectItemCaseSensitive(body, "model");
     if (!cJSON_IsNumber(item) ||
         item->valuedouble != (double)item->valueint ||
-        item->valueint < (int)DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
-        item->valueint >= (int)DSP_ANALOG_DEVICE_MAX) {
+        !analog_model_id_supported(item->valueint)) {
         cJSON_Delete(body);
         return send_error_json(req, 400, "invalid analog device model id");
     }
