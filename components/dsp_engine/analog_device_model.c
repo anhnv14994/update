@@ -422,16 +422,18 @@ void analog_device_model_process_frame(
         model = DSP_ANALOG_DEVICE_NATURAL;
     }
 
-    const float drive_gain = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
-        ? program_adaptive_drive_update(*left, *right) : 1.0f;
-
     if (model != s_active_model) {
         s_previous_model = s_active_model;
         s_active_model = model;
-        if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE)
+        if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
             memset(s_triode_state, 0, sizeof(s_triode_state));
+            program_adaptive_reset();
+        }
         s_fade_remaining = 0U;
     }
+
+    const float drive_gain = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
+        ? program_adaptive_drive_update(*left, *right) : 1.0f;
 
     if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
         *left = process_device_sample(model, 0U, *left, drive_gain);
@@ -444,9 +446,9 @@ void analog_device_model_process_frame(
     const float old_right =
         process_device_sample(s_previous_model, 1U, *right, drive_gain);
     const float new_left =
-        process_device_sample(s_active_model, 0U, *left);
+        process_device_sample(s_active_model, 0U, *left, drive_gain);
     const float new_right =
-        process_device_sample(s_active_model, 1U, *right);
+        process_device_sample(s_active_model, 1U, *right, drive_gain);
 
     const float mix = (float)(s_fade_remaining + 1U) /
         (float)ANALOG_MODEL_SWITCH_FADE_SAMPLES;
