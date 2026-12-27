@@ -104,6 +104,81 @@ static inline float triode_lookup_2d(
         cathode_fraction * (value_row1 - value_row0);
 }
 
+static inline float triode_antiderivative_lookup(float grid_voltage,
+                                                     float cathode_voltage)
+{
+    grid_voltage = clamp_triode(
+        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
+    cathode_voltage = clamp_triode(
+        cathode_voltage, TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+
+    const float grid_position =
+        (grid_voltage - TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
+    const float cathode_position =
+        (cathode_voltage - TRIODE_CATHODE_MIN_V) *
+        TRIODE_CATHODE_SCALE;
+
+    uint32_t grid_index;
+    float grid_fraction;
+    if (grid_position >= (float)(TRIODE_GRID_POINTS - 1U)) {
+        grid_index = TRIODE_GRID_POINTS - 2U;
+        grid_fraction = 1.0f;
+    } else {
+        grid_index = (uint32_t)grid_position;
+        grid_fraction = grid_position - (float)grid_index;
+    }
+
+    uint32_t cathode_index;
+    float cathode_fraction;
+    if (cathode_position >= (float)(TRIODE_CATHODE_POINTS - 1U)) {
+        cathode_index = TRIODE_CATHODE_POINTS - 2U;
+        cathode_fraction = 1.0f;
+    } else {
+        cathode_index = (uint32_t)cathode_position;
+        cathode_fraction = cathode_position - (float)cathode_index;
+    }
+
+    const float *current_row0 = s_triode_current_lut[cathode_index];
+    const float *current_row1 = s_triode_current_lut[cathode_index + 1U];
+    const float *area_row0 = s_triode_antiderivative_lut[cathode_index];
+    const float *area_row1 = s_triode_antiderivative_lut[cathode_index + 1U];
+
+    const float grid_step =
+        (TRIODE_GRID_MAX_V - TRIODE_GRID_MIN_V) /
+        (float)(TRIODE_GRID_POINTS - 1U);
+    const float grid0 =
+        TRIODE_GRID_MIN_V + (float)grid_index * grid_step;
+    const float grid1 = grid0 + grid_step;
+    const float t = grid_fraction;
+    const float t2 = t * t;
+
+    const float f00 =
+        (current_row0[grid_index] - TRIODE_IQ_A) /
+        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+    const float f01 =
+        (current_row0[grid_index + 1U] - TRIODE_IQ_A) /
+        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+    const float f10 =
+        (current_row1[grid_index] - TRIODE_IQ_A) /
+        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+    const float f11 =
+        (current_row1[grid_index + 1U] - TRIODE_IQ_A) /
+        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+
+    const float g00 = f00 - grid0 / TRIODE_INPUT_VOLTS_PER_FS;
+    const float g01 = f01 - grid1 / TRIODE_INPUT_VOLTS_PER_FS;
+    const float g10 = f10 - grid0 / TRIODE_INPUT_VOLTS_PER_FS;
+    const float g11 = f11 - grid1 / TRIODE_INPUT_VOLTS_PER_FS;
+
+    /* Quadratic primitive of the linearly interpolated residual G=F-x. */
+    const float area0 = area_row0[grid_index] + grid_step *
+        (t * g00 + 0.5f * t2 * (g01 - g00));
+    const float area1 = area_row1[grid_index] + grid_step *
+        (t * g10 + 0.5f * t2 * (g11 - g10));
+
+    return area0 + cathode_fraction * (area1 - area0);
+}
+
 static inline void triode_channel_reset(triode_channel_state_t *state,
                                         float current_input)
 {
@@ -158,11 +233,9 @@ static inline float triode_process_sample(unsigned channel, float input)
     if (fabsf(delta_grid) < TRIODE_ADAA_EPSILON_V) {
         stage_output = instantaneous_transfer;
     } else {
-        const float area_now = triode_lookup_2d(
-            s_triode_antiderivative_lut,
+        const float area_now = triode_antiderivative_lookup(
             grid_voltage, cathode_voltage);
-        const float area_previous = triode_lookup_2d(
-            s_triode_antiderivative_lut,
+        const float area_previous = triode_antiderivative_lookup(
             state->previous_grid_voltage, cathode_voltage);
         const float nonlinear_residual =
             (area_now - area_previous) / delta_grid;
