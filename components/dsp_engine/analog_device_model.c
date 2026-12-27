@@ -69,12 +69,25 @@ static inline float triode_current_lookup(float grid_voltage,
         (cathode_voltage - TRIODE_CATHODE_MIN_V) *
         TRIODE_CATHODE_SCALE;
 
-    const uint32_t grid_index = (uint32_t)grid_position;
-    const uint32_t cathode_index = (uint32_t)cathode_position;
-    const float grid_fraction =
-        grid_position - (float)grid_index;
-    const float cathode_fraction =
-        cathode_position - (float)cathode_index;
+    uint32_t grid_index;
+    float grid_fraction;
+    if (grid_position >= (float)(TRIODE_GRID_POINTS - 1U)) {
+        grid_index = TRIODE_GRID_POINTS - 2U;
+        grid_fraction = 1.0f;
+    } else {
+        grid_index = (uint32_t)grid_position;
+        grid_fraction = grid_position - (float)grid_index;
+    }
+
+    uint32_t cathode_index;
+    float cathode_fraction;
+    if (cathode_position >= (float)(TRIODE_CATHODE_POINTS - 1U)) {
+        cathode_index = TRIODE_CATHODE_POINTS - 2U;
+        cathode_fraction = 1.0f;
+    } else {
+        cathode_index = (uint32_t)cathode_position;
+        cathode_fraction = cathode_position - (float)cathode_index;
+    }
 
     const float *row0 = s_triode_current_lut[cathode_index];
     const float *row1 = s_triode_current_lut[cathode_index + 1U];
