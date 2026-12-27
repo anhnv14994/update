@@ -1,4 +1,5 @@
 #include "dsp_engine.h"
+#include "analog_device_model.h"
 #include "esp_attr.h"
 #include <math.h>
 #include <stdlib.h>
@@ -131,6 +132,7 @@ static SemaphoreHandle_t s_lock = NULL;
 
 static bool            s_enabled = true;
 static dsp_preset_id_t s_active  = DSP_PRESET_BEO;
+static _Atomic uint32_t s_analog_device_model = DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
 
 static dsp_preset_t s_presets[DSP_NUM_PRESETS];
 
@@ -1212,6 +1214,7 @@ static void reset_stream_processing_state(void)
 #endif
     memset(s_subsonic_hpf_state, 0, sizeof(s_subsonic_hpf_state));
     reset_character_states();
+    analog_device_model_reset();
     memset(&s_output_state, 0, sizeof(s_output_state));
     s_output_state.bass_gain = 1.0f;
     s_output_state.master_gain = 1.0f;
@@ -1715,6 +1718,10 @@ esp_err_t dsp_engine_init(void)
 
 
     atomic_store_explicit(&s_stream_reset_requested, false, memory_order_relaxed);
+    atomic_store_explicit(&s_analog_device_model,
+                          DSP_ANALOG_DEVICE_LEGACY_CHARACTER,
+                          memory_order_release);
+    analog_device_model_init();
 
     /*
      * Factory defaults.
@@ -1988,6 +1995,53 @@ bool dsp_engine_get_enabled(void)
 
 
     return enabled;
+}
+
+
+/* ============================================================
+ * Analog Device Model selection
+ * ============================================================ */
+
+esp_err_t dsp_engine_set_analog_device_model(dsp_analog_device_model_t model)
+{
+    if (model < DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
+        model >= DSP_ANALOG_DEVICE_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const uint32_t previous = atomic_exchange_explicit(
+        &s_analog_device_model, (uint32_t)model, memory_order_acq_rel);
+    if (previous != (uint32_t)model) {
+        ESP_LOGI(TAG, "Analog Device Model: %s -> %s",
+                 dsp_engine_analog_device_model_name(
+                     (dsp_analog_device_model_t)previous),
+                 dsp_engine_analog_device_model_name(model));
+    }
+    return ESP_OK;
+}
+
+dsp_analog_device_model_t dsp_engine_get_analog_device_model(void)
+{
+    return (dsp_analog_device_model_t)atomic_load_explicit(
+        &s_analog_device_model, memory_order_acquire);
+}
+
+const char *dsp_engine_analog_device_model_name(dsp_analog_device_model_t model)
+{
+    static const char *names[DSP_ANALOG_DEVICE_MAX] = {
+        [DSP_ANALOG_DEVICE_LEGACY_CHARACTER] = "V8.5.1 Character",
+        [DSP_ANALOG_DEVICE_ECC83_TRIODE] = "ECC83 / 12AX7 Triode",
+        [DSP_ANALOG_DEVICE_ECC82_CATHODE_FOLLOWER] = "ECC82 / 12AU7 Cathode Follower",
+        [DSP_ANALOG_DEVICE_JFET_CLASS_A] = "JFET Class-A Common-Source",
+        [DSP_ANALOG_DEVICE_NE5532_FEEDBACK] = "NE5532 Feedback Line Stage",
+        [DSP_ANALOG_DEVICE_BJT_CLASS_A] = "Discrete BJT Class-A"
+    };
+
+    if (model < DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
+        model >= DSP_ANALOG_DEVICE_MAX) {
+        return "Unknown Analog Model";
+    }
+    return names[model];
 }
 
 
@@ -3121,14 +3175,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     master_linear = cached.master_linear;
     memcpy(coefs, cached.coefs, sizeof(coefs));
     character = cached.character;
-    character_enabled = cached.character_enabled;
+    const dsp_analog_device_model_t analog_device_model =
+        dsp_engine_get_analog_device_model();
+    const bool legacy_character_model =
+        analog_device_model == DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
+    character_enabled = cached.character_enabled && legacy_character_model;
     character_filters = cached.character_filters;
 
     /* HF controls are atomically snapshotted once per PCM block. */
-    const bool character_hf_a_requested = atomic_load_explicit(
-        &s_character_hf_a_enabled, memory_order_acquire);
-    const bool character_hf_b_requested = atomic_load_explicit(
-        &s_character_hf_b_enabled, memory_order_acquire);
+    const bool character_hf_a_requested = legacy_character_model &&
+        atomic_load_explicit(&s_character_hf_a_enabled, memory_order_acquire);
+    const bool character_hf_b_requested = legacy_character_model &&
+        atomic_load_explicit(&s_character_hf_b_enabled, memory_order_acquire);
     const float character_hf_a_strength = (float)atomic_load_explicit(
         &s_character_hf_a_strength_pct, memory_order_acquire) * 0.01f;
     const float character_hf_b_strength = (float)atomic_load_explicit(
@@ -4508,9 +4566,19 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
         /*
          * ----------------------------------------------------
+         * Analog Device Model
+         * ----------------------------------------------------
+         * One topology-inspired model replaces Generic Character when selected.
+         * A 10 ms crossfade is owned by the audio task; PEQ, protection,
+         * master/headroom and output stages remain independent.
+         */
+        analog_device_model_process_frame(analog_device_model, &yl, &yr);
+
+        /*
+         * ----------------------------------------------------
          * Fixed subsonic protection
          * ----------------------------------------------------
-         * Applied after PEQ + Character and before master/limiter.
+         * Applied after PEQ + Character/Device Model and before master/limiter.
          * Both channels use identical coefficients and independent states.
          */
         yl = subsonic_hpf_process_sample(yl, 0U);
