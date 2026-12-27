@@ -2005,8 +2005,7 @@ bool dsp_engine_get_enabled(void)
 static bool analog_device_model_is_selectable(dsp_analog_device_model_t model)
 {
     return model == DSP_ANALOG_DEVICE_NATURAL ||
-           model == DSP_ANALOG_DEVICE_ECC83_TRIODE ||
-           model == DSP_ANALOG_DEVICE_JFET_CLASS_A;
+           model == DSP_ANALOG_DEVICE_ECC83_TRIODE;
 }
 
 esp_err_t dsp_engine_set_analog_device_model(dsp_analog_device_model_t model)
@@ -2037,7 +2036,6 @@ const char *dsp_engine_analog_device_model_name(dsp_analog_device_model_t model)
     static const char *names[DSP_ANALOG_DEVICE_MAX] = {
         [DSP_ANALOG_DEVICE_NATURAL] = "Natural",
         [DSP_ANALOG_DEVICE_ECC83_TRIODE] = "Triode (ECC83 / 12AX7)",
-        [DSP_ANALOG_DEVICE_JFET_CLASS_A] = "Class-A (JFET Common-Source)"
     };
 
     if (model < DSP_ANALOG_DEVICE_NATURAL ||
