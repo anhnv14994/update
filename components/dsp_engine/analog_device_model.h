@@ -9,6 +9,16 @@ extern "C" {
 #endif
 
 /* Audio-task-owned, allocation-free analog circuit behavioral models. */
+typedef struct {
+    bool triode_selected;
+    float program_density;
+    float transient_guard;
+    float drive_gain;
+} analog_device_model_telemetry_t;
+
+/* Lock-free read-only snapshot for the control/API task. */
+void analog_device_model_get_telemetry(
+    analog_device_model_telemetry_t *telemetry);
 void analog_device_model_init(void);
 void analog_device_model_reset(void);
 void analog_device_model_process_frame(
