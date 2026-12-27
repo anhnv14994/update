@@ -624,11 +624,11 @@ const analogModelCards = [
   },
   {
     id:2, name:"ECC82 / 12AU7", topology:"Cathode-follower buffer",
-    desc:"Gần unity, harmonic thấp, đáp tuyến rộng và overload nhẹ; thiên về độ sạch, liền lạc."
+    desc:"Cathode follower gần unity; chỉ hòa 28% harmonic core, ít màu âm, dải rộng và overload nhẹ."
   },
   {
     id:3, name:"JFET Class-A", topology:"Common-source line stage",
-    desc:"H2/H3 cân bằng hơn triode, độ nén vừa và đặc tính bias phụ thuộc mức tín hiệu."
+    desc:"H3 trội hơn; source degeneration tạo nén gain theo envelope, khác rõ triode H2-forward."
   },
   {
     id:4, name:"NE5532", topology:"Feedback line stage",
@@ -636,7 +636,7 @@ const analogModelCards = [
   },
   {
     id:5, name:"Discrete BJT Class-A", topology:"Single-ended transistor",
-    desc:"H2 và H3 cùng hiện diện, knee cứng hơn tube model và sắc thái mid rõ hơn."
+    desc:"H2/H3 cân bằng, bias/sag vừa và knee bất đối xứng chắc hơn so với triode."
   }
 ];
 
