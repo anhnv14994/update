@@ -65,7 +65,9 @@ static bool s_initialized;
 static _Atomic uint32_t s_telemetry_density_bits = 0U;
 static _Atomic uint32_t s_telemetry_transient_bits = 0U;
 static _Atomic uint32_t s_telemetry_drive_bits = 0x3f800000U;
-static _Atomic bool s_telemetry_triode_selected = false;
+
+_Static_assert(sizeof(float) == sizeof(uint32_t),
+               "adaptive telemetry expects 32-bit float");
 
 static inline uint32_t float_to_bits(float value)
 {
@@ -453,10 +455,6 @@ void analog_device_model_reset(void)
 {
     memset(s_triode_state, 0, sizeof(s_triode_state));
     program_adaptive_reset();
-    atomic_store_explicit(
-        &s_telemetry_triode_selected,
-        s_active_model == DSP_ANALOG_DEVICE_ECC83_TRIODE,
-        memory_order_relaxed);
     s_previous_model = s_active_model;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 }
@@ -467,8 +465,6 @@ void analog_device_model_init(void)
     program_adaptive_reset();
     s_active_model = DSP_ANALOG_DEVICE_NATURAL;
     s_previous_model = DSP_ANALOG_DEVICE_NATURAL;
-    atomic_store_explicit(&s_telemetry_triode_selected, false,
-                          memory_order_relaxed);
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
     s_initialized = true;
 }
@@ -479,8 +475,6 @@ void analog_device_model_get_telemetry(
     if (!telemetry)
         return;
 
-    telemetry->triode_selected = atomic_load_explicit(
-        &s_telemetry_triode_selected, memory_order_relaxed);
     telemetry->program_density = bits_to_float(atomic_load_explicit(
         &s_telemetry_density_bits, memory_order_relaxed));
     telemetry->transient_guard = bits_to_float(atomic_load_explicit(
@@ -510,10 +504,6 @@ void analog_device_model_process_frame(
         s_active_model = model;
         memset(s_triode_state, 0, sizeof(s_triode_state));
         program_adaptive_reset();
-        atomic_store_explicit(
-            &s_telemetry_triode_selected,
-            model == DSP_ANALOG_DEVICE_ECC83_TRIODE,
-            memory_order_relaxed);
         s_fade_remaining = 0U;
     }
 
