@@ -190,6 +190,9 @@ static char *ltrim(char *s)
 /* 																			  */
 /*----------------------------------------------------------------------------*/
 
+#define HTTP_BODY_BUFFER_LIMIT 8192U
+#define HTTP_DISCARD_BODY_LIMIT (4U * 1024U * 1024U)
+
 /*----------------------------------------------------------------------------*/
 bool http_parse(int sock, char *method, size_t method_capacity,
                 key_data_t *rkd, char **body, int *len)
@@ -198,6 +201,7 @@ bool http_parse(int sock, char *method, size_t method_capacity,
 	int i, line_len, timeout = 100;
 	size_t header_bytes = 0;
 	bool content_length_seen = false;
+	long content_length = 0;
 
 	if (!method || method_capacity < 2 || !rkd || !body || !len) return false;
 	method[0] = '\0';
@@ -290,7 +294,7 @@ bool http_parse(int sock, char *method, size_t method_capacity,
 			char *endptr = NULL;
 			long parsed;
 			if (content_length_seen) {
-				LOG_ERROR("duplicate Content-Length header", NULL);
+				LOG_ERROR("duplicate Content-Length: method=%s", method);
 				kd_free(rkd);
 				return false;
 			}
@@ -299,12 +303,13 @@ bool http_parse(int sock, char *method, size_t method_capacity,
 			parsed = strtol(rkd[i].data, &endptr, 10);
 			while (endptr && isspace((unsigned char)*endptr)) endptr++;
 			if (errno || endptr == rkd[i].data || !endptr || *endptr ||
-			    parsed < 0 || parsed > 8192) {
-				LOG_ERROR("invalid or excessive Content-Length", NULL);
+			    parsed < 0 || parsed > INT_MAX) {
+				LOG_ERROR("invalid Content-Length: method=%s value=%s",
+				          method, rkd[i].data);
 				kd_free(rkd);
 				return false;
 			}
-			*len = (int)parsed;
+			content_length = parsed;
 		}
 		i++;
 	}
@@ -313,6 +318,51 @@ bool http_parse(int sock, char *method, size_t method_capacity,
 		LOG_ERROR("failed to read HTTP headers", NULL);
 		kd_free(rkd);
 		return false;
+	}
+
+	if (content_length > (long)HTTP_DISCARD_BODY_LIMIT) {
+		const char *content_type = kd_lookup(rkd, "Content-Type");
+		LOG_WARN("rejecting oversized RTSP body: method=%s Content-Length=%ld Content-Type=%s (limit=%u)",
+		         method, content_length, content_type ? content_type : "<missing>", HTTP_DISCARD_BODY_LIMIT);
+		kd_free(rkd);
+		return false;
+	}
+
+	*len = (int)content_length;
+
+	if ((unsigned int)*len > HTTP_BODY_BUFFER_LIMIT) {
+		const char *content_type = kd_lookup(rkd, "Content-Type");
+		bool jpeg_artwork = !strcasecmp(method, "SET_PARAMETER") &&
+		                    content_type && strcasestr(content_type, "image/jpeg");
+
+		if (!jpeg_artwork) {
+			LOG_WARN("rejecting oversized RTSP body: method=%s Content-Length=%d Content-Type=%s",
+			         method, *len, content_type ? content_type : "<missing>");
+			kd_free(rkd);
+			return false;
+		}
+
+		// Large JPEG artwork is not buffered by RAOP; drain it with fixed memory.
+		char discard[256];
+		int remaining = *len;
+		LOG_INFO("discarding large JPEG artwork: method=%s Content-Length=%d Content-Type=%s",
+		         method, *len, content_type);
+
+		while (remaining > 0) {
+			int to_read = remaining < (int)sizeof(discard) ? remaining : (int)sizeof(discard);
+			int bytes = recv(sock, discard, (size_t)to_read, 0);
+			if (bytes <= 0) {
+				LOG_ERROR("incomplete discarded JPEG body: expected %d more bytes, recv=%d",
+				          remaining, bytes);
+				kd_free(rkd);
+				return false;
+			}
+			remaining -= bytes;
+		}
+
+		// Keep the original length for the RAOP artwork-discard log.
+		*body = NULL;
+		return true;
 	}
 
 	if (*len > 0) {
