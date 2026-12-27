@@ -24,20 +24,19 @@ extern "C" {
 
 /*
  * User-selectable v9.1 modes:
- * 0 = Natural (all analog coloration models bypassed)
+ * 0 = Natural
  * 1 = ECC83 / 12AX7 Triode
- * 3 = JFET Class-A Common-Source
  *
- * Retired IDs 2/4/5 are reserved for NVS compatibility. Do not reuse them.
+ * IDs 2..5 are retired and reserved for NVS compatibility. Never reuse them.
  */
 typedef enum {
     DSP_ANALOG_DEVICE_NATURAL = 0,
     DSP_ANALOG_DEVICE_LEGACY_CHARACTER = DSP_ANALOG_DEVICE_NATURAL,
     DSP_ANALOG_DEVICE_ECC83_TRIODE = 1,
     DSP_ANALOG_DEVICE_ECC82_CATHODE_FOLLOWER = 2, /* retired */
-    DSP_ANALOG_DEVICE_JFET_CLASS_A = 3,
-    DSP_ANALOG_DEVICE_NE5532_FEEDBACK = 4,       /* retired */
-    DSP_ANALOG_DEVICE_BJT_CLASS_A = 5,           /* retired */
+    DSP_ANALOG_DEVICE_JFET_CLASS_A = 3,            /* retired; reserved ID */
+    DSP_ANALOG_DEVICE_NE5532_FEEDBACK = 4,         /* retired */
+    DSP_ANALOG_DEVICE_BJT_CLASS_A = 5,             /* retired */
     DSP_ANALOG_DEVICE_MAX
 } dsp_analog_device_model_t;
 
