@@ -80,7 +80,7 @@ def solve_triode_current(v_grid: float) -> float:
 # 2N5457 nominal reference. VP and lambda are provisional model anchors,
 # not guaranteed values for every manufacturer's device/sample.
 JFET = {
-    "idss": 0.003, "vp": -3.06, "lambda": 0.015,
+    "idss": 0.003, "vp": -3.06, "lambda": 0.015, "lambda_reference_vds": 15.0,
     "vdd": 15.0, "idq": 0.0015, "rd": 5_000.0,
     "volts_per_full_scale": 0.75,
 }
@@ -95,7 +95,7 @@ def derive_source_resistor() -> float:
         vds = p["vdd"] - p["idq"] * (p["rd"] + rs)
         current = (
             p["idss"] * (1.0 - vgs / p["vp"]) ** 2
-            * (1.0 + p["lambda"] * vds)
+            * (1.0 + p["lambda"] * vds) / (1.0 + p["lambda"] * p["lambda_reference_vds"])
         )
         if current > p["idq"]:
             low = rs
@@ -114,7 +114,7 @@ def jfet_drain_current(vgs: float, vds: float) -> float:
     if vds <= 0.0 or vov <= 0.0:
         return 0.0
 
-    modulation = 1.0 + p["lambda"] * vds
+    modulation = (1.0 + p["lambda"] * vds) / (\n        1.0 + p["lambda"] * p["lambda_reference_vds"]\n    )
     if vds < vov:
         # Ohmic/linear region, continuous with the Shockley saturation law.
         return p["beta"] * modulation * vds * (2.0 * vov - vds)
