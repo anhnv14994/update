@@ -79,6 +79,13 @@ def bisect(fn, low: float, high: float) -> float:
     return 0.5 * (low + high)
 
 
+def c_float(value: float) -> str:
+    text = f"{value:.10g}"
+    if "." not in text and "e" not in text:
+        text += ".0"
+    return text + "f"
+
+
 def parallel(a: float, b: float) -> float:
     return 1.0 / (1.0 / a + 1.0 / b)
 
@@ -192,15 +199,15 @@ def main() -> None:
         f"#define TRIODE_OVERSAMPLE {int(OVERSAMPLE)}U",
         f"#define TRIODE_GRID_POINTS {GRID_POINTS}U",
         f"#define TRIODE_CATHODE_POINTS {CATHODE_POINTS}U",
-        f"#define TRIODE_GRID_MIN_V ({GRID_MIN_V:.9g}f)",
-        f"#define TRIODE_GRID_MAX_V ({GRID_MAX_V:.9g}f)",
-        f"#define TRIODE_CATHODE_MIN_V ({CATHODE_MIN_V:.9g}f)",
-        f"#define TRIODE_CATHODE_MAX_V ({CATHODE_MAX_V:.9g}f)",
-        f"#define TRIODE_GRID_SCALE {((GRID_POINTS - 1) / (GRID_MAX_V - GRID_MIN_V)):.9g}f",
-        f"#define TRIODE_CATHODE_SCALE {((CATHODE_POINTS - 1) / (CATHODE_MAX_V - CATHODE_MIN_V)):.9g}f",
+        f"#define TRIODE_GRID_MIN_V ({c_float(GRID_MIN_V)})",
+        f"#define TRIODE_GRID_MAX_V ({c_float(GRID_MAX_V)})",
+        f"#define TRIODE_CATHODE_MIN_V ({c_float(CATHODE_MIN_V)})",
+        f"#define TRIODE_CATHODE_MAX_V ({c_float(CATHODE_MAX_V)})",
+        f"#define TRIODE_GRID_SCALE ({c_float((GRID_POINTS - 1) / (GRID_MAX_V - GRID_MIN_V))})",
+        f"#define TRIODE_CATHODE_SCALE ({c_float((CATHODE_POINTS - 1) / (CATHODE_MAX_V - CATHODE_MIN_V))})",
     ]
     for name, value in values.items():
-        header.append(f"#define {name} ({value:.10g}f)")
+        header.append(f"#define {name} ({c_float(value)})")
     header.extend([
         "",
         "static const float s_triode_current_lut[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS] = {",
