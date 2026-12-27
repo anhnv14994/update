@@ -110,6 +110,27 @@ static inline float clamp_triode(float value, float low, float high)
 }
 
 /*
+ * Fast reciprocal for positive, finite, normal audio-control denominators.
+ * The bit-level seed plus two Newton steps avoids software float division.
+ */
+static inline float reciprocal_positive_approx(float value)
+{
+    if (!(value > 0.0f) || !isfinite(value))
+        return 0.0f;
+
+    union {
+        float f;
+        uint32_t u;
+    } input = { .f = value }, estimate;
+
+    estimate.u = 0x7EF311C3U - input.u;
+    float reciprocal = estimate.f;
+    reciprocal *= 2.0f - value * reciprocal;
+    reciprocal *= 2.0f - value * reciprocal;
+    return reciprocal;
+}
+
+/*
  * Linked-stereo Program-Adaptive Drive.
  * Slow path: programme occupancy and 3-band positive spectral flux (~0.8 s).
  * Fast path: peak-hold transient guard. Gain is only reduced, never boosted.
@@ -187,7 +208,8 @@ static inline float program_adaptive_drive_update(float left, float right)
         positive_flux *= 0.5f;
         band_energy *= 0.5f;
         const float flux_raw = clamp_triode(
-            positive_flux * 110.25f / (band_energy + 0.015f),
+            positive_flux * 110.25f *
+                reciprocal_positive_approx(band_energy + 0.015f),
             0.0f, 1.0f);
         state->spectral_flux +=
             0.00018138946f * (flux_raw - state->spectral_flux);
@@ -200,8 +222,9 @@ static inline float program_adaptive_drive_update(float left, float right)
 
     state->peak_hold = peak > state->peak_hold
         ? peak : state->peak_hold * 0.99949622f;
-    const float crest_power_ratio = state->peak_hold * state->peak_hold /
-        (state->fast_energy + 0.0001f);
+    const float crest_power_ratio =
+        state->peak_hold * state->peak_hold *
+        reciprocal_positive_approx(state->fast_energy + 0.0001f);
     const float transient_raw = clamp_triode(
         (crest_power_ratio - 5.0f) * 0.12f, 0.0f, 1.0f);
     const float transient_release = state->transient_gate * 0.99901458f;
@@ -209,8 +232,9 @@ static inline float program_adaptive_drive_update(float left, float right)
         ? transient_raw : transient_release;
 
     const float occupancy = clamp_triode(
-        (state->fast_energy / (state->slow_energy + 0.0001f) - 0.35f) *
-            1.25f, 0.0f, 1.0f);
+        (state->fast_energy *
+            reciprocal_positive_approx(state->slow_energy + 0.0001f) -
+         0.35f) * 1.25f, 0.0f, 1.0f);
     const float density_target = clamp_triode(
         0.25f * occupancy + 0.75f * state->spectral_flux, 0.0f, 1.0f);
     state->program_density +=
@@ -355,7 +379,8 @@ static inline void triode_channel_reset(triode_channel_state_t *state,
 
 static inline float triode_process_sample(unsigned channel,
                                           float input,
-                                          float drive_gain)
+                                          float drive_gain,
+                                          float drive_makeup)
 {
     triode_channel_state_t *state = &s_triode_state[channel];
     if (!isfinite(input)) input = 0.0f;
@@ -440,7 +465,10 @@ static inline float triode_process_sample(unsigned channel,
         const float residual_area_delta =
             triode_antiderivative_difference(
                 grid_axis, previous_grid_axis, cathode_axis);
-        stage_output = linear_input + residual_area_delta / delta_grid;
+        const float inverse_delta = reciprocal_positive_approx(
+            fabsf(delta_grid)) * (delta_grid < 0.0f ? -1.0f : 1.0f);
+        stage_output = linear_input +
+            residual_area_delta * inverse_delta;
     }
     state->previous_grid_voltage = grid_voltage;
 
@@ -455,7 +483,7 @@ static inline float triode_process_sample(unsigned channel,
         TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
     /* Preserve unity small-signal level while changing nonlinear drive. */
-    stage_output *= 1.0f / drive_gain;
+    stage_output *= drive_makeup;
 
     const float output_hp =
         TRIODE_OUTPUT_HPF_ALPHA *
@@ -469,10 +497,12 @@ static inline float triode_process_sample(unsigned channel,
 static inline float process_device_sample(dsp_analog_device_model_t model,
                                            unsigned channel,
                                            float input,
-                                           float drive_gain)
+                                           float drive_gain,
+                                           float drive_makeup)
 {
     if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE)
-        return triode_process_sample(channel, input, drive_gain);
+        return triode_process_sample(
+            channel, input, drive_gain, drive_makeup);
     return input;
 }
 
@@ -534,21 +564,25 @@ void analog_device_model_process_frame(
 
     const float drive_gain = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
         ? program_adaptive_drive_update(*left, *right) : 1.0f;
+    const float drive_makeup = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
+        ? reciprocal_positive_approx(drive_gain) : 1.0f;
 
     if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
-        *left = process_device_sample(model, 0U, *left, drive_gain);
-        *right = process_device_sample(model, 1U, *right, drive_gain);
+        *left = process_device_sample(
+            model, 0U, *left, drive_gain, drive_makeup);
+        *right = process_device_sample(
+            model, 1U, *right, drive_gain, drive_makeup);
         return;
     }
 
-    const float old_left =
-        process_device_sample(s_previous_model, 0U, *left, drive_gain);
-    const float old_right =
-        process_device_sample(s_previous_model, 1U, *right, drive_gain);
-    const float new_left =
-        process_device_sample(s_active_model, 0U, *left, drive_gain);
-    const float new_right =
-        process_device_sample(s_active_model, 1U, *right, drive_gain);
+    const float old_left = process_device_sample(
+        s_previous_model, 0U, *left, drive_gain, drive_makeup);
+    const float old_right = process_device_sample(
+        s_previous_model, 1U, *right, drive_gain, drive_makeup);
+    const float new_left = process_device_sample(
+        s_active_model, 0U, *left, drive_gain, drive_makeup);
+    const float new_right = process_device_sample(
+        s_active_model, 1U, *right, drive_gain, drive_makeup);
 
     const float mix = (float)(s_fade_remaining + 1U) /
         (float)ANALOG_MODEL_SWITCH_FADE_SAMPLES;
