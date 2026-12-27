@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Generate the V9.1 ECC83 Triode transfer/ADAA LUT.
+"""Generate a state-aware ECC83 common-cathode current LUT.
 
 Run from the repository root:
     python3 tools/generate_analog_model_tables.py
 
-Only this host-side generator solves the nonlinear ECC83/load-line equations.
-The firmware consumes the generated 4097-node transfer and antiderivative LUTs.
+The host-side generator solves the Koren plate-current model and loaded
+incremental plate load-line. Firmware performs only bilinear LUT lookup and
+explicit RC state updates at 2x internal sample rate.
 """
 from __future__ import annotations
 
@@ -14,12 +15,52 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "components/dsp_engine/analog_device_model_tables.h"
-POINTS = 4097
-X_MIN = -2.0
-X_MAX = 2.0
-DX = (X_MAX - X_MIN) / (POINTS - 1)
-BISECTION_STEPS = 80
+
+FS = 44_100.0
+OVERSAMPLE = 2.0
+MU = 100.0
+EX = 1.4
+KG1 = 1060.0
+KP = 600.0
+KVB = 300.0
+
+# Philips ECC83 AF-amplifier reference, 350 V / 220 kOhm / 1.5 kOhm row.
+B_PLUS_V = 350.0
+PLATE_RESISTOR_OHM = 220_000.0
+CATHODE_RESISTOR_OHM = 1_500.0
+GRID_LEAK_OHM = 1_000_000.0
+INPUT_COUPLING_F = 10.0e-9
+OUTPUT_COUPLING_F = 10.0e-9
+CATHODE_BYPASS_F = 50.0e-6
+NEXT_STAGE_LOAD_OHM = 680_000.0
+SOURCE_IMPEDANCE_OHM = 100.0  # Low-impedance DAC/line-source interface assumption.
+
+INPUT_VOLTS_PER_FULL_SCALE = 0.25
+GRID_MIN_V = -0.55
+GRID_MAX_V = 0.55
+GRID_POINTS = 129
+CATHODE_MIN_V = 0.60
+CATHODE_MAX_V = 3.00
+CATHODE_POINTS = 65
+BISECTION_STEPS = 72
 SLOPE_DELTA_V = 1.0e-4
+
+
+def softplus(value: float) -> float:
+    if value > 50.0:
+        return value
+    if value < -50.0:
+        return math.exp(value)
+    return math.log1p(math.exp(value))
+
+
+def plate_current(vpk: float, vgk: float) -> float:
+    if vpk <= 0.0:
+        return 0.0
+    e1 = (vpk / KP) * softplus(
+        KP * (1.0 / MU + vgk / math.sqrt(KVB + vpk * vpk))
+    )
+    return 2.0 * max(e1, 0.0) ** EX / KG1
 
 
 def bisect(fn, low: float, high: float) -> float:
@@ -38,142 +79,154 @@ def bisect(fn, low: float, high: float) -> float:
     return 0.5 * (low + high)
 
 
-# ECC83 / 12AX7 Koren reference values.
-TRIODE = {
-    "mu": 100.0, "ex": 1.4, "kg1": 1060.0,
-    "kp": 600.0, "kvb": 300.0,
-    "bplus": 350.0, "ra": 150_000.0, "rk": 1_500.0,
-    "volts_per_full_scale": 0.90,
-}
+def parallel(a: float, b: float) -> float:
+    return 1.0 / (1.0 / a + 1.0 / b)
 
 
-def softplus(value: float) -> float:
-    if value > 50.0:
-        return value
-    if value < -50.0:
-        return math.exp(value)
-    return math.log1p(math.exp(value))
-
-
-def triode_plate_current(vpk: float, vgk: float) -> float:
-    if vpk <= 0.0:
-        return 0.0
-    p = TRIODE
-    exponent = p["kp"] * (
-        1.0 / p["mu"] + vgk / math.sqrt(p["kvb"] + vpk * vpk)
-    )
-    e1 = (vpk / p["kp"]) * softplus(exponent)
-    return 2.0 * max(e1, 0.0) ** p["ex"] / p["kg1"]
-
-
-def solve_triode_current(v_grid: float) -> float:
-    p = TRIODE
-
+def solve_operating_point() -> tuple[float, float, float, float]:
     def residual(current: float) -> float:
-        vpk = p["bplus"] - current * (p["ra"] + p["rk"])
-        vgk = v_grid - current * p["rk"]
-        return current - triode_plate_current(vpk, vgk)
+        vk = current * CATHODE_RESISTOR_OHM
+        va = B_PLUS_V - current * PLATE_RESISTOR_OHM
+        return current - plate_current(va - vk, -vk)
 
-    return bisect(residual, 0.0, p["bplus"] / (p["ra"] + p["rk"]))
-
-
-def make_transfer_table(solver, quiescent_current: float,
-                        small_signal_gm: float, volts_per_full_scale: float):
-    transfer = []
-    for index in range(POINTS):
-        x = X_MIN + index * DX
-        current = solver(x * volts_per_full_scale)
-        # The common-cathode inversion is corrected here:
-        # rising anode current creates a positive output signal.
-        transfer.append(
-            (current - quiescent_current)
-            / (small_signal_gm * volts_per_full_scale)
-        )
-
-    # Integrate only G(x)=F(x)-x. The unity linear path stays direct,
-    # avoiding the half-sample boxcar delay of applying ADAA to all of F.
-    antiderivative = [0.0]
-    for index in range(1, POINTS):
-        x0 = X_MIN + (index - 1) * DX
-        x1 = X_MIN + index * DX
-        g0 = transfer[index - 1] - x0
-        g1 = transfer[index] - x1
-        area = 0.5 * DX * (g0 + g1)
-        antiderivative.append(antiderivative[-1] + area)
-
-    if not all(math.isfinite(value) for value in transfer + antiderivative):
-        raise RuntimeError("non-finite circuit table")
-    if any(transfer[i] < transfer[i - 1] - 1.0e-5
-           for i in range(1, POINTS)):
-        raise RuntimeError("non-monotonic transfer curve")
-    center = POINTS // 2
-    measured_gain = (
-        transfer[center + 1] - transfer[center - 1]
-    ) / (2.0 * DX)
-    if abs(measured_gain - 1.0) > 0.02:
-        raise RuntimeError(
-            f"small-signal slope is not unity: {measured_gain:.6f}"
-        )
-    return transfer, antiderivative
-
-
-def fmt(value: float) -> str:
-    return f"{value:.8e}f"
-
-
-def emit_array(name: str, values: list[float]) -> str:
-    lines = [f"static const float {name}[ANALOG_MODEL_LUT_POINTS] = {{"]
-    for offset in range(0, len(values), 6):
-        chunk = ", ".join(fmt(v) for v in values[offset:offset + 6])
-        suffix = "," if offset + 6 < len(values) else ""
-        lines.append(f"    {chunk}{suffix}")
-    lines.append("};")
-    return "\n".join(lines) + "\n\n"
+    iq = bisect(
+        residual, 0.0,
+        B_PLUS_V / (PLATE_RESISTOR_OHM + CATHODE_RESISTOR_OHM)
+    )
+    vkq = iq * CATHODE_RESISTOR_OHM
+    vaq = B_PLUS_V - iq * PLATE_RESISTOR_OHM
+    return iq, vkq, vaq, vaq - vkq
 
 
 def main() -> None:
-    triode_iq = solve_triode_current(0.0)
-    triode_gm = (
-        solve_triode_current(SLOPE_DELTA_V)
-        - solve_triode_current(-SLOPE_DELTA_V)
+    iq, vkq, vaq, vpkq = solve_operating_point()
+    ac_plate_load = parallel(PLATE_RESISTOR_OHM, NEXT_STAGE_LOAD_OHM)
+
+    def solve_current(grid_v: float, cathode_v: float) -> float:
+        def residual(current: float) -> float:
+            vpk = (
+                vpkq
+                - (current - iq) * ac_plate_load
+                - (cathode_v - vkq)
+            )
+            vgk = grid_v - cathode_v
+            return current - plate_current(vpk, vgk)
+
+        return bisect(residual, 0.0, 0.008)
+
+    gm = (
+        solve_current(SLOPE_DELTA_V, vkq)
+        - solve_current(-SLOPE_DELTA_V, vkq)
     ) / (2.0 * SLOPE_DELTA_V)
-    triode_va = TRIODE["bplus"] - triode_iq * TRIODE["ra"]
-    triode_vk = triode_iq * TRIODE["rk"]
-    triode_vak = triode_va - triode_vk
 
-    triode_f, triode_a = make_transfer_table(
-        solve_triode_current, triode_iq, triode_gm,
-        TRIODE["volts_per_full_scale"]
-    )
-    header = """/* Generated by tools/generate_analog_model_tables.py.
- * Do not hand-edit. Re-run the generator when circuit parameters change.
- * Uniform input grid: [-2, +2], 4097 nodes; F and antiderivative A of G=F-x.
- */
-#pragma once
+    gp_delta_v = 0.1
+    gp = (
+        plate_current(vpkq + gp_delta_v, -vkq)
+        - plate_current(vpkq - gp_delta_v, -vkq)
+    ) / (2.0 * gp_delta_v)
+    rp = 1.0 / gp
+    output_resistance = parallel(PLATE_RESISTOR_OHM, rp)
 
-#define ANALOG_MODEL_LUT_POINTS 4097U
-#define ANALOG_MODEL_LUT_MIN (-2.0f)
-#define ANALOG_MODEL_LUT_MAX (2.0f)
-#define ANALOG_MODEL_LUT_SCALE 1024.0f
+    input_tau = (SOURCE_IMPEDANCE_OHM + GRID_LEAK_OHM) * INPUT_COUPLING_F
+    output_tau = (output_resistance + NEXT_STAGE_LOAD_OHM) * OUTPUT_COUPLING_F
+    cathode_tau = CATHODE_RESISTOR_OHM * CATHODE_BYPASS_F
 
-"""
-    header += emit_array("s_triode_f", triode_f)
-    header += emit_array("s_triode_a", triode_a)
-    OUTPUT.write_text(header, encoding="utf-8")
+    alpha_input = math.exp(-1.0 / (FS * OVERSAMPLE * input_tau))
+    alpha_output = math.exp(-1.0 / (FS * OVERSAMPLE * output_tau))
+    alpha_cathode = math.exp(-1.0 / (FS * OVERSAMPLE * cathode_tau))
 
-    print(f"Generated: {OUTPUT}")
+    grid_axis = [
+        GRID_MIN_V + i * (GRID_MAX_V - GRID_MIN_V) / (GRID_POINTS - 1)
+        for i in range(GRID_POINTS)
+    ]
+    cathode_axis = [
+        CATHODE_MIN_V + i * (CATHODE_MAX_V - CATHODE_MIN_V) / (CATHODE_POINTS - 1)
+        for i in range(CATHODE_POINTS)
+    ]
+
+    table: list[float] = []
+    previous_row: list[float] | None = None
+    for cathode_v in cathode_axis:
+        row = [solve_current(grid_v, cathode_v) for grid_v in grid_axis]
+        if any(not math.isfinite(value) for value in row):
+            raise RuntimeError("non-finite ECC83 current table entry")
+        if any(row[i] < row[i - 1] for i in range(1, len(row))):
+            raise RuntimeError("ECC83 current is not monotonic with grid voltage")
+        if previous_row is not None and any(
+            row[i] > previous_row[i] for i in range(GRID_POINTS)
+        ):
+            raise RuntimeError("ECC83 current is not monotonic with cathode voltage")
+        table.extend(row)
+        previous_row = row
+
+    # The grid remains at or below cathode potential over the complete table.
+    if GRID_MAX_V >= CATHODE_MIN_V:
+        raise RuntimeError("grid-current region would enter the static table")
+
+    values = {
+        "TRIODE_IQ_A": iq,
+        "TRIODE_VKQ_V": vkq,
+        "TRIODE_VAQ_V": vaq,
+        "TRIODE_VPKQ_V": vpkq,
+        "TRIODE_GM_A_PER_V": gm,
+        "TRIODE_INPUT_VOLTS_PER_FS": INPUT_VOLTS_PER_FULL_SCALE,
+        "TRIODE_INPUT_HPF_ALPHA_2X": alpha_input,
+        "TRIODE_OUTPUT_HPF_ALPHA_2X": alpha_output,
+        "TRIODE_CATHODE_LPF_ALPHA_2X": alpha_cathode,
+        "TRIODE_OUTPUT_RESISTANCE_OHM": output_resistance,
+        "TRIODE_AC_PLATE_LOAD_OHM": ac_plate_load,
+    }
+
+    header = [
+        "/* Generated by tools/generate_analog_model_tables.py. */",
+        "/* ECC83 Koren + Philips reference-stage load line + cathode state. */",
+        "#pragma once",
+        "",
+        f"#define TRIODE_GRID_POINTS {GRID_POINTS}U",
+        f"#define TRIODE_CATHODE_POINTS {CATHODE_POINTS}U",
+        f"#define TRIODE_GRID_MIN_V ({GRID_MIN_V:.9g}f)",
+        f"#define TRIODE_GRID_MAX_V ({GRID_MAX_V:.9g}f)",
+        f"#define TRIODE_CATHODE_MIN_V ({CATHODE_MIN_V:.9g}f)",
+        f"#define TRIODE_CATHODE_MAX_V ({CATHODE_MAX_V:.9g}f)",
+        f"#define TRIODE_GRID_SCALE {((GRID_POINTS - 1) / (GRID_MAX_V - GRID_MIN_V)):.9g}f",
+        f"#define TRIODE_CATHODE_SCALE {((CATHODE_POINTS - 1) / (CATHODE_MAX_V - CATHODE_MIN_V)):.9g}f",
+    ]
+    for name, value in values.items():
+        header.append(f"#define {name} ({value:.10g}f)")
+    header.extend([
+        "",
+        "static const float s_triode_current_lut[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS] = {",
+    ])
+    for row in range(CATHODE_POINTS):
+        start = row * GRID_POINTS
+        vals = table[start:start + GRID_POINTS]
+        header.append("    {")
+        for offset in range(0, GRID_POINTS, 6):
+            chunk = ", ".join(f"{v:.9e}f" for v in vals[offset:offset + 6])
+            suffix = "," if offset + 6 < GRID_POINTS else ""
+            header.append(f"        {chunk}{suffix}")
+        header.append("    }" + ("," if row + 1 < CATHODE_POINTS else ""))
+    header.append("};")
+    header.append("")
+    OUTPUT.write_text("\n".join(header), encoding="utf-8")
+
+    print(f"Generated {OUTPUT} ({len(table)} current samples)")
     print(
-        "ECC83: "
-        f"IQ={triode_iq * 1e3:.6f} mA, "
-        f"VA={triode_va:.3f} V, "
-        f"VK={triode_vk:.3f} V, "
-        f"VAK={triode_vak:.3f} V, "
-        f"gm={triode_gm * 1e3:.6f} mA/V"
+        f"ECC83 Q: Ia={iq * 1e3:.6f} mA, "
+        f"Va={vaq:.3f} V, Vk={vkq:.3f} V, VAK={vpkq:.3f} V"
     )
     print(
-        "Grid: "
-        f"{POINTS} points over [{X_MIN}, {X_MAX}], "
-        f"dx={DX:.9f}"
+        f"gm(load)={gm * 1e3:.6f} mA/V, rp={rp / 1e3:.3f} kOhm, "
+        f"Rout={output_resistance / 1e3:.3f} kOhm"
+    )
+    print(
+        f"RC corners: input={1.0 / (2.0 * math.pi * input_tau):.2f} Hz, "
+        f"output={1.0 / (2.0 * math.pi * output_tau):.2f} Hz, "
+        f"cathode open-loop={1.0 / (2.0 * math.pi * cathode_tau):.2f} Hz"
+    )
+    print(
+        f"2x alphas: input={alpha_input:.9f}, "
+        f"output={alpha_output:.9f}, cathode={alpha_cathode:.9f}"
     )
 
 
