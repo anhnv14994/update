@@ -132,7 +132,7 @@ static SemaphoreHandle_t s_lock = NULL;
 
 static bool            s_enabled = true;
 static dsp_preset_id_t s_active  = DSP_PRESET_BEO;
-static _Atomic uint32_t s_analog_device_model = DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
+static _Atomic uint32_t s_analog_device_model = DSP_ANALOG_DEVICE_NATURAL;
 
 static dsp_preset_t s_presets[DSP_NUM_PRESETS];
 
@@ -1719,7 +1719,7 @@ esp_err_t dsp_engine_init(void)
 
     atomic_store_explicit(&s_stream_reset_requested, false, memory_order_relaxed);
     atomic_store_explicit(&s_analog_device_model,
-                          DSP_ANALOG_DEVICE_LEGACY_CHARACTER,
+                          DSP_ANALOG_DEVICE_NATURAL,
                           memory_order_release);
     analog_device_model_init();
 
@@ -2002,10 +2002,16 @@ bool dsp_engine_get_enabled(void)
  * Analog Device Model selection
  * ============================================================ */
 
+static bool analog_device_model_is_selectable(dsp_analog_device_model_t model)
+{
+    return model == DSP_ANALOG_DEVICE_NATURAL ||
+           model == DSP_ANALOG_DEVICE_ECC83_TRIODE ||
+           model == DSP_ANALOG_DEVICE_JFET_CLASS_A;
+}
+
 esp_err_t dsp_engine_set_analog_device_model(dsp_analog_device_model_t model)
 {
-    if (model < DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
-        model >= DSP_ANALOG_DEVICE_MAX) {
+    if (!analog_device_model_is_selectable(model)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -2029,16 +2035,14 @@ dsp_analog_device_model_t dsp_engine_get_analog_device_model(void)
 const char *dsp_engine_analog_device_model_name(dsp_analog_device_model_t model)
 {
     static const char *names[DSP_ANALOG_DEVICE_MAX] = {
-        [DSP_ANALOG_DEVICE_LEGACY_CHARACTER] = "V8.5.1 Character",
-        [DSP_ANALOG_DEVICE_ECC83_TRIODE] = "ECC83 / 12AX7 Triode",
-        [DSP_ANALOG_DEVICE_ECC82_CATHODE_FOLLOWER] = "ECC82 / 12AU7 Cathode Follower",
-        [DSP_ANALOG_DEVICE_JFET_CLASS_A] = "JFET Class-A Common-Source",
-        [DSP_ANALOG_DEVICE_NE5532_FEEDBACK] = "NE5532 Feedback Line Stage",
-        [DSP_ANALOG_DEVICE_BJT_CLASS_A] = "Discrete BJT Class-A"
+        [DSP_ANALOG_DEVICE_NATURAL] = "Natural",
+        [DSP_ANALOG_DEVICE_ECC83_TRIODE] = "Triode (ECC83 / 12AX7)",
+        [DSP_ANALOG_DEVICE_JFET_CLASS_A] = "Class-A (JFET Common-Source)"
     };
 
-    if (model < DSP_ANALOG_DEVICE_LEGACY_CHARACTER ||
-        model >= DSP_ANALOG_DEVICE_MAX) {
+    if (model < DSP_ANALOG_DEVICE_NATURAL ||
+        model >= DSP_ANALOG_DEVICE_MAX ||
+        !analog_device_model_is_selectable(model)) {
         return "Unknown Analog Model";
     }
     return names[model];
@@ -3177,15 +3181,18 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     character = cached.character;
     const dsp_analog_device_model_t analog_device_model =
         dsp_engine_get_analog_device_model();
-    const bool legacy_character_model =
-        analog_device_model == DSP_ANALOG_DEVICE_LEGACY_CHARACTER;
-    character_enabled = cached.character_enabled && legacy_character_model;
+    /*
+     * The current v9.1 selector has no Legacy Character mode. Natural is
+     * true analog neutral; keep old Character/HF code dormant for migration.
+     */
+    const bool legacy_character_path_enabled = false;
+    character_enabled = legacy_character_path_enabled && cached.character_enabled;
     character_filters = cached.character_filters;
 
-    /* HF controls are atomically snapshotted once per PCM block. */
-    const bool character_hf_a_requested = legacy_character_model &&
+    /* Legacy HF color stages are bypassed in all three v9.1 modes. */
+    const bool character_hf_a_requested = legacy_character_path_enabled &&
         atomic_load_explicit(&s_character_hf_a_enabled, memory_order_acquire);
-    const bool character_hf_b_requested = legacy_character_model &&
+    const bool character_hf_b_requested = legacy_character_path_enabled &&
         atomic_load_explicit(&s_character_hf_b_enabled, memory_order_acquire);
     const float character_hf_a_strength = (float)atomic_load_explicit(
         &s_character_hf_a_strength_pct, memory_order_acquire) * 0.01f;
@@ -3502,12 +3509,12 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     character_state_t *cs = &s_character_state;
 
     /* V8 controls are sampled once per PCM block; no atomics in the sample loop. */
-    const bool v8_p1_enabled = atomic_load_explicit(
-        &s_character_v8_p1_enabled, memory_order_acquire);
-    const bool v8_p2_enabled = atomic_load_explicit(
-        &s_character_v8_p2_enabled, memory_order_acquire);
-    const bool v8_p3_enabled = atomic_load_explicit(
-        &s_character_v8_p3_enabled, memory_order_acquire);
+    const bool v8_p1_enabled = legacy_character_path_enabled &&
+        atomic_load_explicit(&s_character_v8_p1_enabled, memory_order_acquire);
+    const bool v8_p2_enabled = legacy_character_path_enabled &&
+        atomic_load_explicit(&s_character_v8_p2_enabled, memory_order_acquire);
+    const bool v8_p3_enabled = legacy_character_path_enabled &&
+        atomic_load_explicit(&s_character_v8_p3_enabled, memory_order_acquire);
     const bool v8_p3_meter_enabled = atomic_load_explicit(
         &s_character_v8_p3_meter_enabled, memory_order_acquire);
     const uint32_t v8_p1_strength_q = atomic_load_explicit(
