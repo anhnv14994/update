@@ -29,11 +29,17 @@ button,input{font:inherit}
 .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--muted-2);flex:none}
 .preset-btn.active .dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px rgba(10,132,255,.55)}
 .preset-name{min-width:0;font-size:12px;font-weight:650;letter-spacing:.35px;line-height:1.25}
-#analogModels .preset-btn{min-height:112px;align-items:flex-start;flex-direction:column;gap:7px;padding:12px;color:var(--text);text-align:left;width:100%}
-#analogModels .model-head{display:flex;align-items:center;gap:8px;min-width:0}
-#analogModels .model-topology{font-size:9px;letter-spacing:.55px;color:var(--accent);text-transform:uppercase;font-weight:700}
-#analogModels .model-desc{font-size:10px;line-height:1.45;color:var(--muted);text-align:left}
-#analogModels .preset-name{font-size:11px}
+#analogModels{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#analogModels .preset-btn{--model-color:#8e8e93;--model-tint:rgba(142,142,147,.12);min-height:68px;align-items:center;justify-content:center;flex-direction:column;gap:7px;padding:10px 6px;color:var(--text);text-align:center;width:100%}
+#analogModels .preset-btn.model-triode{--model-color:#ff9f0a;--model-tint:rgba(255,159,10,.13)}
+#analogModels .preset-btn.model-class-a{--model-color:#30c8b4;--model-tint:rgba(48,200,180,.13)}
+#analogModels .preset-btn.model-natural{--model-color:#8e8e93;--model-tint:rgba(142,142,147,.13)}
+#analogModels .preset-btn.active{border-color:var(--model-color);background:var(--model-tint)}
+#analogModels .preset-btn.active .dot{border-color:var(--model-color);background:var(--model-color);box-shadow:0 0 10px var(--model-tint)}
+#analogModels .model-head{display:flex;align-items:center;justify-content:center;gap:7px;min-width:0}
+#analogModels .model-topology{font-size:9px;letter-spacing:.35px;color:var(--muted);text-transform:uppercase;font-weight:650}
+#analogModels .preset-name{font-size:12px}
+#legacyCharacterSection{display:none!important}
 #legacyCharacterSection.legacy-inactive{opacity:.42;filter:grayscale(.35)}
 #legacyCharacterSection.legacy-inactive input,
 #legacyCharacterSection.legacy-inactive button,
@@ -166,12 +172,12 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
   <div class="section">
     <div class="section-head">
       <span class="help-title" role="button" tabindex="0"
-        data-help="Chọn một topology analog để thay thế Generic Character. Mỗi model có đáp tuyến ghép tầng, H2/H3, đặc tính overload và thời gian hồi phục riêng. Chọn một model tại một thời điểm; đổi model được crossfade 10 ms.">Analog Device Models</span>
-      <span class="section-kicker">5 circuit topologies + v8.5.1 reference</span>
+        data-help="Chọn một trong hai mô hình màu âm: Triode hoặc Class-A. Natural tắt cả hai model và toàn bộ đường màu Character cũ. Mỗi lần chỉ có một lựa chọn; chuyển mode được crossfade 10 ms.">Analog Models</span>
+      <span class="section-kicker">2 models · Natural</span>
     </div>
     <div class="presets" id="analogModels"></div>
     <div class="profile-note">
-      Chọn một model duy nhất. Khi chọn model analog, Generic Character và HF Character V8.5.1 tự bypass để tránh cộng màu; PEQ, Stereo Spatial, Adaptive Sub Bass, HPF 30 Hz, master và limiter vẫn độc lập. Các model v9.1 là mô hình behavioral theo topology tham chiếu, không phải bản sao đo đạc của một thiết bị thương mại cụ thể.
+      <strong>Triode</strong> = ECC83 / 12AX7 common-cathode. <strong>Class-A</strong> = JFET common-source. <strong>Natural</strong> = tắt cả hai Analog Models và đường màu Legacy Character/HF. PEQ, Stereo Spatial, Adaptive Sub Bass, HPF 30 Hz, master và limiter vẫn hoạt động độc lập. Hai model vẫn là behavioral approximations, chưa phải mô phỏng đã hiệu chuẩn bằng phép đo mạch thực.
     </div>
   </div>
 
@@ -615,28 +621,16 @@ const presetNames = {
 
 const analogModelCards = [
   {
-    id:0, name:"V8.5.1 Character", topology:"Legacy reference",
-    desc:"Giữ nguyên đường Generic Character đã quen thuộc; dùng làm mốc đối chiếu."
+    id:1, key:"triode", name:"Triode", topology:"ECC83 · 12AX7",
+    desc:"Common-cathode · H2-forward"
   },
   {
-    id:1, name:"ECC83 / 12AX7", topology:"Common-cathode triode",
-    desc:"H2 trội, bất đối xứng rõ hơn, nén mềm và hồi phục chậm hơn ở mức tín hiệu lớn."
+    id:3, key:"class-a", name:"Class-A", topology:"JFET · common-source",
+    desc:"JFET transfer · H2/H3 mix"
   },
   {
-    id:2, name:"ECC82 / 12AU7", topology:"Cathode-follower buffer",
-    desc:"Cathode follower gần unity; chỉ hòa 28% harmonic core, ít màu âm, dải rộng và overload nhẹ."
-  },
-  {
-    id:3, name:"JFET Class-A", topology:"Common-source line stage",
-    desc:"H3 trội hơn; source degeneration tạo nén gain theo envelope, khác rõ triode H2-forward."
-  },
-  {
-    id:4, name:"NE5532", topology:"Feedback line stage",
-    desc:"Hồi tiếp mạnh, méo thấp ở mức thường, headroom lớn và phục hồi nhanh."
-  },
-  {
-    id:5, name:"Discrete BJT Class-A", topology:"Single-ended transistor",
-    desc:"H2/H3 cân bằng, bias/sag vừa và knee bất đối xứng chắc hơn so với triode."
+    id:0, key:"natural", name:"Natural", topology:"Color models OFF",
+    desc:"Không thêm màu analog"
   }
 ];
 
@@ -1152,7 +1146,8 @@ function renderAnalogModels(){
   analogModelCards.forEach(model => {
     const card = document.createElement("button");
     card.type = "button";
-    card.className = "preset-btn" + (model.id === active ? " active" : "");
+    card.className = "preset-btn model-" + model.key +
+      (model.id === active ? " active" : "");
     card.setAttribute("aria-pressed", model.id === active ? "true" : "false");
     card.innerHTML = `
       <span class="model-head">
@@ -1183,12 +1178,12 @@ function renderPeqMemory(){
 
 function renderLegacyCharacterMode(){
   const section = document.getElementById("legacyCharacterSection");
-  if(!section || !state) return;
-  const active = Number(state.analog_device_model ?? 0) === 0;
-  section.classList.toggle("legacy-inactive", !active);
-  section.setAttribute("aria-disabled", active ? "false" : "true");
+  if(!section) return;
+  /* The old Character UI is retained in markup for compatibility only. */
+  section.classList.add("legacy-inactive");
+  section.setAttribute("aria-disabled", "true");
   section.querySelectorAll("input,button,select").forEach(control => {
-    control.disabled = !active;
+    control.disabled = true;
   });
 }
 
@@ -1197,7 +1192,8 @@ async function selectAnalogDeviceModel(id){
     state = await api("/api/dsp/analog_model", {model:id});
     renderAll();
     await refreshCharacterV8();
-    setStatus("Analog Device Model: " + analogModelCards[id].name);
+    const selected = analogModelCards.find(model => model.id === id);
+    setStatus("Analog mode: " + (selected ? selected.name : "Natural"));
   }catch(err){
     console.error(err);
     setStatus("Không thể đổi Analog Device Model");
