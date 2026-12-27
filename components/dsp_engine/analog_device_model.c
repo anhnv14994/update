@@ -57,10 +57,11 @@ static inline float lut_lookup_transfer(
 }
 
 /*
- * Evaluate A(x) consistently with the same piecewise-linear F(x).
- * Each interval's primitive is quadratic, not linearly interpolated:
- * integral(F) = A[i] + dx * (t*F[i] + 0.5*t^2*(F[i+1]-F[i])).
- * This makes the divided-difference ADAA exact for the represented LUT curve.
+ * Evaluate A(x)=integral(F(x)-x) consistently with the piecewise-linear
+ * nonlinear residual G(x)=F(x)-x. Each interval's primitive is quadratic:
+ * A(x) = A[i] + dx * (t*G[i] + 0.5*t^2*(G[i+1]-G[i])).
+ * This makes residual-only ADAA exact for the represented LUT curve while
+ * the unity linear path remains the current input sample.
  */
 static inline float lut_lookup_antiderivative(
     const float *transfer,
