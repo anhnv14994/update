@@ -40,7 +40,6 @@ button,input{font:inherit}
 #analogModels .model-topology{font-size:9px;letter-spacing:.35px;color:var(--muted);text-transform:uppercase;font-weight:650}
 #analogModels .model-desc{font-size:9px;line-height:1.3;color:var(--muted);text-align:center}
 #analogModels .preset-name{font-size:12px}
-#legacyCharacterSection{display:none!important}
 #legacyCharacterSection.legacy-inactive{opacity:.42;filter:grayscale(.35)}
 #legacyCharacterSection.legacy-inactive input,
 #legacyCharacterSection.legacy-inactive button,
@@ -178,7 +177,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     </div>
     <div class="presets" id="analogModels"></div>
     <div class="profile-note">
-      <strong>Triode</strong> = ECC83 / 12AX7 common-cathode. <strong>Class-A</strong> = JFET common-source. <strong>Natural</strong> = tắt cả hai Analog Models và đường màu Legacy Character/HF. PEQ, Stereo Spatial, Adaptive Sub Bass, HPF 30 Hz, master và limiter vẫn hoạt động độc lập. Hai model vẫn là behavioral approximations, chưa phải mô phỏng đã hiệu chuẩn bằng phép đo mạch thực.
+      <strong>Triode</strong> = dấu ấn phi tuyến ECC83 / 12AX7. <strong>Class-A</strong> = dấu ấn JFET common-source. <strong>Natural</strong> = chỉ tắt hai Analog Models. Character V8.5.1 và PEQ vẫn xử lý bình thường theo thiết lập riêng; Spatial, Adaptive Sub Bass, HPF, master và limiter cũng độc lập. Hai model hiện vẫn là behavioral approximations, chưa hiệu chuẩn bằng phép đo mạch thực.
     </div>
   </div>
 
@@ -208,14 +207,14 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 
   <div class="section" id="legacyCharacterSection">
 
-    <div class="peq-title">Legacy Analog Character <span style="font-size:12px;opacity:.65;">V8.5.1 reference</span></div>
+    <div class="peq-title">Analog Character <span style="font-size:12px;opacity:.65;">V8.5.1 engine</span></div>
 
     <div class="profile-note">
-      Đường xử lý Generic Character gốc của v8.5.1: hai stage 80–450 Hz và 250 Hz–1.4 kHz, H2/H3 cố định 4×. Chỉ hoạt động khi chọn model <strong>V8.5.1 Character Reference</strong>. Khi chọn ECC83, ECC82, JFET, NE5532 hoặc BJT, toàn bộ khối Generic Character/HF Character được bypass để không chồng màu.
+      Character tiếp tục đảm nhiệm màu âm tổng thể: body, vocal, harmonic interaction và dynamic saturation. Triode/Class-A chỉ bổ sung dấu ấn phi tuyến riêng của topology; Natural tắt riêng lớp dấu ấn này. Các điều khiển Character/HF bên dưới không bị reset khi đổi Analog Model.
     </div>
 
     <div class="section-head">
-      <span class="help-title" role="button" tabindex="0" data-help="Nearfield profile ưu tiên nghe gần và volume AirPlay thấp: body/vocal đầy vừa đủ, center ổn định. Room profile dành cho volume lớn hơn: giảm gia cường harmonic và giữ độ sạch. Hai profile chỉ có hiệu lực khi chọn V8.5.1 Character Reference.">Legacy Character Profile</span>
+      <span class="help-title" role="button" tabindex="0" data-help="Nearfield và Room là hai cấu hình riêng của Character engine. Chúng tiếp tục hoạt động độc lập với Triode/Class-A/Natural.">Character Profile</span>
       <span class="section-kicker">Nearfield · Room</span>
     </div>
     <div class="presets" id="characterProfiles">
@@ -1180,11 +1179,11 @@ function renderPeqMemory(){
 function renderLegacyCharacterMode(){
   const section = document.getElementById("legacyCharacterSection");
   if(!section) return;
-  /* The old Character UI is retained in markup for compatibility only. */
-  section.classList.add("legacy-inactive");
-  section.setAttribute("aria-disabled", "true");
+  /* Character is a first-class independent stage in all Analog Device modes. */
+  section.classList.remove("legacy-inactive");
+  section.removeAttribute("aria-disabled");
   section.querySelectorAll("input,button,select").forEach(control => {
-    control.disabled = true;
+    control.disabled = false;
   });
 }
 
