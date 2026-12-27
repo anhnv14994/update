@@ -6,11 +6,12 @@
  *   grid leak 1 MOhm, input/output coupling 10 nF,
  *   following-stage load 680 kOhm.
  *
- * Offline Koren/load-line solving creates a 2D current LUT indexed by
- * instantaneous grid voltage and cathode-capacitor state. Runtime models
- * input/output coupling and cathode memory with explicit one-pole RC states.
+ * Offline Koren/load-line solving creates 2D current and residual-
+ * antiderivative tables indexed by grid voltage and cathode state. Runtime
+ * models input/output coupling and cathode memory with explicit one-pole RC
+ * states. First-order ADAA is applied to the nonlinear residual at the
+ * current cathode state (quasi-static state freeze over one sample).
  *
- * The nonlinear core is evaluated at 2x using linear input interpolation.
  * No per-sample circuit iteration, allocation, lock, NVS, logging, pow/exp/
  * sqrt or RMS-envelope imitation is performed in the audio task.
  */
@@ -25,9 +26,9 @@
 
 typedef struct {
     float cathode_voltage;
-    float previous_input;
     float input_hp_previous_input;
     float input_hp_previous_output;
+    float previous_grid_voltage;
     float previous_stage_output;
     float output_hp_previous_output;
     bool initialized;
@@ -53,8 +54,10 @@ static inline float clamp_triode(float value, float low, float high)
     return value;
 }
 
-static inline float triode_current_lookup(float grid_voltage,
-                                          float cathode_voltage)
+static inline float triode_lookup_2d(
+    const float table[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS],
+    float grid_voltage,
+    float cathode_voltage)
 {
     grid_voltage = clamp_triode(
         grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
@@ -87,18 +90,18 @@ static inline float triode_current_lookup(float grid_voltage,
         cathode_fraction = cathode_position - (float)cathode_index;
     }
 
-    const float *row0 = s_triode_current_lut[cathode_index];
-    const float *row1 = s_triode_current_lut[cathode_index + 1U];
+    const float *row0 = table[cathode_index];
+    const float *row1 = table[cathode_index + 1U];
 
-    const float current_row0 =
+    const float value_row0 =
         row0[grid_index] +
         grid_fraction * (row0[grid_index + 1U] - row0[grid_index]);
-    const float current_row1 =
+    const float value_row1 =
         row1[grid_index] +
         grid_fraction * (row1[grid_index + 1U] - row1[grid_index]);
 
-    return current_row0 +
-        cathode_fraction * (current_row1 - current_row0);
+    return value_row0 +
+        cathode_fraction * (value_row1 - value_row0);
 }
 
 static inline void triode_channel_reset(triode_channel_state_t *state,
@@ -106,7 +109,6 @@ static inline void triode_channel_reset(triode_channel_state_t *state,
 {
     memset(state, 0, sizeof(*state));
     state->cathode_voltage = TRIODE_VKQ_V;
-    state->previous_input = current_input;
     state->input_hp_previous_input = current_input;
     state->initialized = true;
 }
@@ -121,60 +123,71 @@ static inline float triode_process_sample(unsigned channel, float input)
     if (!state->initialized)
         triode_channel_reset(state, input);
 
-    const float midpoint_input =
-        0.5f * (state->previous_input + input);
-    float stage_output = 0.0f;
+    /* Philips 10 nF input coupling capacitor + 1 MOhm grid leak. */
+    const float input_hp =
+        TRIODE_INPUT_HPF_ALPHA *
+        (state->input_hp_previous_output +
+         input - state->input_hp_previous_input);
+    state->input_hp_previous_input = input;
+    state->input_hp_previous_output = input_hp;
 
-    for (unsigned sub = 0; sub < TRIODE_OVERSAMPLE; ++sub) {
-        const float source_sample =
-            (sub == 0U) ? midpoint_input : input;
+    float grid_voltage =
+        TRIODE_INPUT_VOLTS_PER_FS * input_hp;
+    grid_voltage = clamp_triode(
+        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
 
-        /* Philips 10 nF input coupling capacitor + 1 MOhm grid leak. */
-        const float input_hp =
-            TRIODE_INPUT_HPF_ALPHA_2X *
-            (state->input_hp_previous_output +
-             source_sample - state->input_hp_previous_input);
-        state->input_hp_previous_input = source_sample;
-        state->input_hp_previous_output = input_hp;
+    const float cathode_voltage = clamp_triode(
+        state->cathode_voltage,
+        TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
-        const float grid_voltage =
-            TRIODE_INPUT_VOLTS_PER_FS * input_hp;
+    const float plate_current = triode_lookup_2d(
+        s_triode_current_lut, grid_voltage, cathode_voltage);
+    const float instantaneous_transfer =
+        (plate_current - TRIODE_IQ_A) /
+        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
 
-        const float cathode_voltage = clamp_triode(
-            state->cathode_voltage,
-            TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+    /*
+     * Quasi-static first-order ADAA:
+     * freeze the slow cathode state over this input interval and integrate
+     * only G(vg,Vk)=F(vg,Vk)-vg/VFS. The unity linear path remains direct.
+     */
+    const float delta_grid =
+        grid_voltage - state->previous_grid_voltage;
+    float stage_output;
 
-        const float plate_current =
-            triode_current_lookup(grid_voltage, cathode_voltage);
-
-        /*
-         * Common-cathode inversion is polarity-corrected for the DSP chain.
-         * Normalize the high-frequency small-signal slope to unity.
-         */
-        stage_output =
-            (plate_current - TRIODE_IQ_A) /
-            (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
-
-        /* Cathode current charges/discharges the 50 uF bypass capacitor. */
-        state->cathode_voltage =
-            TRIODE_CATHODE_LPF_ALPHA_2X * cathode_voltage +
-            (1.0f - TRIODE_CATHODE_LPF_ALPHA_2X) *
-                (TRIODE_CATHODE_RESISTOR_OHM * plate_current);
-        state->cathode_voltage = clamp_triode(
-            state->cathode_voltage,
-            TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
-
-        /* 10 nF output coupling capacitor driving the 680 kOhm next stage. */
-        const float output_hp =
-            TRIODE_OUTPUT_HPF_ALPHA_2X *
-            (state->output_hp_previous_output +
-             stage_output - state->previous_stage_output);
-        state->previous_stage_output = stage_output;
-        state->output_hp_previous_output = output_hp;
+    if (fabsf(delta_grid) < TRIODE_ADAA_EPSILON_V) {
+        stage_output = instantaneous_transfer;
+    } else {
+        const float area_now = triode_lookup_2d(
+            s_triode_antiderivative_lut,
+            grid_voltage, cathode_voltage);
+        const float area_previous = triode_lookup_2d(
+            s_triode_antiderivative_lut,
+            state->previous_grid_voltage, cathode_voltage);
+        const float nonlinear_residual =
+            (area_now - area_previous) / delta_grid;
+        stage_output = input_hp + nonlinear_residual;
     }
+    state->previous_grid_voltage = grid_voltage;
 
-    state->previous_input = input;
-    return state->output_hp_previous_output;
+    /* Cathode current charges/discharges the 50 uF bypass capacitor. */
+    state->cathode_voltage =
+        TRIODE_CATHODE_LPF_ALPHA * cathode_voltage +
+        (1.0f - TRIODE_CATHODE_LPF_ALPHA) *
+            (TRIODE_CATHODE_RESISTOR_OHM * plate_current);
+    state->cathode_voltage = clamp_triode(
+        state->cathode_voltage,
+        TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+
+    /* 10 nF output coupling capacitor driving the 680 kOhm next stage. */
+    const float output_hp =
+        TRIODE_OUTPUT_HPF_ALPHA *
+        (state->output_hp_previous_output +
+         stage_output - state->previous_stage_output);
+    state->previous_stage_output = stage_output;
+    state->output_hp_previous_output = output_hp;
+
+    return output_hp;
 }
 
 static inline float process_device_sample(dsp_analog_device_model_t model,
