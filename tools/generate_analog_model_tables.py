@@ -82,7 +82,7 @@ def solve_triode_current(v_grid: float) -> float:
 JFET = {
     "idss": 0.003, "vp": -3.06, "lambda": 0.015, "lambda_reference_vds": 15.0,
     "vdd": 15.0, "idq": 0.0015, "rd": 5_000.0,
-    "volts_per_full_scale": 0.75,
+    "volts_per_full_scale": 0.50,
 }
 
 
@@ -204,6 +204,19 @@ def main() -> None:
     ) / (2.0 * SLOPE_DELTA_V)
     jfet_vdq = JFET["vdd"] - jfet_iq * JFET["rd"]
 
+    # Keep the gate junction reverse-biased across the full generated LUT.
+    jfet_endpoint_current = solve_jfet_current(
+        X_MAX * JFET["volts_per_full_scale"]
+    )
+    jfet_endpoint_vgs = (
+        X_MAX * JFET["volts_per_full_scale"]
+        - jfet_endpoint_current * JFET["rs"]
+    )
+    if jfet_endpoint_vgs > -0.10:
+        raise RuntimeError(
+            f"JFET LUT endpoint leaves reverse-bias region: VGS={jfet_endpoint_vgs:.3f} V"
+        )
+
     triode_f, triode_a = make_transfer_table(
         solve_triode_current, triode_iq, triode_gm,
         TRIODE["volts_per_full_scale"]
@@ -246,7 +259,8 @@ def main() -> None:
         f"VDQ={jfet_vdq:.3f} V, "
         f"RS={JFET['rs']:.3f} ohm, "
         f"VDSQ={JFET['vdd'] - jfet_iq * (JFET['rd'] + JFET['rs']):.3f} V, "
-        f"gm={jfet_gm * 1e3:.6f} mA/V"
+        f"gm={jfet_gm * 1e3:.6f} mA/V, "
+        f"VGS at +LUT endpoint={jfet_endpoint_vgs:.3f} V"
     )
     print(
         "Grid: "
