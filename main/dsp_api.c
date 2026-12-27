@@ -59,7 +59,7 @@ static esp_err_t load_analog_device_model(void)
     }
     if (err != ESP_OK) {
         (void)dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_LEGACY_CHARACTER);
+            DSP_ANALOG_DEVICE_NATURAL);
         return err;
     }
 
@@ -71,7 +71,7 @@ static esp_err_t load_analog_device_model(void)
 
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_LEGACY_CHARACTER);
+            DSP_ANALOG_DEVICE_NATURAL);
     }
     if (err != ESP_OK || length != sizeof(blob) ||
         blob.magic != DSP_ANALOG_MODEL_MAGIC ||
