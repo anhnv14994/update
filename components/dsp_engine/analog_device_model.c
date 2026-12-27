@@ -31,10 +31,26 @@ typedef struct {
     float previous_grid_voltage;
     float previous_stage_output;
     float output_hp_previous_output;
+    float previous_grid_current;
     bool initialized;
 } triode_channel_state_t;
 
+typedef struct {
+    float low_180_hz;
+    float low_3200_hz;
+    float band_envelope[3];
+    float previous_band_envelope[3];
+    float spectral_flux;
+    float fast_energy;
+    float slow_energy;
+    float peak_hold;
+    float transient_gate;
+    float program_density;
+    float program_drive;
+} program_adaptive_state_t;
+
 static triode_channel_state_t s_triode_state[2];
+static program_adaptive_state_t s_program_state;
 
 static dsp_analog_device_model_t s_active_model =
     DSP_ANALOG_DEVICE_NATURAL;
@@ -52,6 +68,93 @@ static inline float clamp_triode(float value, float low, float high)
     if (value > high)
         return high;
     return value;
+}
+
+/*
+ * Linked-stereo Program-Adaptive Drive.
+ * Slow path: programme occupancy and 3-band positive spectral flux (~0.8 s).
+ * Fast path: peak-hold transient guard. Gain is only reduced, never boosted.
+ * The gain returned here uses the previous detector state, preserving the
+ * first edge of a kick/snare transient.
+ */
+static inline void program_adaptive_reset(void)
+{
+    memset(&s_program_state, 0, sizeof(s_program_state));
+    s_program_state.program_drive = 1.0f;
+}
+
+static inline float program_adaptive_drive_update(float left, float right)
+{
+    program_adaptive_state_t *state = &s_program_state;
+    const float applied_drive = clamp_triode(
+        state->program_drive * (1.0f - 0.12f * state->transient_gate),
+        0.78f, 1.0f);
+
+    if (!isfinite(left)) left = 0.0f;
+    if (!isfinite(right)) right = 0.0f;
+
+    const float mono = 0.5f * (left + right);
+    const float energy = 0.5f * (left * left + right * right);
+    const float peak = fmaxf(fabsf(left), fabsf(right));
+
+    state->low_180_hz += 0.02531960f * (mono - state->low_180_hz);
+    state->low_3200_hz += 0.36613719f * (mono - state->low_3200_hz);
+    const float bands[3] = {
+        state->low_180_hz,
+        state->low_3200_hz - state->low_180_hz,
+        mono - state->low_3200_hz
+    };
+
+    float positive_flux = 0.0f;
+    float band_energy = 0.0f;
+    for (unsigned band = 0; band < 3U; ++band) {
+        const float magnitude = fabsf(bands[band]);
+        const float alpha = magnitude > state->band_envelope[band]
+            ? 0.00226500f : 0.00045341f;
+        state->band_envelope[band] +=
+            alpha * (magnitude - state->band_envelope[band]);
+        const float increase =
+            state->band_envelope[band] - state->previous_band_envelope[band];
+        if (increase > 0.0f) positive_flux += increase;
+        state->previous_band_envelope[band] =
+            state->band_envelope[band];
+        band_energy += state->band_envelope[band];
+    }
+
+    const float flux_raw = clamp_triode(
+        positive_flux * 441.0f / (band_energy + 0.015f), 0.0f, 1.0f);
+    state->spectral_flux +=
+        0.00004535045f * (flux_raw - state->spectral_flux);
+
+    state->fast_energy += 0.00018894662f *
+        (energy - state->fast_energy);
+    state->slow_energy += 0.00002267548f *
+        (energy - state->slow_energy);
+
+    state->peak_hold = peak > state->peak_hold
+        ? peak : state->peak_hold * 0.99949622f;
+    const float crest_power_ratio = state->peak_hold * state->peak_hold /
+        (state->fast_energy + 0.0001f);
+    const float transient_raw = clamp_triode(
+        (crest_power_ratio - 5.0f) * 0.12f, 0.0f, 1.0f);
+    const float transient_release = state->transient_gate * 0.99901458f;
+    state->transient_gate = transient_raw > transient_release
+        ? transient_raw : transient_release;
+
+    const float occupancy = clamp_triode(
+        (state->fast_energy / (state->slow_energy + 0.0001f) - 0.35f) *
+            1.25f, 0.0f, 1.0f);
+    const float density_target = clamp_triode(
+        0.25f * occupancy + 0.75f * state->spectral_flux, 0.0f, 1.0f);
+    state->program_density +=
+        0.00002834427f * (density_target - state->program_density);
+
+    const float drive_target = 1.0f - 0.06f * state->program_density;
+    const float drive_alpha = drive_target < state->program_drive
+        ? 0.00008000f : 0.00002000f;
+    state->program_drive +=
+        drive_alpha * (drive_target - state->program_drive);
+    return applied_drive;
 }
 
 static inline float triode_lookup_2d(
@@ -188,48 +291,59 @@ static inline void triode_channel_reset(triode_channel_state_t *state,
     state->initialized = true;
 }
 
-static inline float triode_process_sample(unsigned channel, float input)
+static inline float triode_process_sample(unsigned channel,
+                                          float input,
+                                          float drive_gain)
 {
     triode_channel_state_t *state = &s_triode_state[channel];
+    if (!isfinite(input)) input = 0.0f;
+    drive_gain = clamp_triode(drive_gain, 0.78f, 1.0f);
 
-    if (!isfinite(input))
-        input = 0.0f;
-
+    const float driven_input = input * drive_gain;
     if (!state->initialized)
-        triode_channel_reset(state, input);
+        triode_channel_reset(state, driven_input);
 
-    /* Philips 10 nF input coupling capacitor + 1 MOhm grid leak. */
+    /* Previous-sample grid current charges the 10 nF input coupling cap. */
+    const float grid_charge =
+        state->previous_grid_current *
+        TRIODE_GRID_CHARGE_GAIN_V_PER_A /
+        TRIODE_INPUT_VOLTS_PER_FS;
     const float input_hp =
         TRIODE_INPUT_HPF_ALPHA *
         (state->input_hp_previous_output +
-         input - state->input_hp_previous_input);
-    state->input_hp_previous_input = input;
+         driven_input - state->input_hp_previous_input - grid_charge);
+    state->input_hp_previous_input = driven_input;
     state->input_hp_previous_output = input_hp;
-
-    float grid_voltage =
-        TRIODE_INPUT_VOLTS_PER_FS * input_hp;
-    grid_voltage = clamp_triode(
-        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
 
     const float cathode_voltage = clamp_triode(
         state->cathode_voltage,
         TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
+    /* One bounded source-resistance correction; no iterative circuit solve. */
+    float grid_voltage =
+        TRIODE_INPUT_VOLTS_PER_FS * input_hp;
+    const float initial_grid_current = triode_lookup_2d(
+        s_triode_grid_current_lut, grid_voltage, cathode_voltage);
+    grid_voltage -= TRIODE_SOURCE_IMPEDANCE_OHM * initial_grid_current;
+    grid_voltage = clamp_triode(
+        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
+
+    const float grid_current = triode_lookup_2d(
+        s_triode_grid_current_lut, grid_voltage, cathode_voltage);
     const float plate_current = triode_lookup_2d(
         s_triode_current_lut, grid_voltage, cathode_voltage);
+    state->previous_grid_current = grid_current;
+
     const float instantaneous_transfer =
         (plate_current - TRIODE_IQ_A) /
         (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+    const float linear_input =
+        grid_voltage / TRIODE_INPUT_VOLTS_PER_FS;
 
-    /*
-     * Quasi-static first-order ADAA:
-     * freeze the slow cathode state over this input interval and integrate
-     * only G(vg,Vk)=F(vg,Vk)-vg/VFS. The unity linear path remains direct.
-     */
+    /* Residual-only ADAA; cathode state is frozen over this sample interval. */
     const float delta_grid =
         grid_voltage - state->previous_grid_voltage;
     float stage_output;
-
     if (fabsf(delta_grid) < TRIODE_ADAA_EPSILON_V) {
         stage_output = instantaneous_transfer;
     } else {
@@ -237,44 +351,47 @@ static inline float triode_process_sample(unsigned channel, float input)
             grid_voltage, cathode_voltage);
         const float area_previous = triode_antiderivative_lookup(
             state->previous_grid_voltage, cathode_voltage);
-        const float nonlinear_residual =
+        stage_output = linear_input +
             (area_now - area_previous) / delta_grid;
-        stage_output = input_hp + nonlinear_residual;
     }
     state->previous_grid_voltage = grid_voltage;
 
-    /* Cathode current charges/discharges the 50 uF bypass capacitor. */
+    /* Cathode current is Ik = Ia + Ig, not plate current alone. */
     state->cathode_voltage =
         TRIODE_CATHODE_LPF_ALPHA * cathode_voltage +
         (1.0f - TRIODE_CATHODE_LPF_ALPHA) *
-            (TRIODE_CATHODE_RESISTOR_OHM * plate_current);
+            (TRIODE_CATHODE_RESISTOR_OHM *
+             (plate_current + grid_current));
     state->cathode_voltage = clamp_triode(
         state->cathode_voltage,
         TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
-    /* 10 nF output coupling capacitor driving the 680 kOhm next stage. */
+    /* Preserve unity small-signal level while changing nonlinear drive. */
+    stage_output *= 1.0f / drive_gain;
+
     const float output_hp =
         TRIODE_OUTPUT_HPF_ALPHA *
         (state->output_hp_previous_output +
          stage_output - state->previous_stage_output);
     state->previous_stage_output = stage_output;
     state->output_hp_previous_output = output_hp;
-
     return output_hp;
 }
 
 static inline float process_device_sample(dsp_analog_device_model_t model,
                                            unsigned channel,
-                                           float input)
+                                           float input,
+                                           float drive_gain)
 {
     if (model == DSP_ANALOG_DEVICE_ECC83_TRIODE)
-        return triode_process_sample(channel, input);
+        return triode_process_sample(channel, input, drive_gain);
     return input;
 }
 
 void analog_device_model_reset(void)
 {
     memset(s_triode_state, 0, sizeof(s_triode_state));
+    program_adaptive_reset();
     s_previous_model = s_active_model;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 }
@@ -282,6 +399,7 @@ void analog_device_model_reset(void)
 void analog_device_model_init(void)
 {
     memset(s_triode_state, 0, sizeof(s_triode_state));
+    program_adaptive_reset();
     s_active_model = DSP_ANALOG_DEVICE_NATURAL;
     s_previous_model = DSP_ANALOG_DEVICE_NATURAL;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
@@ -304,6 +422,9 @@ void analog_device_model_process_frame(
         model = DSP_ANALOG_DEVICE_NATURAL;
     }
 
+    const float drive_gain = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
+        ? program_adaptive_drive_update(*left, *right) : 1.0f;
+
     if (model != s_active_model) {
         s_previous_model = s_active_model;
         s_active_model = model;
@@ -313,15 +434,15 @@ void analog_device_model_process_frame(
     }
 
     if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
-        *left = process_device_sample(model, 0U, *left);
-        *right = process_device_sample(model, 1U, *right);
+        *left = process_device_sample(model, 0U, *left, drive_gain);
+        *right = process_device_sample(model, 1U, *right, drive_gain);
         return;
     }
 
     const float old_left =
-        process_device_sample(s_previous_model, 0U, *left);
+        process_device_sample(s_previous_model, 0U, *left, drive_gain);
     const float old_right =
-        process_device_sample(s_previous_model, 1U, *right);
+        process_device_sample(s_previous_model, 1U, *right, drive_gain);
     const float new_left =
         process_device_sample(s_active_model, 0U, *left);
     const float new_right =
