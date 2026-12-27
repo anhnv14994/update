@@ -24,6 +24,7 @@
 #include <string.h>
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
+#define TRIODE_GRID_CURRENT_CUTOFF_V (-0.60f)
 
 typedef struct {
     float cathode_voltage;
@@ -408,7 +409,7 @@ static inline float triode_process_sample(unsigned channel,
     float grid_voltage =
         TRIODE_INPUT_VOLTS_PER_FS * input_hp;
     float grid_current;
-    if ((grid_voltage - cathode_voltage) <= -0.60f) {
+    if ((grid_voltage - cathode_voltage) <= TRIODE_GRID_CURRENT_CUTOFF_V) {
         grid_current = TRIODE_GRID_CURRENT_I0_A;
     } else {
         const float initial_grid_current = triode_lookup_2d(
