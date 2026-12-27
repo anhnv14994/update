@@ -32,14 +32,13 @@ static TaskHandle_t s_character_profile_save_task = NULL;
 #define DSP_CHARACTER_DENSITY_VERSION 1U
 
 #define DSP_ANALOG_MODEL_MAGIC   0x41444D31U /* "ADM1" */
-#define DSP_ANALOG_MODEL_VERSION 2U
+#define DSP_ANALOG_MODEL_VERSION 3U
 #define DSP_ANALOG_MODEL_KEY     "analog_model"
 
 static bool analog_model_id_supported(int model)
 {
     return model == DSP_ANALOG_DEVICE_NATURAL ||
-           model == DSP_ANALOG_DEVICE_ECC83_TRIODE ||
-           model == DSP_ANALOG_DEVICE_JFET_CLASS_A;
+           model == DSP_ANALOG_DEVICE_ECC83_TRIODE;
 }
 
 typedef struct {
@@ -81,15 +80,14 @@ static esp_err_t load_analog_device_model(void)
     }
 
     /*
-     * v1 stored IDs 0..5. Preserve the two selected models (1 and 3);
-     * migrate the old Character default and retired 2/4/5 profiles to Natural.
-     * v2 accepts only the three current modes.
+     * v1/v2 may contain the retired JFET Class-A ID 3.
+     * Preserve only Triode (ID 1); map every retired/unknown profile to Natural.
+     * v3 accepts only Natural (0) and Triode (1).
      */
     int selected_model = DSP_ANALOG_DEVICE_NATURAL;
-    if (blob.version == 1U) {
-        if (blob.model == DSP_ANALOG_DEVICE_ECC83_TRIODE ||
-            blob.model == DSP_ANALOG_DEVICE_JFET_CLASS_A) {
-            selected_model = blob.model;
+    if (blob.version == 1U || blob.version == 2U) {
+        if (blob.model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
+            selected_model = DSP_ANALOG_DEVICE_ECC83_TRIODE;
         }
     } else if (blob.version == DSP_ANALOG_MODEL_VERSION &&
                analog_model_id_supported(blob.model)) {
