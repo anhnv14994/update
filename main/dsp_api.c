@@ -2294,8 +2294,10 @@ static esp_err_t api_analog_device_diag_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    cJSON_AddBoolToObject(root, "triode_selected",
-                          telemetry.triode_selected);
+    cJSON_AddBoolToObject(
+        root, "triode_selected",
+        dsp_engine_get_analog_device_model() ==
+            DSP_ANALOG_DEVICE_ECC83_TRIODE);
     cJSON_AddNumberToObject(root, "density_pct",
                             (double)telemetry.program_density * 100.0);
     cJSON_AddNumberToObject(root, "transient_pct",
