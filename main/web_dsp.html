@@ -1242,9 +1242,12 @@ async function refreshAnalogAdaptiveTelemetry(){
     const drive = safePct(diag.drive_pct);
     const values = document.getElementById("analogAdaptiveValues");
     if(values){
+      const avgCycles = Math.max(0, Number(diag.cycles_avg_per_frame) || 0);
+      const maxCycles = Math.max(0, Number(diag.cycles_max_per_frame) || 0);
       values.textContent =
         "Density " + density.toFixed(0) + "% · Transient " +
-        transient.toFixed(0) + "% · Drive " + drive.toFixed(1) + "%";
+        transient.toFixed(0) + "% · Drive " + drive.toFixed(1) +
+        "% · CPU " + avgCycles + "/" + maxCycles + " cyc/frame";
     }
   }catch(err){
     console.debug("Analog adaptive telemetry unavailable", err);
