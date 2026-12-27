@@ -306,8 +306,9 @@ def main() -> None:
     OUTPUT.write_text("\n".join(header), encoding="utf-8")
 
     print(
-        f"Generated {OUTPUT} ({len(current_table)} current and "
-        "antiderivative samples)"
+        f"Generated {OUTPUT} ({len(current_table)} plate-current, "
+        f"{len(grid_current_table)} grid-current and "
+        f"{len(antiderivative_table)} antiderivative samples)"
     )
     print(
         f"ECC83 Q: Ia={iq * 1e3:.6f} mA, "
