@@ -586,31 +586,28 @@ void analog_device_model_process_frame(
             model, 0U, *left, drive_gain, drive_makeup);
         *right = process_device_sample(
             model, 1U, *right, drive_gain, drive_makeup);
-        goto profile_done;
+    } else {
+        const float old_left = process_device_sample(
+            s_previous_model, 0U, *left, drive_gain, drive_makeup);
+        const float old_right = process_device_sample(
+            s_previous_model, 1U, *right, drive_gain, drive_makeup);
+        const float new_left = process_device_sample(
+            s_active_model, 0U, *left, drive_gain, drive_makeup);
+        const float new_right = process_device_sample(
+            s_active_model, 1U, *right, drive_gain, drive_makeup);
+
+        const float mix = (float)(s_fade_remaining + 1U) /
+            (float)ANALOG_MODEL_SWITCH_FADE_SAMPLES;
+
+        *left = old_left + (new_left - old_left) * mix;
+        *right = old_right + (new_right - old_right) * mix;
+
+        ++s_fade_remaining;
+        if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
+            s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
+            s_previous_model = s_active_model;
+        }
     }
-
-    const float old_left = process_device_sample(
-        s_previous_model, 0U, *left, drive_gain, drive_makeup);
-    const float old_right = process_device_sample(
-        s_previous_model, 1U, *right, drive_gain, drive_makeup);
-    const float new_left = process_device_sample(
-        s_active_model, 0U, *left, drive_gain, drive_makeup);
-    const float new_right = process_device_sample(
-        s_active_model, 1U, *right, drive_gain, drive_makeup);
-
-    const float mix = (float)(s_fade_remaining + 1U) /
-        (float)ANALOG_MODEL_SWITCH_FADE_SAMPLES;
-
-    *left = old_left + (new_left - old_left) * mix;
-    *right = old_right + (new_right - old_right) * mix;
-
-    ++s_fade_remaining;
-    if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
-        s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
-        s_previous_model = s_active_model;
-    }
-
-profile_done:
     {
         const uint32_t elapsed_cycles =
             esp_cpu_get_cycle_count() - profile_start_cycles;
