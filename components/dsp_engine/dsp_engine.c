@@ -347,7 +347,7 @@ static _Atomic bool s_character_hf_b_enabled = false;
 static _Atomic uint32_t s_character_hf_a_strength_pct = 0;
 static _Atomic uint32_t s_character_hf_b_strength_pct = 0;
 static _Atomic bool s_character_hf_v2_soft_decision = true;
-static _Atomic bool s_character_hf_v2_stereo_link = false;
+static _Atomic bool s_character_hf_v2_stereo_link = true;
 static _Atomic bool s_character_hf_v2_spectral_flux = false;
 
 /* AirPlay volume is kept out of the PCM16 path until final output quantization. */
