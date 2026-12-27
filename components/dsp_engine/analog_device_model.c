@@ -386,29 +386,40 @@ static inline float triode_process_sample(unsigned channel,
         TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
     /*
-     * One bounded source-resistance correction; no iterative circuit solve.
-     * In deep grid cut-off (Vgk <= -0.60 V), the fitted grid-current curve is
-     * within 12.4 nA of its I0 floor. Use that floor directly and skip both
-     * grid-current LUT reads. Near/inside conduction, retain the full lookup
-     * and source-loading correction.
+     * Compute the cathode axis once and reuse it for all current and ADAA
+     * lookups in this sample. This eliminates repeated 2D coordinate work.
      */
+    const triode_lut_axis_t cathode_axis =
+        triode_cathode_axis(cathode_voltage);
     float grid_voltage =
         TRIODE_INPUT_VOLTS_PER_FS * input_hp;
+    grid_voltage = clamp_triode(
+        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
+
+    triode_lut_axis_t grid_axis = triode_grid_axis(grid_voltage);
     float grid_current;
+
+    /*
+     * In deep grid cut-off (Vgk <= -0.60 V), use the fitted I0 floor and skip
+     * grid-current table reads. Near/inside conduction, retain the full
+     * source-loading correction and LUT path.
+     */
     if ((grid_voltage - cathode_voltage) <= TRIODE_GRID_CURRENT_CUTOFF_V) {
         grid_current = TRIODE_GRID_CURRENT_I0_A;
     } else {
-        const float initial_grid_current = triode_lookup_2d(
-            s_triode_grid_current_lut, grid_voltage, cathode_voltage);
-        grid_voltage -=
-            TRIODE_SOURCE_IMPEDANCE_OHM * initial_grid_current;
+        const float initial_grid_current = triode_lookup_2d_at(
+            s_triode_grid_current_lut, grid_axis, cathode_axis);
         grid_voltage = clamp_triode(
-            grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
-        grid_current = triode_lookup_2d(
-            s_triode_grid_current_lut, grid_voltage, cathode_voltage);
+            grid_voltage -
+                TRIODE_SOURCE_IMPEDANCE_OHM * initial_grid_current,
+            TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
+        grid_axis = triode_grid_axis(grid_voltage);
+        grid_current = triode_lookup_2d_at(
+            s_triode_grid_current_lut, grid_axis, cathode_axis);
     }
-    const float plate_current = triode_lookup_2d(
-        s_triode_current_lut, grid_voltage, cathode_voltage);
+
+    const float plate_current = triode_lookup_2d_at(
+        s_triode_current_lut, grid_axis, cathode_axis);
     state->previous_grid_current = grid_current;
 
     const float instantaneous_transfer =
@@ -417,19 +428,19 @@ static inline float triode_process_sample(unsigned channel,
     const float linear_input =
         grid_voltage / TRIODE_INPUT_VOLTS_PER_FS;
 
-    /* Residual-only ADAA; cathode state is frozen over this sample interval. */
+    /* Residual-only ADAA with shared cathode coordinates and row pointers. */
     const float delta_grid =
         grid_voltage - state->previous_grid_voltage;
     float stage_output;
     if (fabsf(delta_grid) < TRIODE_ADAA_EPSILON_V) {
         stage_output = instantaneous_transfer;
     } else {
-        const float area_now = triode_antiderivative_lookup(
-            grid_voltage, cathode_voltage);
-        const float area_previous = triode_antiderivative_lookup(
-            state->previous_grid_voltage, cathode_voltage);
-        stage_output = linear_input +
-            (area_now - area_previous) / delta_grid;
+        const triode_lut_axis_t previous_grid_axis =
+            triode_grid_axis(state->previous_grid_voltage);
+        const float residual_area_delta =
+            triode_antiderivative_difference(
+                grid_axis, previous_grid_axis, cathode_axis);
+        stage_output = linear_input + residual_area_delta / delta_grid;
     }
     state->previous_grid_voltage = grid_voltage;
 
