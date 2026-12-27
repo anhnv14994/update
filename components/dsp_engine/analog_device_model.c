@@ -19,11 +19,13 @@
 #include "analog_device_model.h"
 #include "analog_device_model_tables.h"
 
+#include <esp_cpu.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
+#define ANALOG_MODEL_PROFILE_WINDOW_FRAMES 4410U
 #define TRIODE_GRID_CURRENT_CUTOFF_V (-0.60f)
 
 typedef struct {
@@ -68,6 +70,12 @@ static bool s_initialized;
 static _Atomic uint32_t s_telemetry_density_bits = 0U;
 static _Atomic uint32_t s_telemetry_transient_bits = 0U;
 static _Atomic uint32_t s_telemetry_drive_bits = 0x3f800000U;
+static _Atomic uint32_t s_telemetry_cycles_avg = 0U;
+static _Atomic uint32_t s_telemetry_cycles_max = 0U;
+
+static uint32_t s_profile_total_cycles;
+static uint32_t s_profile_max_cycles;
+static uint32_t s_profile_frames;
 
 _Static_assert(sizeof(float) == sizeof(uint32_t),
                "adaptive telemetry expects 32-bit float");
@@ -536,6 +544,10 @@ void analog_device_model_get_telemetry(
         &s_telemetry_transient_bits, memory_order_relaxed));
     telemetry->drive_gain = bits_to_float(atomic_load_explicit(
         &s_telemetry_drive_bits, memory_order_relaxed));
+    telemetry->cycles_avg_per_frame = atomic_load_explicit(
+        &s_telemetry_cycles_avg, memory_order_relaxed);
+    telemetry->cycles_max_per_frame = atomic_load_explicit(
+        &s_telemetry_cycles_max, memory_order_relaxed);
 }
 
 void analog_device_model_process_frame(
@@ -548,6 +560,8 @@ void analog_device_model_process_frame(
 
     if (!s_initialized)
         analog_device_model_init();
+
+    const uint32_t profile_start_cycles = esp_cpu_get_cycle_count();
 
     if (model != DSP_ANALOG_DEVICE_NATURAL &&
         model != DSP_ANALOG_DEVICE_ECC83_TRIODE) {
@@ -572,7 +586,7 @@ void analog_device_model_process_frame(
             model, 0U, *left, drive_gain, drive_makeup);
         *right = process_device_sample(
             model, 1U, *right, drive_gain, drive_makeup);
-        return;
+        goto profile_done;
     }
 
     const float old_left = process_device_sample(
@@ -594,5 +608,26 @@ void analog_device_model_process_frame(
     if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
         s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
         s_previous_model = s_active_model;
+    }
+
+profile_done:
+    {
+        const uint32_t elapsed_cycles =
+            esp_cpu_get_cycle_count() - profile_start_cycles;
+        s_profile_total_cycles += elapsed_cycles;
+        if (elapsed_cycles > s_profile_max_cycles)
+            s_profile_max_cycles = elapsed_cycles;
+
+        if (++s_profile_frames >= ANALOG_MODEL_PROFILE_WINDOW_FRAMES) {
+            const uint32_t average_cycles =
+                s_profile_total_cycles / ANALOG_MODEL_PROFILE_WINDOW_FRAMES;
+            atomic_store_explicit(&s_telemetry_cycles_avg,
+                                  average_cycles, memory_order_relaxed);
+            atomic_store_explicit(&s_telemetry_cycles_max,
+                                  s_profile_max_cycles, memory_order_relaxed);
+            s_profile_total_cycles = 0U;
+            s_profile_max_cycles = 0U;
+            s_profile_frames = 0U;
+        }
     }
 }
