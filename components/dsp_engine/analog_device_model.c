@@ -48,6 +48,7 @@ typedef struct {
     float transient_gate;
     float program_density;
     float program_drive;
+    uint32_t detector_decimation_counter;
     uint32_t telemetry_publish_counter;
 } program_adaptive_state_t;
 
@@ -136,50 +137,60 @@ static inline float program_adaptive_drive_update(float left, float right)
     const float peak = fmaxf(fabsf(left), fabsf(right));
 
     /*
-     * Analyze each channel before linking the descriptors. A direct L+R
-     * average can cancel anti-phase stereo content and falsely report silence.
-     * Averaging the resulting magnitudes preserves the previous detector scale
-     * for dual-mono material while remaining insensitive to inter-channel phase.
+     * Keep the two low-pass band splitters at 44.1 kHz, but update magnitude
+     * envelopes / spectral flux once per four frames (11.025 kHz). Their
+     * effective coefficients are adjusted to preserve the original time
+     * constants. Per-channel magnitudes are linked only after extraction, so
+     * anti-phase stereo cannot cancel the detector.
      */
-    float positive_flux = 0.0f;
-    float band_energy = 0.0f;
     for (unsigned channel = 0; channel < 2U; ++channel) {
         const float input = channel_input[channel];
         state->low_180_hz[channel] +=
             0.02531960f * (input - state->low_180_hz[channel]);
         state->low_3200_hz[channel] +=
             0.36613719f * (input - state->low_3200_hz[channel]);
-
-        const float bands[3] = {
-            state->low_180_hz[channel],
-            state->low_3200_hz[channel] - state->low_180_hz[channel],
-            input - state->low_3200_hz[channel]
-        };
-
-        for (unsigned band = 0; band < 3U; ++band) {
-            const float magnitude = fabsf(bands[band]);
-            const float alpha = magnitude >
-                state->band_envelope[channel][band]
-                ? 0.00226500f : 0.00045341f;
-            state->band_envelope[channel][band] +=
-                alpha * (magnitude -
-                         state->band_envelope[channel][band]);
-            const float increase =
-                state->band_envelope[channel][band] -
-                state->previous_band_envelope[channel][band];
-            if (increase > 0.0f) positive_flux += increase;
-            state->previous_band_envelope[channel][band] =
-                state->band_envelope[channel][band];
-            band_energy += state->band_envelope[channel][band];
-        }
     }
-    positive_flux *= 0.5f;
-    band_energy *= 0.5f;
 
-    const float flux_raw = clamp_triode(
-        positive_flux * 441.0f / (band_energy + 0.015f), 0.0f, 1.0f);
-    state->spectral_flux +=
-        0.00004535045f * (flux_raw - state->spectral_flux);
+    if (++state->detector_decimation_counter >= 4U) {
+        state->detector_decimation_counter = 0U;
+        float positive_flux = 0.0f;
+        float band_energy = 0.0f;
+
+        for (unsigned channel = 0; channel < 2U; ++channel) {
+            const float input = channel_input[channel];
+            const float bands[3] = {
+                state->low_180_hz[channel],
+                state->low_3200_hz[channel] -
+                    state->low_180_hz[channel],
+                input - state->low_3200_hz[channel]
+            };
+
+            for (unsigned band = 0; band < 3U; ++band) {
+                const float magnitude = fabsf(bands[band]);
+                const float alpha = magnitude >
+                    state->band_envelope[channel][band]
+                    ? 0.0090292651f : 0.0018124069f;
+                state->band_envelope[channel][band] +=
+                    alpha * (magnitude -
+                             state->band_envelope[channel][band]);
+                const float increase =
+                    state->band_envelope[channel][band] -
+                    state->previous_band_envelope[channel][band];
+                if (increase > 0.0f) positive_flux += increase;
+                state->previous_band_envelope[channel][band] =
+                    state->band_envelope[channel][band];
+                band_energy += state->band_envelope[channel][band];
+            }
+        }
+
+        positive_flux *= 0.5f;
+        band_energy *= 0.5f;
+        const float flux_raw = clamp_triode(
+            positive_flux * 110.25f / (band_energy + 0.015f),
+            0.0f, 1.0f);
+        state->spectral_flux +=
+            0.00018138946f * (flux_raw - state->spectral_flux);
+    }
 
     state->fast_energy += 0.00018894662f *
         (energy - state->fast_energy);
@@ -387,17 +398,28 @@ static inline float triode_process_sample(unsigned channel,
         state->cathode_voltage,
         TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
 
-    /* One bounded source-resistance correction; no iterative circuit solve. */
+    /*
+     * One bounded source-resistance correction; no iterative circuit solve.
+     * In deep grid cut-off (Vgk <= -0.60 V), the fitted grid-current curve is
+     * within 12.4 nA of its I0 floor. Use that floor directly and skip both
+     * grid-current LUT reads. Near/inside conduction, retain the full lookup
+     * and source-loading correction.
+     */
     float grid_voltage =
         TRIODE_INPUT_VOLTS_PER_FS * input_hp;
-    const float initial_grid_current = triode_lookup_2d(
-        s_triode_grid_current_lut, grid_voltage, cathode_voltage);
-    grid_voltage -= TRIODE_SOURCE_IMPEDANCE_OHM * initial_grid_current;
-    grid_voltage = clamp_triode(
-        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
-
-    const float grid_current = triode_lookup_2d(
-        s_triode_grid_current_lut, grid_voltage, cathode_voltage);
+    float grid_current;
+    if ((grid_voltage - cathode_voltage) <= -0.60f) {
+        grid_current = TRIODE_GRID_CURRENT_I0_A;
+    } else {
+        const float initial_grid_current = triode_lookup_2d(
+            s_triode_grid_current_lut, grid_voltage, cathode_voltage);
+        grid_voltage -=
+            TRIODE_SOURCE_IMPEDANCE_OHM * initial_grid_current;
+        grid_voltage = clamp_triode(
+            grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
+        grid_current = triode_lookup_2d(
+            s_triode_grid_current_lut, grid_voltage, cathode_voltage);
+    }
     const float plate_current = triode_lookup_2d(
         s_triode_current_lut, grid_voltage, cathode_voltage);
     state->previous_grid_current = grid_current;
