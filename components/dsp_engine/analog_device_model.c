@@ -233,129 +233,115 @@ static inline float program_adaptive_drive_update(float left, float right)
     return applied_drive;
 }
 
-static inline float triode_lookup_2d(
-    const float table[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS],
-    float grid_voltage,
-    float cathode_voltage)
+typedef struct {
+    uint32_t index;
+    float fraction;
+} triode_lut_axis_t;
+
+static inline triode_lut_axis_t triode_grid_axis(float voltage)
 {
-    grid_voltage = clamp_triode(
-        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
-    cathode_voltage = clamp_triode(
-        cathode_voltage, TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+    triode_lut_axis_t axis;
+    const float position =
+        (clamp_triode(voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V) -
+         TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
 
-    const float grid_position =
-        (grid_voltage - TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
-    const float cathode_position =
-        (cathode_voltage - TRIODE_CATHODE_MIN_V) *
-        TRIODE_CATHODE_SCALE;
-
-    uint32_t grid_index;
-    float grid_fraction;
-    if (grid_position >= (float)(TRIODE_GRID_POINTS - 1U)) {
-        grid_index = TRIODE_GRID_POINTS - 2U;
-        grid_fraction = 1.0f;
+    if (position >= (float)(TRIODE_GRID_POINTS - 1U)) {
+        axis.index = TRIODE_GRID_POINTS - 2U;
+        axis.fraction = 1.0f;
     } else {
-        grid_index = (uint32_t)grid_position;
-        grid_fraction = grid_position - (float)grid_index;
+        axis.index = (uint32_t)position;
+        axis.fraction = position - (float)axis.index;
     }
-
-    uint32_t cathode_index;
-    float cathode_fraction;
-    if (cathode_position >= (float)(TRIODE_CATHODE_POINTS - 1U)) {
-        cathode_index = TRIODE_CATHODE_POINTS - 2U;
-        cathode_fraction = 1.0f;
-    } else {
-        cathode_index = (uint32_t)cathode_position;
-        cathode_fraction = cathode_position - (float)cathode_index;
-    }
-
-    const float *row0 = table[cathode_index];
-    const float *row1 = table[cathode_index + 1U];
-
-    const float value_row0 =
-        row0[grid_index] +
-        grid_fraction * (row0[grid_index + 1U] - row0[grid_index]);
-    const float value_row1 =
-        row1[grid_index] +
-        grid_fraction * (row1[grid_index + 1U] - row1[grid_index]);
-
-    return value_row0 +
-        cathode_fraction * (value_row1 - value_row0);
+    return axis;
 }
 
-static inline float triode_antiderivative_lookup(float grid_voltage,
-                                                     float cathode_voltage)
+static inline triode_lut_axis_t triode_cathode_axis(float voltage)
 {
-    grid_voltage = clamp_triode(
-        grid_voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V);
-    cathode_voltage = clamp_triode(
-        cathode_voltage, TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+    triode_lut_axis_t axis;
+    const float position =
+        (clamp_triode(voltage, TRIODE_CATHODE_MIN_V,
+                      TRIODE_CATHODE_MAX_V) -
+         TRIODE_CATHODE_MIN_V) * TRIODE_CATHODE_SCALE;
 
-    const float grid_position =
-        (grid_voltage - TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
-    const float cathode_position =
-        (cathode_voltage - TRIODE_CATHODE_MIN_V) *
-        TRIODE_CATHODE_SCALE;
-
-    uint32_t grid_index;
-    float grid_fraction;
-    if (grid_position >= (float)(TRIODE_GRID_POINTS - 1U)) {
-        grid_index = TRIODE_GRID_POINTS - 2U;
-        grid_fraction = 1.0f;
+    if (position >= (float)(TRIODE_CATHODE_POINTS - 1U)) {
+        axis.index = TRIODE_CATHODE_POINTS - 2U;
+        axis.fraction = 1.0f;
     } else {
-        grid_index = (uint32_t)grid_position;
-        grid_fraction = grid_position - (float)grid_index;
+        axis.index = (uint32_t)position;
+        axis.fraction = position - (float)axis.index;
     }
+    return axis;
+}
 
-    uint32_t cathode_index;
-    float cathode_fraction;
-    if (cathode_position >= (float)(TRIODE_CATHODE_POINTS - 1U)) {
-        cathode_index = TRIODE_CATHODE_POINTS - 2U;
-        cathode_fraction = 1.0f;
-    } else {
-        cathode_index = (uint32_t)cathode_position;
-        cathode_fraction = cathode_position - (float)cathode_index;
-    }
+static inline float triode_lookup_2d_at(
+    const float table[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS],
+    triode_lut_axis_t grid,
+    triode_lut_axis_t cathode)
+{
+    const float *row0 = table[cathode.index];
+    const float *row1 = table[cathode.index + 1U];
+    const float t = grid.fraction;
 
-    const float *current_row0 = s_triode_current_lut[cathode_index];
-    const float *current_row1 = s_triode_current_lut[cathode_index + 1U];
-    const float *area_row0 = s_triode_antiderivative_lut[cathode_index];
-    const float *area_row1 = s_triode_antiderivative_lut[cathode_index + 1U];
+    const float value0 = row0[grid.index] +
+        t * (row0[grid.index + 1U] - row0[grid.index]);
+    const float value1 = row1[grid.index] +
+        t * (row1[grid.index + 1U] - row1[grid.index]);
 
+    return value0 + cathode.fraction * (value1 - value0);
+}
+
+/* Primitive of the piecewise-linear residual G(x)=F(x)-x/VFS,
+ * evaluated from one cathode row. */
+static inline float triode_antiderivative_row(
+    const float *current_row,
+    const float *area_row,
+    triode_lut_axis_t grid)
+{
     const float grid_step =
         (TRIODE_GRID_MAX_V - TRIODE_GRID_MIN_V) /
         (float)(TRIODE_GRID_POINTS - 1U);
     const float grid0 =
-        TRIODE_GRID_MIN_V + (float)grid_index * grid_step;
+        TRIODE_GRID_MIN_V + (float)grid.index * grid_step;
     const float grid1 = grid0 + grid_step;
-    const float t = grid_fraction;
+    const float t = grid.fraction;
     const float t2 = t * t;
 
-    const float f00 =
-        (current_row0[grid_index] - TRIODE_IQ_A) /
+    const float f0 =
+        (current_row[grid.index] - TRIODE_IQ_A) /
         (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
-    const float f01 =
-        (current_row0[grid_index + 1U] - TRIODE_IQ_A) /
+    const float f1 =
+        (current_row[grid.index + 1U] - TRIODE_IQ_A) /
         (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
-    const float f10 =
-        (current_row1[grid_index] - TRIODE_IQ_A) /
-        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
-    const float f11 =
-        (current_row1[grid_index + 1U] - TRIODE_IQ_A) /
-        (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
+    const float g0 = f0 - grid0 / TRIODE_INPUT_VOLTS_PER_FS;
+    const float g1 = f1 - grid1 / TRIODE_INPUT_VOLTS_PER_FS;
 
-    const float g00 = f00 - grid0 / TRIODE_INPUT_VOLTS_PER_FS;
-    const float g01 = f01 - grid1 / TRIODE_INPUT_VOLTS_PER_FS;
-    const float g10 = f10 - grid0 / TRIODE_INPUT_VOLTS_PER_FS;
-    const float g11 = f11 - grid1 / TRIODE_INPUT_VOLTS_PER_FS;
+    return area_row[grid.index] + grid_step *
+        (t * g0 + 0.5f * t2 * (g1 - g0));
+}
 
-    /* Quadratic primitive of the linearly interpolated residual G=F-x. */
-    const float area0 = area_row0[grid_index] + grid_step *
-        (t * g00 + 0.5f * t2 * (g01 - g00));
-    const float area1 = area_row1[grid_index] + grid_step *
-        (t * g10 + 0.5f * t2 * (g11 - g10));
+/*
+ * Evaluate the ADAA primitive difference with shared cathode coordinates
+ * and row pointers. The old implementation recomputed the complete 2D
+ * coordinate transform and row selection twice per channel/sample.
+ */
+static inline float triode_antiderivative_difference(
+    triode_lut_axis_t grid_now,
+    triode_lut_axis_t grid_previous,
+    triode_lut_axis_t cathode)
+{
+    const float *current_row0 = s_triode_current_lut[cathode.index];
+    const float *current_row1 = s_triode_current_lut[cathode.index + 1U];
+    const float *area_row0 = s_triode_antiderivative_lut[cathode.index];
+    const float *area_row1 = s_triode_antiderivative_lut[cathode.index + 1U];
 
-    return area0 + cathode_fraction * (area1 - area0);
+    const float delta0 =
+        triode_antiderivative_row(current_row0, area_row0, grid_now) -
+        triode_antiderivative_row(current_row0, area_row0, grid_previous);
+    const float delta1 =
+        triode_antiderivative_row(current_row1, area_row1, grid_now) -
+        triode_antiderivative_row(current_row1, area_row1, grid_previous);
+
+    return delta0 + cathode.fraction * (delta1 - delta0);
 }
 
 static inline void triode_channel_reset(triode_channel_state_t *state,
