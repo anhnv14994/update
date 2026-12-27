@@ -3182,18 +3182,20 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     const dsp_analog_device_model_t analog_device_model =
         dsp_engine_get_analog_device_model();
     /*
-     * The current v9.1 selector has no Legacy Character mode. Natural is
-     * true analog neutral; keep old Character/HF code dormant for migration.
+     * Analog Device selection controls only the additional device signature.
+     * Character/HF/V8 retain their own saved enable states in every model mode.
+     * Natural bypasses the device model only; it is not a Character bypass.
      */
-    const bool legacy_character_path_enabled = false;
-    character_enabled = legacy_character_path_enabled && cached.character_enabled;
+    const bool legacy_character_path_enabled = true;
+    character_enabled = cached.character_enabled;
     character_filters = cached.character_filters;
 
-    /* Legacy HF color stages are bypassed in all three v9.1 modes. */
-    const bool character_hf_a_requested = legacy_character_path_enabled &&
-        atomic_load_explicit(&s_character_hf_a_enabled, memory_order_acquire);
-    const bool character_hf_b_requested = legacy_character_path_enabled &&
-        atomic_load_explicit(&s_character_hf_b_enabled, memory_order_acquire);
+    const bool character_hf_a_requested =
+        character_enabled && atomic_load_explicit(
+            &s_character_hf_a_enabled, memory_order_acquire);
+    const bool character_hf_b_requested =
+        character_enabled && atomic_load_explicit(
+            &s_character_hf_b_enabled, memory_order_acquire);
     const float character_hf_a_strength = (float)atomic_load_explicit(
         &s_character_hf_a_strength_pct, memory_order_acquire) * 0.01f;
     const float character_hf_b_strength = (float)atomic_load_explicit(
