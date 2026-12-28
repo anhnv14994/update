@@ -380,6 +380,58 @@ static inline void triode_lookup_2d_same_cell_pair(
         previous0 + cathode.fraction * (previous1 - previous0);
 }
 
+/*
+ * Adjacent-cell counterpart to the same-cell pair lookup. Two neighboring
+ * intervals share their middle LUT column, so six table values provide both
+ * endpoint interpolations and the boundary node required by ADAA.
+ */
+static inline void triode_lookup_2d_adjacent_pair(
+    const float table[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS],
+    triode_lut_axis_t grid_now,
+    triode_lut_axis_t grid_previous,
+    triode_lut_axis_t cathode,
+    float *value_now,
+    float *value_previous,
+    float *boundary_value)
+{
+    const uint32_t lower_index =
+        grid_now.index < grid_previous.index
+            ? grid_now.index : grid_previous.index;
+    const bool now_is_lower = grid_now.index == lower_index;
+    const float *row0 = table[cathode.index];
+    const float *row1 = table[cathode.index + 1U];
+
+    const float row0_left = row0[lower_index];
+    const float row0_mid = row0[lower_index + 1U];
+    const float row0_right = row0[lower_index + 2U];
+    const float row1_left = row1[lower_index];
+    const float row1_mid = row1[lower_index + 1U];
+    const float row1_right = row1[lower_index + 2U];
+
+    const float now_fraction = grid_now.fraction;
+    const float previous_fraction = grid_previous.fraction;
+    const float row0_now = now_is_lower
+        ? row0_left + now_fraction * (row0_mid - row0_left)
+        : row0_mid + now_fraction * (row0_right - row0_mid);
+    const float row1_now = now_is_lower
+        ? row1_left + now_fraction * (row1_mid - row1_left)
+        : row1_mid + now_fraction * (row1_right - row1_mid);
+    const float row0_previous = now_is_lower
+        ? row0_mid + previous_fraction * (row0_right - row0_mid)
+        : row0_left + previous_fraction * (row0_mid - row0_left);
+    const float row1_previous = now_is_lower
+        ? row1_mid + previous_fraction * (row1_right - row1_mid)
+        : row1_left + previous_fraction * (row1_mid - row1_left);
+
+    *value_now =
+        row0_now + cathode.fraction * (row1_now - row0_now);
+    *value_previous =
+        row0_previous +
+        cathode.fraction * (row1_previous - row0_previous);
+    *boundary_value =
+        row0_mid + cathode.fraction * (row1_mid - row0_mid);
+}
+
 static inline float triode_antiderivative_row(
     const float *current_row,
     const float *area_row,
@@ -517,6 +569,8 @@ static inline float triode_process_sample(unsigned channel,
     float plate_current;
     float previous_plate_current = 0.0f;
     bool previous_plate_current_cached = false;
+    float boundary_plate_current_cached = 0.0f;
+    bool boundary_plate_current_is_cached = false;
 
     if (grid_delta_active) {
         index_distance =
@@ -530,6 +584,13 @@ static inline float triode_process_sample(unsigned channel,
             s_triode_current_lut, grid_axis, previous_grid_axis,
             cathode_axis, &plate_current, &previous_plate_current);
         previous_plate_current_cached = true;
+    } else if (grid_delta_active && index_distance == 1U) {
+        triode_lookup_2d_adjacent_pair(
+            s_triode_current_lut, grid_axis, previous_grid_axis,
+            cathode_axis, &plate_current, &previous_plate_current,
+            &boundary_plate_current_cached);
+        previous_plate_current_cached = true;
+        boundary_plate_current_is_cached = true;
     } else {
         plate_current = triode_lookup_2d_at(
             s_triode_current_lut, grid_axis, cathode_axis);
@@ -583,15 +644,16 @@ static inline float triode_process_sample(unsigned channel,
                     (grid_axis.index < previous_grid_axis.index
                         ? grid_axis.index
                         : previous_grid_axis.index) + 1U;
-                const float *current_row0 =
-                    s_triode_current_lut[cathode_axis.index];
-                const float *current_row1 =
-                    s_triode_current_lut[cathode_axis.index + 1U];
                 const float boundary_plate_current =
-                    current_row0[boundary_index] +
-                    cathode_axis.fraction *
-                        (current_row1[boundary_index] -
-                         current_row0[boundary_index]);
+                    boundary_plate_current_is_cached
+                        ? boundary_plate_current_cached
+                        : triode_lookup_2d_at(
+                            s_triode_current_lut,
+                            (triode_lut_axis_t){
+                                .index = boundary_index,
+                                .fraction = 0.0f
+                            },
+                            cathode_axis);
                 const float boundary_voltage =
                     TRIODE_GRID_MIN_V +
                     (float)boundary_index *
