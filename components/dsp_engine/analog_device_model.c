@@ -568,9 +568,7 @@ static inline float triode_process_sample(unsigned channel,
     uint32_t index_distance = UINT32_MAX;
     float plate_current;
     float previous_plate_current = 0.0f;
-    bool previous_plate_current_cached = false;
-    float boundary_plate_current_cached = 0.0f;
-    bool boundary_plate_current_is_cached = false;
+    float boundary_plate_current = 0.0f;
 
     if (grid_delta_active) {
         index_distance =
@@ -583,14 +581,11 @@ static inline float triode_process_sample(unsigned channel,
         triode_lookup_2d_same_cell_pair(
             s_triode_current_lut, grid_axis, previous_grid_axis,
             cathode_axis, &plate_current, &previous_plate_current);
-        previous_plate_current_cached = true;
     } else if (grid_delta_active && index_distance == 1U) {
         triode_lookup_2d_adjacent_pair(
             s_triode_current_lut, grid_axis, previous_grid_axis,
             cathode_axis, &plate_current, &previous_plate_current,
-            &boundary_plate_current_cached);
-        previous_plate_current_cached = true;
-        boundary_plate_current_is_cached = true;
+            &boundary_plate_current);
     } else {
         plate_current = triode_lookup_2d_at(
             s_triode_current_lut, grid_axis, cathode_axis);
@@ -620,12 +615,6 @@ static inline float triode_process_sample(unsigned channel,
         stage_output = instantaneous_transfer;
     } else {
         if (index_distance <= 1U) {
-            if (!previous_plate_current_cached) {
-                previous_plate_current = triode_lookup_2d_at(
-                    s_triode_current_lut,
-                    previous_grid_axis,
-                    cathode_axis);
-            }
             const float previous_transfer =
                 (previous_plate_current - TRIODE_IQ_A) /
                 (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
@@ -644,22 +633,14 @@ static inline float triode_process_sample(unsigned channel,
                     (grid_axis.index < previous_grid_axis.index
                         ? grid_axis.index
                         : previous_grid_axis.index) + 1U;
-                const float boundary_plate_current =
-                    boundary_plate_current_is_cached
-                        ? boundary_plate_current_cached
-                        : triode_lookup_2d_at(
-                            s_triode_current_lut,
-                            (triode_lut_axis_t){
-                                .index = boundary_index,
-                                .fraction = 0.0f
-                            },
-                            cathode_axis);
+                const float boundary_plate_at_edge =
+                    boundary_plate_current;
                 const float boundary_voltage =
                     TRIODE_GRID_MIN_V +
                     (float)boundary_index *
                         (1.0f / TRIODE_GRID_SCALE);
                 const float boundary_transfer =
-                    (boundary_plate_current - TRIODE_IQ_A) /
+                    (boundary_plate_at_edge - TRIODE_IQ_A) /
                     (TRIODE_GM_A_PER_V *
                      TRIODE_INPUT_VOLTS_PER_FS);
                 const float boundary_residual =
