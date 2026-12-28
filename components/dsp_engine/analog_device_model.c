@@ -25,14 +25,21 @@
 #include <string.h>
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
-#define ANALOG_MODEL_PROFILE_WINDOW_FRAMES 4410U
+#define ANALOG_MODEL_PROFILE_DECIMATION 16U
+#define ANALOG_MODEL_PROFILE_WINDOW_SAMPLES 276U
 #define TRIODE_GRID_CURRENT_CUTOFF_V (-0.60f)
+
+typedef struct {
+    uint32_t index;
+    float fraction;
+} triode_lut_axis_t;
 
 typedef struct {
     float cathode_voltage;
     float input_hp_previous_input;
     float input_hp_previous_output;
     float previous_grid_voltage;
+    triode_lut_axis_t previous_grid_axis;
     float previous_stage_output;
     float output_hp_previous_output;
     float previous_grid_current;
@@ -51,6 +58,8 @@ typedef struct {
     float transient_gate;
     float program_density;
     float program_drive;
+    float applied_drive;
+    float applied_makeup;
     uint32_t detector_decimation_counter;
     uint32_t telemetry_publish_counter;
 } program_adaptive_state_t;
@@ -76,6 +85,7 @@ static _Atomic uint32_t s_telemetry_cycles_max = 0U;
 static uint32_t s_profile_total_cycles;
 static uint32_t s_profile_max_cycles;
 static uint32_t s_profile_frames;
+static uint32_t s_profile_decimation;
 
 _Static_assert(sizeof(float) == sizeof(uint32_t),
                "adaptive telemetry expects 32-bit float");
@@ -149,15 +159,18 @@ static inline void program_adaptive_reset(void)
 {
     memset(&s_program_state, 0, sizeof(s_program_state));
     s_program_state.program_drive = 1.0f;
+    s_program_state.applied_drive = 1.0f;
+    s_program_state.applied_makeup = 1.0f;
     publish_program_telemetry(0.0f, 0.0f, 1.0f);
 }
 
-static inline float program_adaptive_drive_update(float left, float right)
+static inline float program_adaptive_drive_update(float left,
+                                                  float right,
+                                                  float *makeup_out)
 {
     program_adaptive_state_t *state = &s_program_state;
-    const float applied_drive = clamp_triode(
-        state->program_drive * (1.0f - 0.12f * state->transient_gate),
-        0.78f, 1.0f);
+    const float applied_drive = state->applied_drive;
+    const float applied_makeup = state->applied_makeup;
 
     if (!isfinite(left)) left = 0.0f;
     if (!isfinite(right)) right = 0.0f;
@@ -180,6 +193,13 @@ static inline float program_adaptive_drive_update(float left, float right)
         state->low_3200_hz[channel] +=
             0.36613719f * (input - state->low_3200_hz[channel]);
     }
+
+    state->fast_energy += 0.00018894662f *
+        (energy - state->fast_energy);
+    state->slow_energy += 0.00002267548f *
+        (energy - state->slow_energy);
+    state->peak_hold = peak > state->peak_hold
+        ? peak : state->peak_hold * 0.99949622f;
 
     if (++state->detector_decimation_counter >= 4U) {
         state->detector_decimation_counter = 0U;
@@ -221,38 +241,41 @@ static inline float program_adaptive_drive_update(float left, float right)
             0.0f, 1.0f);
         state->spectral_flux +=
             0.00018138946f * (flux_raw - state->spectral_flux);
+
+        /* Slow control math runs at 11.025 kHz; audio-rate peak capture and
+         * energy followers remain at 44.1 kHz. Four-frame coefficients retain
+         * the original time constants for the held control targets. */
+        const float crest_power_ratio =
+            state->peak_hold * state->peak_hold *
+            reciprocal_positive_approx(state->fast_energy + 0.0001f);
+        const float transient_raw = clamp_triode(
+            (crest_power_ratio - 5.0f) * 0.12f, 0.0f, 1.0f);
+        const float transient_release =
+            state->transient_gate * 0.9960641425f;
+        state->transient_gate = transient_raw > transient_release
+            ? transient_raw : transient_release;
+
+        const float occupancy = clamp_triode(
+            (state->fast_energy *
+                reciprocal_positive_approx(state->slow_energy + 0.0001f) -
+             0.35f) * 1.25f, 0.0f, 1.0f);
+        const float density_target = clamp_triode(
+            0.25f * occupancy + 0.75f * state->spectral_flux, 0.0f, 1.0f);
+        state->program_density +=
+            0.00011337226f * (density_target - state->program_density);
+
+        const float drive_target = 1.0f - 0.06f * state->program_density;
+        const float drive_alpha = drive_target < state->program_drive
+            ? 0.00031996160f : 0.00007999760f;
+        state->program_drive +=
+            drive_alpha * (drive_target - state->program_drive);
+
+        state->applied_drive = clamp_triode(
+            state->program_drive * (1.0f - 0.12f * state->transient_gate),
+            0.78f, 1.0f);
+        state->applied_makeup =
+            reciprocal_positive_approx(state->applied_drive);
     }
-
-    state->fast_energy += 0.00018894662f *
-        (energy - state->fast_energy);
-    state->slow_energy += 0.00002267548f *
-        (energy - state->slow_energy);
-
-    state->peak_hold = peak > state->peak_hold
-        ? peak : state->peak_hold * 0.99949622f;
-    const float crest_power_ratio =
-        state->peak_hold * state->peak_hold *
-        reciprocal_positive_approx(state->fast_energy + 0.0001f);
-    const float transient_raw = clamp_triode(
-        (crest_power_ratio - 5.0f) * 0.12f, 0.0f, 1.0f);
-    const float transient_release = state->transient_gate * 0.99901458f;
-    state->transient_gate = transient_raw > transient_release
-        ? transient_raw : transient_release;
-
-    const float occupancy = clamp_triode(
-        (state->fast_energy *
-            reciprocal_positive_approx(state->slow_energy + 0.0001f) -
-         0.35f) * 1.25f, 0.0f, 1.0f);
-    const float density_target = clamp_triode(
-        0.25f * occupancy + 0.75f * state->spectral_flux, 0.0f, 1.0f);
-    state->program_density +=
-        0.00002834427f * (density_target - state->program_density);
-
-    const float drive_target = 1.0f - 0.06f * state->program_density;
-    const float drive_alpha = drive_target < state->program_drive
-        ? 0.00008000f : 0.00002000f;
-    state->program_drive +=
-        drive_alpha * (drive_target - state->program_drive);
 
     /* The controller runs per sample; UI telemetry only needs a 10 Hz snapshot. */
     if (++state->telemetry_publish_counter >= 4410U) {
@@ -262,13 +285,10 @@ static inline float program_adaptive_drive_update(float left, float right)
             state->transient_gate,
             applied_drive);
     }
+    if (makeup_out)
+        *makeup_out = applied_makeup;
     return applied_drive;
 }
-
-typedef struct {
-    uint32_t index;
-    float fraction;
-} triode_lut_axis_t;
 
 static inline triode_lut_axis_t triode_grid_axis(float voltage)
 {
@@ -381,6 +401,7 @@ static inline void triode_channel_reset(triode_channel_state_t *state,
 {
     memset(state, 0, sizeof(*state));
     state->cathode_voltage = TRIODE_VKQ_V;
+    state->previous_grid_axis = triode_grid_axis(0.0f);
     state->input_hp_previous_input = current_input;
     state->initialized = true;
 }
@@ -392,8 +413,7 @@ static inline float triode_process_sample(unsigned channel,
 {
     triode_channel_state_t *state = &s_triode_state[channel];
     if (!isfinite(input)) input = 0.0f;
-    drive_gain = clamp_triode(drive_gain, 0.78f, 1.0f);
-
+    /* The shared controller already bounds drive_gain to [0.78, 1.0]. */
     const float driven_input = input * drive_gain;
     if (!state->initialized)
         triode_channel_reset(state, driven_input);
@@ -480,7 +500,7 @@ static inline float triode_process_sample(unsigned channel,
         stage_output = instantaneous_transfer;
     } else {
         const triode_lut_axis_t previous_grid_axis =
-            triode_grid_axis(state->previous_grid_voltage);
+            state->previous_grid_axis;
         const uint32_t index_distance =
             grid_axis.index > previous_grid_axis.index
                 ? grid_axis.index - previous_grid_axis.index
@@ -562,6 +582,7 @@ static inline float triode_process_sample(unsigned channel,
         }
     }
     state->previous_grid_voltage = grid_voltage;
+    state->previous_grid_axis = grid_axis;
 
     /* Cathode current is Ik = Ia + Ig, not plate current alone. */
     state->cathode_voltage =
@@ -644,7 +665,12 @@ void analog_device_model_process_frame(
     if (!s_initialized)
         analog_device_model_init();
 
-    const uint32_t profile_start_cycles = esp_cpu_get_cycle_count();
+    const bool profile_this_frame =
+        (++s_profile_decimation >= ANALOG_MODEL_PROFILE_DECIMATION);
+    if (profile_this_frame)
+        s_profile_decimation = 0U;
+    const uint32_t profile_start_cycles = profile_this_frame
+        ? esp_cpu_get_cycle_count() : 0U;
 
     if (model != DSP_ANALOG_DEVICE_NATURAL &&
         model != DSP_ANALOG_DEVICE_ECC83_TRIODE) {
@@ -659,10 +685,10 @@ void analog_device_model_process_frame(
         s_fade_remaining = 0U;
     }
 
+    float drive_makeup = 1.0f;
     const float drive_gain = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
-        ? program_adaptive_drive_update(*left, *right) : 1.0f;
-    const float drive_makeup = model == DSP_ANALOG_DEVICE_ECC83_TRIODE
-        ? reciprocal_positive_approx(drive_gain) : 1.0f;
+        ? program_adaptive_drive_update(*left, *right, &drive_makeup)
+        : 1.0f;
 
     if (s_fade_remaining >= ANALOG_MODEL_SWITCH_FADE_SAMPLES) {
         *left = process_device_sample(
@@ -691,16 +717,16 @@ void analog_device_model_process_frame(
             s_previous_model = s_active_model;
         }
     }
-    {
+    if (profile_this_frame) {
         const uint32_t elapsed_cycles =
             esp_cpu_get_cycle_count() - profile_start_cycles;
         s_profile_total_cycles += elapsed_cycles;
         if (elapsed_cycles > s_profile_max_cycles)
             s_profile_max_cycles = elapsed_cycles;
 
-        if (++s_profile_frames >= ANALOG_MODEL_PROFILE_WINDOW_FRAMES) {
+        if (++s_profile_frames >= ANALOG_MODEL_PROFILE_WINDOW_SAMPLES) {
             const uint32_t average_cycles =
-                s_profile_total_cycles / ANALOG_MODEL_PROFILE_WINDOW_FRAMES;
+                s_profile_total_cycles / ANALOG_MODEL_PROFILE_WINDOW_SAMPLES;
             atomic_store_explicit(&s_telemetry_cycles_avg,
                                   average_cycles, memory_order_relaxed);
             atomic_store_explicit(&s_telemetry_cycles_max,
