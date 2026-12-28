@@ -277,7 +277,7 @@ static inline float program_adaptive_drive_update(float left,
             reciprocal_positive_approx(state->applied_drive);
     }
 
-    /* The controller runs per sample; UI telemetry only needs a 10 Hz snapshot. */
+    /* UI telemetry only needs a 10 Hz snapshot. */
     if (++state->telemetry_publish_counter >= 4410U) {
         state->telemetry_publish_counter = 0U;
         publish_program_telemetry(
