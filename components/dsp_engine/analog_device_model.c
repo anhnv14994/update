@@ -344,6 +344,43 @@ static inline float triode_lookup_2d_at(
 
 /* Primitive of the piecewise-linear residual G(x)=F(x)-x/VFS,
  * evaluated from one cathode row. */
+/*
+ * Evaluate the current and previous plate-current values from one LUT cell.
+ * When both grid coordinates share an index, the four table nodes are common
+ * to both bilinear interpolations, so load them once and reuse the slopes.
+ */
+static inline void triode_lookup_2d_same_cell_pair(
+    const float table[TRIODE_CATHODE_POINTS][TRIODE_GRID_POINTS],
+    triode_lut_axis_t grid_now,
+    triode_lut_axis_t grid_previous,
+    triode_lut_axis_t cathode,
+    float *value_now,
+    float *value_previous)
+{
+    const float *row0 = table[cathode.index];
+    const float *row1 = table[cathode.index + 1U];
+    const uint32_t index = grid_now.index;
+
+    const float row0_start = row0[index];
+    const float row0_delta = row0[index + 1U] - row0_start;
+    const float row1_start = row1[index];
+    const float row1_delta = row1[index + 1U] - row1_start;
+
+    const float now0 =
+        row0_start + grid_now.fraction * row0_delta;
+    const float now1 =
+        row1_start + grid_now.fraction * row1_delta;
+    const float previous0 =
+        row0_start + grid_previous.fraction * row0_delta;
+    const float previous1 =
+        row1_start + grid_previous.fraction * row1_delta;
+
+    *value_now =
+        now0 + cathode.fraction * (now1 - now0);
+    *value_previous =
+        previous0 + cathode.fraction * (previous1 - previous0);
+}
+
 static inline float triode_antiderivative_row(
     const float *current_row,
     const float *area_row,
@@ -471,8 +508,33 @@ static inline float triode_process_sample(unsigned channel,
             s_triode_grid_current_lut, grid_axis, cathode_axis);
     }
 
-    const float plate_current = triode_lookup_2d_at(
-        s_triode_current_lut, grid_axis, cathode_axis);
+    const float delta_grid =
+        grid_voltage - state->previous_grid_voltage;
+    const bool grid_delta_active =
+        fabsf(delta_grid) >= TRIODE_ADAA_EPSILON_V;
+    const triode_lut_axis_t previous_grid_axis =
+        state->previous_grid_axis;
+    uint32_t index_distance = UINT32_MAX;
+    float plate_current;
+    float previous_plate_current = 0.0f;
+    bool previous_plate_current_cached = false;
+
+    if (grid_delta_active) {
+        index_distance =
+            grid_axis.index > previous_grid_axis.index
+                ? grid_axis.index - previous_grid_axis.index
+                : previous_grid_axis.index - grid_axis.index;
+    }
+
+    if (grid_delta_active && index_distance == 0U) {
+        triode_lookup_2d_same_cell_pair(
+            s_triode_current_lut, grid_axis, previous_grid_axis,
+            cathode_axis, &plate_current, &previous_plate_current);
+        previous_plate_current_cached = true;
+    } else {
+        plate_current = triode_lookup_2d_at(
+            s_triode_current_lut, grid_axis, cathode_axis);
+    }
     state->previous_grid_current = grid_current;
 
     const float instantaneous_transfer =
@@ -493,24 +555,17 @@ static inline float triode_process_sample(unsigned channel,
      * matching the quasi-static cathode freeze used by the full primitive.
      * Larger jumps retain the original antiderivative implementation.
      */
-    const float delta_grid =
-        grid_voltage - state->previous_grid_voltage;
     float stage_output;
-    if (fabsf(delta_grid) < TRIODE_ADAA_EPSILON_V) {
+    if (!grid_delta_active) {
         stage_output = instantaneous_transfer;
     } else {
-        const triode_lut_axis_t previous_grid_axis =
-            state->previous_grid_axis;
-        const uint32_t index_distance =
-            grid_axis.index > previous_grid_axis.index
-                ? grid_axis.index - previous_grid_axis.index
-                : previous_grid_axis.index - grid_axis.index;
-
         if (index_distance <= 1U) {
-            const float previous_plate_current = triode_lookup_2d_at(
-                s_triode_current_lut,
-                previous_grid_axis,
-                cathode_axis);
+            if (!previous_plate_current_cached) {
+                previous_plate_current = triode_lookup_2d_at(
+                    s_triode_current_lut,
+                    previous_grid_axis,
+                    cathode_axis);
+            }
             const float previous_transfer =
                 (previous_plate_current - TRIODE_IQ_A) /
                 (TRIODE_GM_A_PER_V * TRIODE_INPUT_VOLTS_PER_FS);
