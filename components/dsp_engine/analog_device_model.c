@@ -290,12 +290,12 @@ static inline float program_adaptive_drive_update(float left,
     return applied_drive;
 }
 
+/* Input voltage must already be clamped to the generated LUT range. */
 static inline triode_lut_axis_t triode_grid_axis(float voltage)
 {
     triode_lut_axis_t axis;
     const float position =
-        (clamp_triode(voltage, TRIODE_GRID_MIN_V, TRIODE_GRID_MAX_V) -
-         TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
+        (voltage - TRIODE_GRID_MIN_V) * TRIODE_GRID_SCALE;
 
     if (position >= (float)(TRIODE_GRID_POINTS - 1U)) {
         axis.index = TRIODE_GRID_POINTS - 2U;
@@ -307,13 +307,12 @@ static inline triode_lut_axis_t triode_grid_axis(float voltage)
     return axis;
 }
 
+/* Input voltage must already be clamped to the generated LUT range. */
 static inline triode_lut_axis_t triode_cathode_axis(float voltage)
 {
     triode_lut_axis_t axis;
     const float position =
-        (clamp_triode(voltage, TRIODE_CATHODE_MIN_V,
-                      TRIODE_CATHODE_MAX_V) -
-         TRIODE_CATHODE_MIN_V) * TRIODE_CATHODE_SCALE;
+        (voltage - TRIODE_CATHODE_MIN_V) * TRIODE_CATHODE_SCALE;
 
     if (position >= (float)(TRIODE_CATHODE_POINTS - 1U)) {
         axis.index = TRIODE_CATHODE_POINTS - 2U;
