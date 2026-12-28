@@ -1247,7 +1247,7 @@ async function refreshAnalogAdaptiveTelemetry(){
       values.textContent =
         "Density " + density.toFixed(0) + "% · Transient " +
         transient.toFixed(0) + "% · Drive " + drive.toFixed(1) +
-        "% · CPU " + avgCycles + "/" + maxCycles + " cyc/frame";
+        "% · CPU " + avgCycles + "/" + maxCycles + " cyc/frame (1:16 sample)";
     }
   }catch(err){
     console.debug("Analog adaptive telemetry unavailable", err);
