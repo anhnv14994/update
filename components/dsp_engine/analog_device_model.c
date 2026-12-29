@@ -20,7 +20,6 @@
 #include "analog_device_model_tables.h"
 
 #include <esp_cpu.h>
-#include <esp_heap_caps.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -68,11 +67,13 @@ typedef struct {
 static triode_channel_state_t s_triode_state[2];
 static program_adaptive_state_t s_program_state;
 
-/* Keep the hot plate-current table in internal SRAM when enough heap remains.
- * A flash-mapped fallback is retained for memory-constrained boot configs. */
+/* Keep the plate-current LUT flash-mapped. Copying this 33.5 KB table into
+ * INTERNAL SRAM fragments the heap needed later by Wi-Fi and the RAOP RTP
+ * context. The DSP reads the same immutable table; only its storage location
+ * changes. */
 static const float (*s_current_lut_active)[TRIODE_GRID_POINTS] =
     s_triode_current_lut;
-static bool s_current_lut_internal_sram;
+static bool s_current_lut_internal_sram = false;
 
 static dsp_analog_device_model_t s_active_model =
     DSP_ANALOG_DEVICE_NATURAL;
@@ -718,28 +719,11 @@ void analog_device_model_reset(void)
 
 void analog_device_model_init(void)
 {
-    /* The 65 x 129 float plate-current LUT is the busiest random-access table.
-     * Copy it to internal SRAM only when a conservative heap reserve remains;
-     * otherwise keep using the original read-only flash-mapped table. */
-    if (!s_current_lut_internal_sram) {
-        const size_t lut_bytes = sizeof(s_triode_current_lut);
-        const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-        const size_t free_bytes = heap_caps_get_free_size(caps);
-        const size_t largest_block = heap_caps_get_largest_free_block(caps);
-        const size_t reserve_bytes = 128U * 1024U;
-
-        if (free_bytes >= lut_bytes + reserve_bytes &&
-            largest_block >= lut_bytes) {
-            float (*lut_copy)[TRIODE_GRID_POINTS] =
-                heap_caps_malloc(lut_bytes, caps);
-            if (lut_copy) {
-                memcpy(lut_copy, s_triode_current_lut, lut_bytes);
-                s_current_lut_active =
-                    (const float (*)[TRIODE_GRID_POINTS])lut_copy;
-                s_current_lut_internal_sram = true;
-            }
-        }
-    }
+    /* Do not allocate the LUT from INTERNAL SRAM. Keep the original
+     * flash-mapped table so the later RAOP RTP context can obtain one
+     * sufficiently large contiguous internal-heap block. */
+    s_current_lut_active = s_triode_current_lut;
+    s_current_lut_internal_sram = false;
 
     memset(s_triode_state, 0, sizeof(s_triode_state));
     program_adaptive_reset();
