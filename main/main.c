@@ -13,7 +13,7 @@
 #include "esp_raop_receiver.h"
 #include "config_manager.h"
 #include "dsp_engine.h"
-#include "stereo_spatial.h"
+#include "stereo_spatial_compat.h"
 #include "dsp_api.h"
 #include "web_log.h"
 #include "esp_mac.h"
