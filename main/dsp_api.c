@@ -2304,6 +2304,8 @@ static esp_err_t api_analog_device_diag_handler(httpd_req_t *req)
                             (double)telemetry.transient_guard * 100.0);
     cJSON_AddNumberToObject(root, "drive_pct",
                             (double)telemetry.drive_gain * 100.0);
+    cJSON_AddBoolToObject(root, "current_lut_internal_sram",
+                           telemetry.current_lut_internal_sram);
     cJSON_AddNumberToObject(root, "cycles_avg_per_frame",
                             telemetry.cycles_avg_per_frame);
     cJSON_AddNumberToObject(root, "cycles_max_per_frame",
