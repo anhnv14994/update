@@ -198,8 +198,6 @@ static uint8_t *s_scratch = NULL;
 static size_t   s_scratch_len = 0;
 /* Max 512 stereo frames, owned by the single DSP producer task. */
 static float s_float_output[DSP_MAX_FRAMES * 2U];
-/* Legacy PCM16-only fallback; Float32 uses s_float_output as inter-stage storage. */
-static float s_analog_interstage[DSP_MAX_FRAMES * 2U];
 
 
 /* ============================================================
@@ -1043,60 +1041,6 @@ static inline float subsonic_hpf_process_sample(float x, unsigned channel)
         &s_subsonic_hpf_state[channel][1]);
 }
 
-
-static inline void dsp_engine_finish_analog_sample(
-    size_t frame, float yl, float yr, float *float_out, int16_t *out,
-    const character_filter_coef_t *filters, bool loudness_active,
-    float master_linear)
-{
-    yl = subsonic_hpf_process_sample(yl, 0U);
-    yr = subsonic_hpf_process_sample(yr, 1U);
-
-    if (loudness_active) {
-        if (!s_output_state.filter_initialized[0]) {
-            s_output_state.low_lp[0] = yl;
-            s_output_state.filter_initialized[0] = true;
-        }
-        if (!s_output_state.filter_initialized[1]) {
-            s_output_state.low_lp[1] = yr;
-            s_output_state.filter_initialized[1] = true;
-        }
-        s_output_state.low_lp[0] += filters->loudness_low_alpha *
-            (yl - s_output_state.low_lp[0]);
-        s_output_state.low_lp[1] += filters->loudness_low_alpha *
-            (yr - s_output_state.low_lp[1]);
-        yl += s_output_state.low_lp[0] * (s_output_state.bass_gain - 1.0f);
-        yr += s_output_state.low_lp[1] * (s_output_state.bass_gain - 1.0f);
-    } else {
-        s_output_state.filter_initialized[0] = false;
-        s_output_state.filter_initialized[1] = false;
-    }
-
-    s_output_state.master_gain = smooth_master_gain(
-        s_output_state.master_gain, master_linear);
-    yl *= s_output_state.master_gain;
-    yr *= s_output_state.master_gain;
-
-    if (float_out) {
-        float_out[frame * 2U] = yl;
-        float_out[frame * 2U + 1U] = yr;
-    } else {
-        const float limiter_knee = 0.94f;
-        const float limiter_range = 0.045f;
-        const float stereo_peak = fmaxf(fabsf(yl), fabsf(yr));
-        if (stereo_peak > limiter_knee) {
-            const float over = stereo_peak - limiter_knee;
-            const float limited_peak = limiter_knee + over / (1.0f + over / limiter_range);
-            const float linked_gain = limited_peak / stereo_peak;
-            yl *= linked_gain;
-            yr *= linked_gain;
-        }
-        yl = clampf_local(yl, -0.985f, 0.985f);
-        yr = clampf_local(yr, -0.985f, 0.985f);
-        out[frame * 2U] = float_to_pcm16_rounded(yl);
-        out[frame * 2U + 1U] = float_to_pcm16_rounded(yr);
-    }
-}
 
 /* ============================================================
  * Analog Character V5.1 Lite — two-stage low-cost ADAA
@@ -3480,7 +3424,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     int16_t *out = float_out
         ? NULL
         : (int16_t *)(pcm_out ? pcm_out : s_scratch);
-    float *triode_interstage = float_out ? float_out : s_analog_interstage;
 
 #if CONFIG_DSP_PEQ_USE_ESP_DSP_AES3
     if (frames > DSP_PEQ_MAX_FRAMES) {
@@ -4637,27 +4580,72 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
          * A 10 ms crossfade is owned by the audio task; PEQ, Character,
          * protection, master/headroom and output stages remain independent.
          */
-        if (analog_device_model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
-            triode_interstage[i * 2U] = yl;
-            triode_interstage[i * 2U + 1U] = yr;
-            continue;
+        analog_device_model_process_frame(analog_device_model, &yl, &yr);
+
+        /*
+         * ----------------------------------------------------
+         * Fixed subsonic protection
+         * ----------------------------------------------------
+         * Applied after PEQ + Character/Device Model and before master/limiter.
+         * Both channels use identical coefficients and independent states.
+         */
+        yl = subsonic_hpf_process_sample(yl, 0U);
+        yr = subsonic_hpf_process_sample(yr, 1U);
+
+        if (loudness_active) {
+            if (!s_output_state.filter_initialized[0]) {
+                s_output_state.low_lp[0] = yl;
+                s_output_state.filter_initialized[0] = true;
+            }
+            if (!s_output_state.filter_initialized[1]) {
+                s_output_state.low_lp[1] = yr;
+                s_output_state.filter_initialized[1] = true;
+            }
+
+            s_output_state.low_lp[0] += character_filters.loudness_low_alpha *
+                (yl - s_output_state.low_lp[0]);
+            s_output_state.low_lp[1] += character_filters.loudness_low_alpha *
+                (yr - s_output_state.low_lp[1]);
+            yl += s_output_state.low_lp[0] * (s_output_state.bass_gain - 1.0f);
+            yr += s_output_state.low_lp[1] * (s_output_state.bass_gain - 1.0f);
+        } else {
+            s_output_state.filter_initialized[0] = false;
+            s_output_state.filter_initialized[1] = false;
         }
 
-        analog_device_model_process_frame(analog_device_model, &yl, &yr);
-        dsp_engine_finish_analog_sample(
-            i, yl, yr, float_out, out, &character_filters,
-            loudness_active, master_linear);
-    }
+        /*
+         * ----------------------------------------------------
+         * Preset master trim. AirPlay volume is applied after Stereo Spatial
+         * by the final I2S output stage.
+         * ----------------------------------------------------
+         */
+        s_output_state.master_gain = smooth_master_gain(
+            s_output_state.master_gain, master_linear);
+        yl *= s_output_state.master_gain;
+        yr *= s_output_state.master_gain;
 
-    if (analog_device_model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
-        analog_device_model_process_block_on_core0(
-            analog_device_model, triode_interstage, frames);
-        for (size_t i = 0; i < frames; ++i) {
-            const float yl = triode_interstage[i * 2U];
-            const float yr = triode_interstage[i * 2U + 1U];
-            dsp_engine_finish_analog_sample(
-                i, yl, yr, float_out, out, &character_filters,
-                loudness_active, master_linear);
+
+        if (float_out) {
+            /* Defer peak control until after Spatial and AirPlay gain. */
+            float_out[i * 2U] = yl;
+            float_out[i * 2U + 1U] = yr;
+        } else {
+            /* Preserve the legacy PCM16 limiter and output range. */
+            const float limiter_knee = 0.94f;
+            const float limiter_range = 0.045f;
+            const float stereo_peak = fmaxf(fabsf(yl), fabsf(yr));
+            if (stereo_peak > limiter_knee) {
+                const float over = stereo_peak - limiter_knee;
+                const float limited_peak =
+                    limiter_knee + over / (1.0f + over / limiter_range);
+                const float linked_gain = limited_peak / stereo_peak;
+                yl *= linked_gain;
+                yr *= linked_gain;
+            }
+            yl = clampf_local(yl, -0.985f, 0.985f);
+            yr = clampf_local(yr, -0.985f, 0.985f);
+            out[i * 2U] = float_to_pcm16_rounded(yl);
+            out[i * 2U + 1U] = float_to_pcm16_rounded(yr);
         }
     }
 
