@@ -726,7 +726,7 @@ void analog_device_model_init(void)
         const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
         const size_t free_bytes = heap_caps_get_free_size(caps);
         const size_t largest_block = heap_caps_get_largest_free_block(caps);
-        const size_t reserve_bytes = 96U * 1024U;
+        const size_t reserve_bytes = 128U * 1024U;
 
         if (free_bytes >= lut_bytes + reserve_bytes &&
             largest_block >= lut_bytes) {
