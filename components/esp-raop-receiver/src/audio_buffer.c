@@ -58,7 +58,7 @@ _Static_assert(OUTPUT_FRAME_MAX_SIZE >=
 
 #define AUDIO_TASK_STACK_SIZE     12288
 #define AUDIO_TASK_PRIORITY       4
-#define AUDIO_TASK_CORE           0
+#define AUDIO_TASK_CORE           1
 
 #define AUDIO_STOP_WAIT_MS        500
 
