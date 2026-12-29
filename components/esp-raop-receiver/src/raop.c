@@ -406,6 +406,10 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 		return false;
 	}
 
+	buf = kd_lookup(headers, "Transport");
+	LOG_INFO("[%p]: RTSP request %s; Transport=%s",
+	         ctx, method, buf ? buf : "<missing>");
+
 	// Reject malformed Apple-Challenge instead of processing the request.
 	if (!apple_challenge(ctx, sock, headers, resp)) {
 		if (body) free(body);
@@ -510,18 +514,29 @@ static bool handle_rtsp(raop_ctx_t *ctx, int sock)
 		char *p;
 		rtp_resp_t rtp = { 0 };
 		short unsigned tport = 0, cport = 0;
+		int tport_parsed = 0, cport_parsed = 0;
 		uint8_t *buffer = NULL;
 		size_t size = 0;
 
 		success = ctx->cmd_cb(RAOP_INT_SETUP, &buffer, &size);
+		LOG_INFO("[%p]: SETUP callback=%s, RTP buffer=%p size=%u",
+		         ctx, success ? "ok" : "failed", buffer, (unsigned)size);
 
-		if ((p = strcasestr(buf, "timing_port")) != NULL) sscanf(p, "%*[^=]=%hu", &tport);
-		if ((p = strcasestr(buf, "control_port")) != NULL) sscanf(p, "%*[^=]=%hu", &cport);
+		if ((p = strcasestr(buf, "timing_port")) != NULL)
+			tport_parsed = (sscanf(p, "%*[^=]=%hu", &tport) == 1);
+		if ((p = strcasestr(buf, "control_port")) != NULL)
+			cport_parsed = (sscanf(p, "%*[^=]=%hu", &cport) == 1);
+
+		LOG_INFO("[%p]: SETUP client ports: control=%u (parsed=%d), timing=%u (parsed=%d)",
+		         ctx, (unsigned)cport, cport_parsed, (unsigned)tport, tport_parsed);
 
 		rtp = rtp_init(ctx->peer, ctx->latency, ctx->rtsp.aeskey, ctx->rtsp.aesiv,
 					   ctx->rtsp.fmtp, cport, tport, buffer, size, ctx->cmd_cb, ctx->data_cb);
 
 		ctx->rtp = rtp.ctx;
+		LOG_INFO("[%p]: SETUP server ports: control=%u timing=%u audio=%u; rtp_ctx=%s",
+		         ctx, (unsigned)rtp.cport, (unsigned)rtp.tport,
+		         (unsigned)rtp.aport, rtp.ctx ? "ok" : "null");
 
 		if ( (cport * tport * rtp.cport * rtp.tport * rtp.aport) != 0 && rtp.ctx) {
 			char *transport;
