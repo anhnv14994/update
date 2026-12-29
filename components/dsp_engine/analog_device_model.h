@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "dsp_engine.h"
 
 #ifdef __cplusplus
@@ -27,6 +28,12 @@ void analog_device_model_process_frame(
     dsp_analog_device_model_t model,
     float *left,
     float *right);
+
+/* Interleaved stereo block handoff to the dedicated low-priority Core 0 worker. */
+void analog_device_model_process_block_on_core0(
+    dsp_analog_device_model_t model,
+    float *interleaved_lr,
+    size_t frames);
 
 #ifdef __cplusplus
 }
