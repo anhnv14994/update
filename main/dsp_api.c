@@ -1,6 +1,5 @@
 #include "dsp_api.h"
 #include "dsp_engine.h"
-#include "analog_device_model.h"
 #include "stereo_spatial.h"
 #include "i2s_output.h"
 #include "esp_log.h"
@@ -31,98 +30,6 @@ static TaskHandle_t s_character_profile_save_task = NULL;
 #define DSP_CHARACTER_V8_VERSION 2U
 #define DSP_CHARACTER_DENSITY_MAGIC 0x48443233U /* "HD23" */
 #define DSP_CHARACTER_DENSITY_VERSION 1U
-
-#define DSP_ANALOG_MODEL_MAGIC   0x41444D31U /* "ADM1" */
-#define DSP_ANALOG_MODEL_VERSION 3U
-#define DSP_ANALOG_MODEL_KEY     "analog_model"
-
-static bool analog_model_id_supported(int model)
-{
-    return model == DSP_ANALOG_DEVICE_NATURAL ||
-           model == DSP_ANALOG_DEVICE_ECC83_TRIODE;
-}
-
-typedef struct {
-    uint32_t magic;
-    uint16_t version;
-    uint8_t model;
-    uint8_t reserved;
-} dsp_analog_model_blob_t;
-
-static esp_err_t load_analog_device_model(void)
-{
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_NATURAL);
-    }
-    if (err != ESP_OK) {
-        (void)dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_NATURAL);
-        return err;
-    }
-
-    dsp_analog_model_blob_t blob;
-    memset(&blob, 0, sizeof(blob));
-    size_t length = sizeof(blob);
-    err = nvs_get_blob(nvs, DSP_ANALOG_MODEL_KEY, &blob, &length);
-    nvs_close(nvs);
-
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_NATURAL);
-    }
-    if (err != ESP_OK || length != sizeof(blob) ||
-        blob.magic != DSP_ANALOG_MODEL_MAGIC ||
-        blob.model >= DSP_ANALOG_DEVICE_MAX) {
-        ESP_LOGW(TAG, "Analog Device Model NVS invalid; using Natural");
-        return dsp_engine_set_analog_device_model(DSP_ANALOG_DEVICE_NATURAL);
-    }
-
-    /*
-     * v1/v2 may contain the retired JFET Class-A ID 3.
-     * Preserve only Triode (ID 1); map every retired/unknown profile to Natural.
-     * v3 accepts only Natural (0) and Triode (1).
-     */
-    int selected_model = DSP_ANALOG_DEVICE_NATURAL;
-    if (blob.version == 1U || blob.version == 2U) {
-        if (blob.model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
-            selected_model = DSP_ANALOG_DEVICE_ECC83_TRIODE;
-        }
-    } else if (blob.version == DSP_ANALOG_MODEL_VERSION &&
-               analog_model_id_supported(blob.model)) {
-        selected_model = blob.model;
-    } else {
-        ESP_LOGW(TAG, "Analog Device Model version/ID retired; using Natural");
-    }
-
-    return dsp_engine_set_analog_device_model(
-        (dsp_analog_device_model_t)selected_model);
-}
-
-static esp_err_t save_analog_device_model(dsp_analog_device_model_t model)
-{
-    if (!analog_model_id_supported((int)model))
-        return ESP_ERR_INVALID_ARG;
-
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
-    if (err != ESP_OK)
-        return err;
-
-    dsp_analog_model_blob_t blob;
-    memset(&blob, 0, sizeof(blob));
-    blob.magic = DSP_ANALOG_MODEL_MAGIC;
-    blob.version = DSP_ANALOG_MODEL_VERSION;
-    blob.model = (uint8_t)model;
-
-    err = nvs_set_blob(nvs, DSP_ANALOG_MODEL_KEY, &blob, sizeof(blob));
-    if (err == ESP_OK)
-        err = nvs_commit(nvs);
-    nvs_close(nvs);
-    return err;
-}
 
 typedef struct {
     uint32_t magic;
@@ -1863,13 +1770,6 @@ static cJSON *build_state_json(void)
         (int)dsp_engine_get_active_preset()
     );
 
-    const dsp_analog_device_model_t analog_model =
-        dsp_engine_get_analog_device_model();
-    cJSON_AddNumberToObject(root, "analog_device_model", (int)analog_model);
-    cJSON_AddStringToObject(root, "analog_device_model_name",
-                            dsp_engine_analog_device_model_name(analog_model));
-    cJSON_AddBoolToObject(root, "legacy_character_active", false);
-
     cJSON_AddNumberToObject(
         root,
         "sample_rate",
@@ -2227,103 +2127,6 @@ static esp_err_t api_enabled_handler(
         return send_error_json(req, 500, "cannot update DSP enabled state");
 
     return send_state(req);
-}
-
-
-// ---------------------------------------------------------------------------
-// Analog Device Model: topology selection + persistent NVS state
-// ---------------------------------------------------------------------------
-
-static esp_err_t api_analog_device_model_handler(httpd_req_t *req)
-{
-    char buf[96];
-    cJSON *body = parse_request_json(req, buf, sizeof(buf));
-    if (!body)
-        return send_error_json(req, 400, "invalid or empty json");
-
-    cJSON *item = cJSON_GetObjectItemCaseSensitive(body, "model");
-    if (!cJSON_IsNumber(item) ||
-        item->valuedouble != (double)item->valueint ||
-        !analog_model_id_supported(item->valueint)) {
-        cJSON_Delete(body);
-        return send_error_json(req, 400, "invalid analog device model id");
-    }
-
-    const dsp_analog_device_model_t model =
-        (dsp_analog_device_model_t)item->valueint;
-    cJSON_Delete(body);
-
-    /*
-     * Persist first so a storage failure cannot leave the runtime mode changed
-     * while reboot would restore the previous mode. The engine setter is
-     * deterministic for the two IDs validated above.
-     */
-    const dsp_analog_device_model_t previous_model =
-        dsp_engine_get_analog_device_model();
-    esp_err_t err = save_analog_device_model(model);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Analog Device Model NVS save failed: %s",
-                 esp_err_to_name(err));
-        return send_error_json(req, 500,
-                               "analog device model not changed; NVS save failed");
-    }
-
-    err = dsp_engine_set_analog_device_model(model);
-    if (err != ESP_OK) {
-        const esp_err_t rollback_err =
-            save_analog_device_model(previous_model);
-        if (rollback_err != ESP_OK) {
-            ESP_LOGE(TAG, "Analog Device Model NVS rollback failed: %s",
-                     esp_err_to_name(rollback_err));
-        }
-        return send_error_json(req, 500, "analog device model activation failed");
-    }
-
-    return send_state(req);
-}
-
-/* Read-only Program-Adaptive telemetry; no controls or engine mutation. */
-static esp_err_t api_analog_device_diag_handler(httpd_req_t *req)
-{
-    analog_device_model_telemetry_t telemetry;
-    analog_device_model_get_telemetry(&telemetry);
-
-    cJSON *root = cJSON_CreateObject();
-    if (!root) {
-        httpd_resp_send_500(req);
-        return ESP_FAIL;
-    }
-
-    cJSON_AddBoolToObject(
-        root, "triode_selected",
-        dsp_engine_get_analog_device_model() ==
-            DSP_ANALOG_DEVICE_ECC83_TRIODE);
-    cJSON_AddNumberToObject(root, "density_pct",
-                            (double)telemetry.program_density * 100.0);
-    cJSON_AddNumberToObject(root, "transient_pct",
-                            (double)telemetry.transient_guard * 100.0);
-    cJSON_AddNumberToObject(root, "drive_pct",
-                            (double)telemetry.drive_gain * 100.0);
-    cJSON_AddBoolToObject(root, "current_lut_internal_sram",
-                           telemetry.current_lut_internal_sram);
-    cJSON_AddNumberToObject(root, "cycles_avg_per_frame",
-                            telemetry.cycles_avg_per_frame);
-    cJSON_AddNumberToObject(root, "cycles_max_per_frame",
-                            telemetry.cycles_max_per_frame);
-
-    char *json = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!json) {
-        httpd_resp_send_500(req);
-        return ESP_FAIL;
-    }
-
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    const esp_err_t send_err = httpd_resp_send(
-        req, json, HTTPD_RESP_USE_STRLEN);
-    free(json);
-    return send_err;
 }
 
 
@@ -3657,12 +3460,6 @@ esp_err_t dsp_api_register(
         }
     }
 
-    /* Restore the independent analog-device selection before audio routes are used. */
-    esp_err_t model_err = load_analog_device_model();
-    if (model_err != ESP_OK)
-        ESP_LOGW(TAG, "Analog Device Model restore failed: %s; using v8.5.1 baseline",
-                 esp_err_to_name(model_err));
-
     /* Capture the old shared Character once for V1/missing-preset migration. */
     s_legacy_character_valid =
         (dsp_engine_get_character(&s_legacy_character) == ESP_OK);
@@ -3697,18 +3494,6 @@ esp_err_t dsp_api_register(
             .uri = "/api/dsp/enabled",
             .method = HTTP_POST,
             .handler = api_enabled_handler
-        },
-
-        {
-            .uri = "/api/dsp/analog_model",
-            .method = HTTP_POST,
-            .handler = api_analog_device_model_handler
-        },
-
-        {
-            .uri = "/api/dsp/analog_diag",
-            .method = HTTP_GET,
-            .handler = api_analog_device_diag_handler
         },
 
         {
