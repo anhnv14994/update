@@ -4,7 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HihiFi · DSP</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=9302">
+<link rel="alternate icon" type="image/x-icon" href="/favicon.ico?v=9302">
+<link rel="shortcut icon" href="/favicon.ico?v=9302">
 <meta name="theme-color" content="#090d14">
 
 <style>
@@ -145,7 +147,11 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 
   <div class="titlebar">
     <div class="brand-lockup">
-      <img class="brand-icon" src="/favicon.svg" alt="" width="46" height="46">
+      <svg class="brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="HihiFi logo">
+        <defs><linearGradient id="brandBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#252b37"/><stop offset="1" stop-color="#0d1119"/></linearGradient></defs>
+        <rect width="64" height="64" rx="17" fill="url(#brandBg)"/>
+        <path d="M39 8v32.1c-2.1-2.1-6.2-2.8-10.3-1.5-5.2 1.7-8.2 6-6.9 9.7 1.2 3.7 6.2 5.3 11.3 3.6 4.2-1.4 7-4.3 7-7.3V19.2l13.1-3.1V7.8L39 10.9V8z" fill="#ff9f0a"/>
+      </svg>
       <div class="brand-copy">
         <div class="brand-name">HIHI<span>FI</span></div>
         <div class="brand-subtitle">DSP CONTROL · AIRPLAY RECEIVER</div>
@@ -2163,6 +2169,7 @@ async function refresh(){
 function renderAll(){
   renderPeqMemory();
   renderBands();
+  renderPeqGraph();
   renderMaster();
   renderCharacter();
   document

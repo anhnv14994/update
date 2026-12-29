@@ -5,6 +5,7 @@
 #include "esp_http_server.h"
 #include "esp_system.h"
 #include <string.h>
+#include <stdint.h>
 #include <ctype.h>
 #include <stdio.h>
 #include "esp_ota_ops.h"
@@ -24,6 +25,8 @@ extern const char web_style_css_start[] asm("_binary_web_style_css_start");
 extern const char web_style_css_end[]   asm("_binary_web_style_css_end");
 extern const char web_favicon_svg_start[] asm("_binary_web_favicon_svg_start");
 extern const char web_favicon_svg_end[]   asm("_binary_web_favicon_svg_end");
+extern const uint8_t web_favicon_ico_start[] asm("_binary_web_favicon_ico_start");
+extern const uint8_t web_favicon_ico_end[]   asm("_binary_web_favicon_ico_end");
 
 static void str_replace(const char *src, const char *placeholder,
                         const char *value, char *dst, size_t dst_len)
@@ -403,9 +406,18 @@ static esp_err_t style_handler(httpd_req_t *req)
 static esp_err_t favicon_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "image/svg+xml");
-    httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=86400");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
     httpd_resp_send(req, web_favicon_svg_start,
                     web_favicon_svg_end - web_favicon_svg_start);
+    return ESP_OK;
+}
+
+static esp_err_t favicon_ico_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "image/x-icon");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
+    httpd_resp_send(req, (const char *)web_favicon_ico_start,
+                    web_favicon_ico_end - web_favicon_ico_start);
     return ESP_OK;
 }
 
@@ -477,6 +489,12 @@ httpd_handle_t web_server_start(void)
         .handler = favicon_handler, .user_ctx = NULL
     };
     httpd_register_uri_handler(server, &favicon_uri);
+
+    httpd_uri_t favicon_ico_uri = {
+        .uri = "/favicon.ico", .method = HTTP_GET,
+        .handler = favicon_ico_handler, .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &favicon_ico_uri);
 
     httpd_uri_t save_wifi_uri = {
         .uri = "/save/wifi", .method = HTTP_POST,
