@@ -13,6 +13,7 @@ typedef struct {
     float program_density;
     float transient_guard;
     float drive_gain;
+    bool current_lut_internal_sram;
     uint32_t cycles_avg_per_frame;
     uint32_t cycles_max_per_frame;
 } analog_device_model_telemetry_t;
