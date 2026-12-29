@@ -19,28 +19,6 @@ extern "C" {
 #define DSP_NUM_PRESETS        4
 
 /* ============================================================
- * Analog Device Models (v9.1)
- * ============================================================ */
-
-/*
- * User-selectable v9.1 modes:
- * 0 = Natural
- * 1 = ECC83 / 12AX7 Triode
- *
- * IDs 2..5 are retired and reserved for NVS compatibility. Never reuse them.
- */
-typedef enum {
-    DSP_ANALOG_DEVICE_NATURAL = 0,
-    DSP_ANALOG_DEVICE_LEGACY_CHARACTER = DSP_ANALOG_DEVICE_NATURAL,
-    DSP_ANALOG_DEVICE_ECC83_TRIODE = 1,
-    DSP_ANALOG_DEVICE_ECC82_CATHODE_FOLLOWER = 2, /* retired */
-    DSP_ANALOG_DEVICE_JFET_CLASS_A = 3,            /* retired; reserved ID */
-    DSP_ANALOG_DEVICE_NE5532_FEEDBACK = 4,         /* retired */
-    DSP_ANALOG_DEVICE_BJT_CLASS_A = 5,             /* retired */
-    DSP_ANALOG_DEVICE_MAX
-} dsp_analog_device_model_t;
-
-/* ============================================================
  * Presets
  * ============================================================ */
 
@@ -207,11 +185,6 @@ typedef struct {
  * ============================================================ */
 
 esp_err_t dsp_engine_init(void);
-
-/* Global analog circuit model selection; persisted by dsp_api in its own NVS key. */
-esp_err_t dsp_engine_set_analog_device_model(dsp_analog_device_model_t model);
-dsp_analog_device_model_t dsp_engine_get_analog_device_model(void);
-const char *dsp_engine_analog_device_model_name(dsp_analog_device_model_t model);
 
 /* Request audio-task-owned filter/history reset at the next PCM block. */
 void dsp_engine_request_stream_reset(void);
