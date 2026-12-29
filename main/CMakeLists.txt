@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "main.c" "wifi_manager.c" "web_server.c" "config_manager.c" "dsp_api.c"
     INCLUDE_DIRS "."
-    EMBED_TXTFILES "web_config.html" "web_update.html" "web_style.css" "web_dsp.html"
+    EMBED_TXTFILES "web_config.html" "web_update.html" "web_style.css" "web_dsp.html" "web_favicon.svg"
     PRIV_REQUIRES
         nvs_flash
         esp_wifi
@@ -14,7 +14,6 @@ idf_component_register(
         esp-raop-receiver
         wled_sync
         dsp_engine
-        stereo_spatial
         web_log
         json
         esp_system

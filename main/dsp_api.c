@@ -1,7 +1,5 @@
 #include "dsp_api.h"
 #include "dsp_engine.h"
-#include "analog_device_model.h"
-#include "stereo_spatial.h"
 #include "i2s_output.h"
 #include "esp_log.h"
 #include "cJSON.h"
@@ -12,9 +10,6 @@
 #include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
-extern stereo_spatial_ctx_t *g_stereo_ctx;
-void stereo_spatial_get_config(const stereo_spatial_ctx_t *ctx, stereo_spatial_config_t *cfg);
 
 static const char *TAG = "dsp_api";
 static TaskHandle_t s_character_profile_save_task = NULL;
@@ -31,98 +26,6 @@ static TaskHandle_t s_character_profile_save_task = NULL;
 #define DSP_CHARACTER_V8_VERSION 2U
 #define DSP_CHARACTER_DENSITY_MAGIC 0x48443233U /* "HD23" */
 #define DSP_CHARACTER_DENSITY_VERSION 1U
-
-#define DSP_ANALOG_MODEL_MAGIC   0x41444D31U /* "ADM1" */
-#define DSP_ANALOG_MODEL_VERSION 3U
-#define DSP_ANALOG_MODEL_KEY     "analog_model"
-
-static bool analog_model_id_supported(int model)
-{
-    return model == DSP_ANALOG_DEVICE_NATURAL ||
-           model == DSP_ANALOG_DEVICE_ECC83_TRIODE;
-}
-
-typedef struct {
-    uint32_t magic;
-    uint16_t version;
-    uint8_t model;
-    uint8_t reserved;
-} dsp_analog_model_blob_t;
-
-static esp_err_t load_analog_device_model(void)
-{
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READONLY, &nvs);
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_NATURAL);
-    }
-    if (err != ESP_OK) {
-        (void)dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_NATURAL);
-        return err;
-    }
-
-    dsp_analog_model_blob_t blob;
-    memset(&blob, 0, sizeof(blob));
-    size_t length = sizeof(blob);
-    err = nvs_get_blob(nvs, DSP_ANALOG_MODEL_KEY, &blob, &length);
-    nvs_close(nvs);
-
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        return dsp_engine_set_analog_device_model(
-            DSP_ANALOG_DEVICE_NATURAL);
-    }
-    if (err != ESP_OK || length != sizeof(blob) ||
-        blob.magic != DSP_ANALOG_MODEL_MAGIC ||
-        blob.model >= DSP_ANALOG_DEVICE_MAX) {
-        ESP_LOGW(TAG, "Analog Device Model NVS invalid; using Natural");
-        return dsp_engine_set_analog_device_model(DSP_ANALOG_DEVICE_NATURAL);
-    }
-
-    /*
-     * v1/v2 may contain the retired JFET Class-A ID 3.
-     * Preserve only Triode (ID 1); map every retired/unknown profile to Natural.
-     * v3 accepts only Natural (0) and Triode (1).
-     */
-    int selected_model = DSP_ANALOG_DEVICE_NATURAL;
-    if (blob.version == 1U || blob.version == 2U) {
-        if (blob.model == DSP_ANALOG_DEVICE_ECC83_TRIODE) {
-            selected_model = DSP_ANALOG_DEVICE_ECC83_TRIODE;
-        }
-    } else if (blob.version == DSP_ANALOG_MODEL_VERSION &&
-               analog_model_id_supported(blob.model)) {
-        selected_model = blob.model;
-    } else {
-        ESP_LOGW(TAG, "Analog Device Model version/ID retired; using Natural");
-    }
-
-    return dsp_engine_set_analog_device_model(
-        (dsp_analog_device_model_t)selected_model);
-}
-
-static esp_err_t save_analog_device_model(dsp_analog_device_model_t model)
-{
-    if (!analog_model_id_supported((int)model))
-        return ESP_ERR_INVALID_ARG;
-
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
-    if (err != ESP_OK)
-        return err;
-
-    dsp_analog_model_blob_t blob;
-    memset(&blob, 0, sizeof(blob));
-    blob.magic = DSP_ANALOG_MODEL_MAGIC;
-    blob.version = DSP_ANALOG_MODEL_VERSION;
-    blob.model = (uint8_t)model;
-
-    err = nvs_set_blob(nvs, DSP_ANALOG_MODEL_KEY, &blob, sizeof(blob));
-    if (err == ESP_OK)
-        err = nvs_commit(nvs);
-    nvs_close(nvs);
-    return err;
-}
 
 typedef struct {
     uint32_t magic;
@@ -166,9 +69,9 @@ typedef struct {
     dsp_character_hf_v2_t hf_v2;
     uint8_t dynamic_loudness_enabled;
     uint8_t dynamic_bass_max_db;
-    uint8_t spatial_mode;
-    uint8_t enable_width_eq;
-    uint8_t enable_decorrelator;
+    uint8_t reserved_spatial_mode;
+    uint8_t reserved_width_eq;
+    uint8_t reserved_decorrelator;
     dsp_character_v8_config_t v8;
     uint8_t p3_meter_enabled;
     uint8_t dynamic_reference_spl_db;
@@ -539,9 +442,9 @@ typedef struct {
     uint8_t hf_a_strength_pct;
     uint8_t hf_b_strength_pct;
     uint8_t dynamic_loudness_enabled;
-    uint8_t spatial_mode;
-    uint8_t enable_width_eq;
-    uint8_t enable_decorrelator;
+    uint8_t reserved_spatial_mode;
+    uint8_t reserved_width_eq;
+    uint8_t reserved_decorrelator;
 } dsp_preset_options_v1_blob_t;
 
 /* V2 was used briefly before DSP master bypass was added to the snapshot. */
@@ -553,9 +456,9 @@ typedef struct {
     uint8_t hf_a_strength_pct;
     uint8_t hf_b_strength_pct;
     uint8_t dynamic_loudness_enabled;
-    uint8_t spatial_mode;
-    uint8_t enable_width_eq;
-    uint8_t enable_decorrelator;
+    uint8_t reserved_spatial_mode;
+    uint8_t reserved_width_eq;
+    uint8_t reserved_decorrelator;
     uint8_t character_stage_mask;
     uint8_t character_feature_mask;
     dsp_character_t character;
@@ -571,9 +474,9 @@ typedef struct {
     uint8_t hf_a_strength_pct;
     uint8_t hf_b_strength_pct;
     uint8_t dynamic_loudness_enabled;
-    uint8_t spatial_mode;
-    uint8_t enable_width_eq;
-    uint8_t enable_decorrelator;
+    uint8_t reserved_spatial_mode;
+    uint8_t reserved_width_eq;
+    uint8_t reserved_decorrelator;
     uint8_t character_stage_mask;
     uint8_t character_feature_mask;
     dsp_character_t character;
@@ -589,9 +492,9 @@ typedef struct {
     uint8_t hf_a_strength_pct;
     uint8_t hf_b_strength_pct;
     uint8_t dynamic_loudness_enabled;
-    uint8_t spatial_mode;
-    uint8_t enable_width_eq;
-    uint8_t enable_decorrelator;
+    uint8_t reserved_spatial_mode;
+    uint8_t reserved_width_eq;
+    uint8_t reserved_decorrelator;
     uint8_t character_stage_mask;
     uint8_t character_feature_mask;
     dsp_character_t character;
@@ -608,9 +511,9 @@ typedef struct {
     uint8_t hf_a_strength_pct;
     uint8_t hf_b_strength_pct;
     uint8_t dynamic_loudness_enabled;
-    uint8_t spatial_mode;
-    uint8_t enable_width_eq;
-    uint8_t enable_decorrelator;
+    uint8_t reserved_spatial_mode;
+    uint8_t reserved_width_eq;
+    uint8_t reserved_decorrelator;
     uint8_t character_stage_mask;
     uint8_t character_feature_mask;
     dsp_character_t character;
@@ -668,15 +571,7 @@ static void apply_default_preset_options(void)
     (void)dsp_engine_set_character_diagnostics(
         DSP_CHARACTER_STAGE_MASK_ALL, DSP_CHARACTER_FEATURE_MASK_ALL);
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t cfg = {
-            .mode = STEREO_SPATIAL_MODE_OFF,
-            .enable_width_eq = false,
-            .enable_decorrelator = false
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &cfg);
     }
-}
 
 static bool preset_options_v1_valid(const dsp_preset_options_v1_blob_t *blob)
 {
@@ -686,9 +581,6 @@ static bool preset_options_v1_valid(const dsp_preset_options_v1_blob_t *blob)
         blob->hf_a_enabled <= 1U &&
         blob->hf_b_enabled <= 1U &&
         blob->dynamic_loudness_enabled <= 1U &&
-        blob->spatial_mode <= STEREO_SPATIAL_MODE_WIDE &&
-        blob->enable_width_eq <= 1U &&
-        blob->enable_decorrelator <= 1U &&
         blob->hf_a_strength_pct <= 100U &&
         blob->hf_b_strength_pct <= 100U;
 }
@@ -726,15 +618,7 @@ static esp_err_t apply_legacy_preset_options(
     (void)dsp_engine_set_character_diagnostics(
         DSP_CHARACTER_STAGE_MASK_ALL, DSP_CHARACTER_FEATURE_MASK_ALL);
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t cfg = {
-            .mode = (stereo_spatial_mode_t)old->spatial_mode,
-            .enable_width_eq = old->enable_width_eq != 0U,
-            .enable_decorrelator = old->enable_decorrelator != 0U
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &cfg);
-    }
-
+    
     ESP_LOGI(TAG, "Preset %d V1 options migrated to complete per-preset settings",
              (int)id);
     err = load_character_v8_options(id);
@@ -757,9 +641,6 @@ static bool preset_options_v2_valid(const dsp_preset_options_v2_blob_t *blob)
         blob->hf_a_strength_pct <= 100U &&
         blob->hf_b_strength_pct <= 100U &&
         blob->dynamic_loudness_enabled <= 1U &&
-        blob->spatial_mode <= STEREO_SPATIAL_MODE_WIDE &&
-        blob->enable_width_eq <= 1U &&
-        blob->enable_decorrelator <= 1U &&
         (blob->character_stage_mask & (uint8_t)~DSP_CHARACTER_STAGE_MASK_ALL) == 0U &&
         (blob->character_feature_mask & (uint8_t)~DSP_CHARACTER_FEATURE_MASK_ALL) == 0U;
 }
@@ -806,15 +687,7 @@ static esp_err_t apply_v2_preset_options(
     if (err != ESP_OK)
         return err;
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t cfg = {
-            .mode = (stereo_spatial_mode_t)old->spatial_mode,
-            .enable_width_eq = old->enable_width_eq != 0U,
-            .enable_decorrelator = old->enable_decorrelator != 0U
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &cfg);
-    }
-
+    
     ESP_LOGI(TAG, "Preset %d V2 options migrated to V6 complete snapshot", (int)id);
     err = load_character_v8_options(id);
     if (err != ESP_OK)
@@ -837,9 +710,6 @@ static bool preset_options_v3_valid(const dsp_preset_options_v3_blob_t *blob)
         blob->hf_a_strength_pct <= 100U &&
         blob->hf_b_strength_pct <= 100U &&
         blob->dynamic_loudness_enabled <= 1U &&
-        blob->spatial_mode <= STEREO_SPATIAL_MODE_WIDE &&
-        blob->enable_width_eq <= 1U &&
-        blob->enable_decorrelator <= 1U &&
         (blob->version == 3U ||
          (((blob->character_stage_mask & (uint8_t)~DSP_CHARACTER_STAGE_MASK_ALL) == 0U) &&
           ((blob->character_feature_mask & (uint8_t)~DSP_CHARACTER_FEATURE_MASK_ALL) == 0U)));
@@ -891,15 +761,7 @@ static esp_err_t apply_v3_preset_options(
     if (err != ESP_OK)
         return err;
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t cfg = {
-            .mode = (stereo_spatial_mode_t)old->spatial_mode,
-            .enable_width_eq = old->enable_width_eq != 0U,
-            .enable_decorrelator = old->enable_decorrelator != 0U
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &cfg);
-    }
-
+    
     if (dsp_engine_get_enabled() != (old->dsp_enabled != 0U)) {
         err = dsp_engine_set_enabled(old->dsp_enabled != 0U);
         if (err != ESP_OK)
@@ -931,9 +793,6 @@ static bool preset_options_v5_valid(const dsp_preset_options_v5_blob_t *blob)
         blob->hf_b_strength_pct <= 100U &&
         blob->dynamic_loudness_enabled <= 1U &&
         blob->dynamic_bass_max_db <= 5U &&
-        blob->spatial_mode <= STEREO_SPATIAL_MODE_WIDE &&
-        blob->enable_width_eq <= 1U &&
-        blob->enable_decorrelator <= 1U &&
         (blob->character_stage_mask & (uint8_t)~DSP_CHARACTER_STAGE_MASK_ALL) == 0U &&
         (blob->character_feature_mask & (uint8_t)~DSP_CHARACTER_FEATURE_MASK_ALL) == 0U;
 }
@@ -980,15 +839,7 @@ static esp_err_t apply_v5_preset_options(
     if (err != ESP_OK)
         return err;
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t cfg = {
-            .mode = (stereo_spatial_mode_t)old->spatial_mode,
-            .enable_width_eq = old->enable_width_eq != 0U,
-            .enable_decorrelator = old->enable_decorrelator != 0U
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &cfg);
-    }
-
+    
     if (dsp_engine_get_enabled() != (old->dsp_enabled != 0U)) {
         err = dsp_engine_set_enabled(old->dsp_enabled != 0U);
         if (err != ESP_OK)
@@ -1126,8 +977,6 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
          (blob.dynamic_reference_spl_db < 35U || blob.dynamic_reference_spl_db > 80U)) ||
         blob.dynamic_reference_gain_q < 1000U ||
         blob.dynamic_reference_gain_q > 2000000U ||
-        blob.spatial_mode > STEREO_SPATIAL_MODE_WIDE ||
-        blob.enable_width_eq > 1U || blob.enable_decorrelator > 1U ||
         (blob.character_stage_mask & (uint8_t)~DSP_CHARACTER_STAGE_MASK_ALL) != 0U ||
         (blob.character_feature_mask & (uint8_t)~DSP_CHARACTER_FEATURE_MASK_ALL) != 0U) {
         ESP_LOGW(TAG, "Preset %d options invalid; using defaults", (int)id);
@@ -1175,15 +1024,7 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     if (err != ESP_OK)
         return err;
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t cfg = {
-            .mode = (stereo_spatial_mode_t)blob.spatial_mode,
-            .enable_width_eq = blob.enable_width_eq != 0U,
-            .enable_decorrelator = blob.enable_decorrelator != 0U
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &cfg);
-    }
-
+    
     if (dsp_engine_get_enabled() != (blob.dsp_enabled != 0U)) {
         err = dsp_engine_set_enabled(blob.dsp_enabled != 0U);
         if (err != ESP_OK)
@@ -1191,10 +1032,10 @@ static esp_err_t apply_preset_options(dsp_preset_id_t id)
     }
 
     ESP_LOGI(TAG,
-             "Preset %d loaded: DSP=%u Character=%u HF=%u/%u Loudness=%u Spatial=%u A/B=%u/%u",
+             "Preset %d loaded: DSP=%u Character=%u HF=%u/%u Loudness=%u A/B=%u/%u",
              (int)id, blob.dsp_enabled, blob.character.enabled ? 1U : 0U,
              blob.hf_a_enabled, blob.hf_b_enabled,
-             blob.dynamic_loudness_enabled, blob.spatial_mode,
+             blob.dynamic_loudness_enabled,
              blob.character_stage_mask, blob.character_feature_mask);
     err = load_hf_v2_options(id);
     if (err != ESP_OK)
@@ -1244,14 +1085,7 @@ static esp_err_t save_preset_options(dsp_preset_id_t id)
     if (err != ESP_OK)
         return err;
 
-    if (g_stereo_ctx) {
-        stereo_spatial_config_t cfg;
-        stereo_spatial_get_config(g_stereo_ctx, &cfg);
-        blob.spatial_mode = (uint8_t)cfg.mode;
-        blob.enable_width_eq = cfg.enable_width_eq ? 1U : 0U;
-        blob.enable_decorrelator = cfg.enable_decorrelator ? 1U : 0U;
-    }
-
+    
     nvs_handle_t nvs;
     err = nvs_open(DSP_OPTIONS_NS, NVS_READWRITE, &nvs);
     if (err != ESP_OK)
@@ -1275,17 +1109,17 @@ static esp_err_t save_preset_options(dsp_preset_id_t id)
     }
     if (err == ESP_OK) {
         ESP_LOGI(TAG,
-                 "Preset %d saved: DSP=%u Character=%u HF=%u/%u Loudness=%u Spatial=%u A/B=%u/%u",
+                 "Preset %d saved: DSP=%u Character=%u HF=%u/%u Loudness=%u A/B=%u/%u",
                  (int)id, blob.dsp_enabled, blob.character.enabled ? 1U : 0U,
                  blob.hf_a_enabled, blob.hf_b_enabled,
-                 blob.dynamic_loudness_enabled, blob.spatial_mode,
+                 blob.dynamic_loudness_enabled,
                  blob.character_stage_mask, blob.character_feature_mask);
     }
     return err;
 }
 
 /* Character profiles are independent of PEQ preset snapshots. Every
- * profile keeps its own Character/HF/V8/Sub Bass/Spatial state in NVS. */
+ * profile keeps its own Character/HF/V8/Sub Bass state in NVS. */
 static const char *character_profile_key(dsp_character_mode_t mode)
 {
     if (mode == DSP_CHARACTER_NEARFIELD) return "char_near";
@@ -1306,8 +1140,6 @@ static bool character_profile_blob_valid(
         blob->hf_a_strength_pct > 100U || blob->hf_b_strength_pct > 100U ||
         blob->dynamic_loudness_enabled > 1U ||
         blob->dynamic_bass_max_db > 5U ||
-        blob->spatial_mode > STEREO_SPATIAL_MODE_WIDE ||
-        blob->enable_width_eq > 1U || blob->enable_decorrelator > 1U ||
         blob->v8.p1_strength_pct > 100U ||
         blob->v8.p2_strength_pct > 100U ||
         blob->v8.p3_budget_pct < 5U || blob->v8.p3_budget_pct > 80U ||
@@ -1396,19 +1228,7 @@ static esp_err_t save_character_profile(dsp_character_mode_t mode)
         dsp_engine_get_dynamic_loudness() ? 1U : 0U;
     blob.dynamic_bass_max_db = dsp_engine_get_dynamic_bass_max_db();
 
-    if (g_stereo_ctx) {
-        stereo_spatial_config_t spatial;
-        stereo_spatial_get_config(g_stereo_ctx, &spatial);
-        blob.spatial_mode = (uint8_t)spatial.mode;
-        blob.enable_width_eq = spatial.enable_width_eq ? 1U : 0U;
-        blob.enable_decorrelator = spatial.enable_decorrelator ? 1U : 0U;
-    } else {
-        blob.spatial_mode = (mode == DSP_CHARACTER_ROOM)
-            ? STEREO_SPATIAL_MODE_NATURAL : STEREO_SPATIAL_MODE_OFF;
-        blob.enable_width_eq = (mode == DSP_CHARACTER_ROOM) ? 1U : 0U;
-        blob.enable_decorrelator = 0U;
-    }
-
+    
     err = dsp_engine_get_character_v8_config(&blob.v8);
     if (err != ESP_OK) return err;
 
@@ -1565,15 +1385,7 @@ static esp_err_t apply_character_profile_blob(
         blob->p3_meter_enabled != 0U);
     if (err != ESP_OK) return err;
 
-    if (g_stereo_ctx) {
-        const stereo_spatial_config_t spatial = {
-            .mode = (stereo_spatial_mode_t)blob->spatial_mode,
-            .enable_width_eq = blob->enable_width_eq != 0U,
-            .enable_decorrelator = blob->enable_decorrelator != 0U
-        };
-        stereo_spatial_set_config(g_stereo_ctx, &spatial);
-    }
-
+    
     return ESP_OK;
 }
 
@@ -1863,13 +1675,6 @@ static cJSON *build_state_json(void)
         (int)dsp_engine_get_active_preset()
     );
 
-    const dsp_analog_device_model_t analog_model =
-        dsp_engine_get_analog_device_model();
-    cJSON_AddNumberToObject(root, "analog_device_model", (int)analog_model);
-    cJSON_AddStringToObject(root, "analog_device_model_name",
-                            dsp_engine_analog_device_model_name(analog_model));
-    cJSON_AddBoolToObject(root, "legacy_character_active", false);
-
     cJSON_AddNumberToObject(
         root,
         "sample_rate",
@@ -1882,55 +1687,6 @@ static cJSON *build_state_json(void)
                           dsp_engine_get_dynamic_loudness());
     cJSON_AddNumberToObject(root, "dynamic_bass_max_db",
                             dsp_engine_get_dynamic_bass_max_db());
-
-
-    // ---------------------------------------------------------
-    // Stereo Spatial
-    // ---------------------------------------------------------
-
-    int spatial_mode = 0;
-
-    bool enable_width_eq = false;
-    bool enable_decorrelator = false;
-
-
-    if (g_stereo_ctx) {
-
-        stereo_spatial_config_t cfg;
-
-        stereo_spatial_get_config(
-            g_stereo_ctx,
-            &cfg
-        );
-
-        spatial_mode =
-            (int)cfg.mode;
-
-        enable_width_eq =
-            cfg.enable_width_eq;
-
-        enable_decorrelator =
-            cfg.enable_decorrelator;
-    }
-
-
-    cJSON_AddNumberToObject(
-        root,
-        "spatial_mode",
-        spatial_mode
-    );
-
-    cJSON_AddBoolToObject(
-        root,
-        "enable_width_eq",
-        enable_width_eq
-    );
-
-    cJSON_AddBoolToObject(
-        root,
-        "enable_decorrelator",
-        enable_decorrelator
-    );
 
 
     // ---------------------------------------------------------
@@ -2227,103 +1983,6 @@ static esp_err_t api_enabled_handler(
         return send_error_json(req, 500, "cannot update DSP enabled state");
 
     return send_state(req);
-}
-
-
-// ---------------------------------------------------------------------------
-// Analog Device Model: topology selection + persistent NVS state
-// ---------------------------------------------------------------------------
-
-static esp_err_t api_analog_device_model_handler(httpd_req_t *req)
-{
-    char buf[96];
-    cJSON *body = parse_request_json(req, buf, sizeof(buf));
-    if (!body)
-        return send_error_json(req, 400, "invalid or empty json");
-
-    cJSON *item = cJSON_GetObjectItemCaseSensitive(body, "model");
-    if (!cJSON_IsNumber(item) ||
-        item->valuedouble != (double)item->valueint ||
-        !analog_model_id_supported(item->valueint)) {
-        cJSON_Delete(body);
-        return send_error_json(req, 400, "invalid analog device model id");
-    }
-
-    const dsp_analog_device_model_t model =
-        (dsp_analog_device_model_t)item->valueint;
-    cJSON_Delete(body);
-
-    /*
-     * Persist first so a storage failure cannot leave the runtime mode changed
-     * while reboot would restore the previous mode. The engine setter is
-     * deterministic for the two IDs validated above.
-     */
-    const dsp_analog_device_model_t previous_model =
-        dsp_engine_get_analog_device_model();
-    esp_err_t err = save_analog_device_model(model);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Analog Device Model NVS save failed: %s",
-                 esp_err_to_name(err));
-        return send_error_json(req, 500,
-                               "analog device model not changed; NVS save failed");
-    }
-
-    err = dsp_engine_set_analog_device_model(model);
-    if (err != ESP_OK) {
-        const esp_err_t rollback_err =
-            save_analog_device_model(previous_model);
-        if (rollback_err != ESP_OK) {
-            ESP_LOGE(TAG, "Analog Device Model NVS rollback failed: %s",
-                     esp_err_to_name(rollback_err));
-        }
-        return send_error_json(req, 500, "analog device model activation failed");
-    }
-
-    return send_state(req);
-}
-
-/* Read-only Program-Adaptive telemetry; no controls or engine mutation. */
-static esp_err_t api_analog_device_diag_handler(httpd_req_t *req)
-{
-    analog_device_model_telemetry_t telemetry;
-    analog_device_model_get_telemetry(&telemetry);
-
-    cJSON *root = cJSON_CreateObject();
-    if (!root) {
-        httpd_resp_send_500(req);
-        return ESP_FAIL;
-    }
-
-    cJSON_AddBoolToObject(
-        root, "triode_selected",
-        dsp_engine_get_analog_device_model() ==
-            DSP_ANALOG_DEVICE_ECC83_TRIODE);
-    cJSON_AddNumberToObject(root, "density_pct",
-                            (double)telemetry.program_density * 100.0);
-    cJSON_AddNumberToObject(root, "transient_pct",
-                            (double)telemetry.transient_guard * 100.0);
-    cJSON_AddNumberToObject(root, "drive_pct",
-                            (double)telemetry.drive_gain * 100.0);
-    cJSON_AddBoolToObject(root, "current_lut_internal_sram",
-                           telemetry.current_lut_internal_sram);
-    cJSON_AddNumberToObject(root, "cycles_avg_per_frame",
-                            telemetry.cycles_avg_per_frame);
-    cJSON_AddNumberToObject(root, "cycles_max_per_frame",
-                            telemetry.cycles_max_per_frame);
-
-    char *json = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!json) {
-        httpd_resp_send_500(req);
-        return ESP_FAIL;
-    }
-
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    const esp_err_t send_err = httpd_resp_send(
-        req, json, HTTPD_RESP_USE_STRLEN);
-    free(json);
-    return send_err;
 }
 
 
@@ -2793,12 +2452,11 @@ static esp_err_t character_profile_selection_state(
     dsp_character_hf_v2_t *hf_v2,
     dsp_character_v8_config_t *v8,
     bool *loudness_enabled,
-    stereo_spatial_config_t *spatial,
     bool *p3_meter_enabled)
 {
     if (!character || !hf_a_enabled || !hf_b_enabled ||
         !hf_a_strength || !hf_b_strength || !bass_max_db || !hf_v2 ||
-        !v8 || !loudness_enabled || !spatial || !p3_meter_enabled)
+        !v8 || !loudness_enabled || !p3_meter_enabled)
         return ESP_ERR_INVALID_ARG;
 
     dsp_character_profile_blob_t blob;
@@ -2813,9 +2471,6 @@ static esp_err_t character_profile_selection_state(
         *hf_v2 = blob.hf_v2;
         *v8 = blob.v8;
         *loudness_enabled = blob.dynamic_loudness_enabled != 0U;
-        spatial->mode = (stereo_spatial_mode_t)blob.spatial_mode;
-        spatial->enable_width_eq = blob.enable_width_eq != 0U;
-        spatial->enable_decorrelator = blob.enable_decorrelator != 0U;
         *p3_meter_enabled = blob.p3_meter_enabled != 0U;
         return ESP_OK;
     }
@@ -2836,10 +2491,6 @@ static esp_err_t character_profile_selection_state(
     character_v8_defaults_for_mode(mode, v8);
     *loudness_enabled = true;
     *p3_meter_enabled = false;
-    spatial->mode = (mode == DSP_CHARACTER_ROOM)
-        ? STEREO_SPATIAL_MODE_NATURAL : STEREO_SPATIAL_MODE_OFF;
-    spatial->enable_width_eq = (mode == DSP_CHARACTER_ROOM);
-    spatial->enable_decorrelator = false;
     return ESP_OK;
 }
 
@@ -2869,11 +2520,6 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     memset(&voicing_v8, 0, sizeof(voicing_v8));
     bool voicing_loudness_enabled = true;
     bool voicing_p3_meter_enabled = false;
-    stereo_spatial_config_t voicing_spatial = {
-        .mode = STEREO_SPATIAL_MODE_OFF,
-        .enable_width_eq = false,
-        .enable_decorrelator = false
-    };
     esp_err_t err = ESP_OK;
 
     cJSON *profile = cJSON_GetObjectItem(body, "profile");
@@ -2902,8 +2548,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
             &current, &voicing_hf_a_enabled, &voicing_hf_b_enabled,
             &voicing_hf_a_strength, &voicing_hf_b_strength,
             &voicing_bass_max_db, &voicing_hf_v2, &voicing_v8,
-            &voicing_loudness_enabled, &voicing_spatial,
-            &voicing_p3_meter_enabled);
+            &voicing_loudness_enabled, &voicing_p3_meter_enabled);
         if (err != ESP_OK) {
             cJSON_Delete(body);
             return send_error_json(req, 500, "cannot load Character profile");
@@ -2930,8 +2575,7 @@ static esp_err_t api_character_handler(httpd_req_t *req)
                 &current, &voicing_hf_a_enabled, &voicing_hf_b_enabled,
                 &voicing_hf_a_strength, &voicing_hf_b_strength,
                 &voicing_bass_max_db, &voicing_hf_v2, &voicing_v8,
-                &voicing_loudness_enabled, &voicing_spatial,
-                &voicing_p3_meter_enabled);
+                &voicing_loudness_enabled, &voicing_p3_meter_enabled);
             if (err != ESP_OK) {
                 cJSON_Delete(body);
                 return send_error_json(req, 500, "cannot load Character profile");
@@ -3078,8 +2722,6 @@ static esp_err_t api_character_handler(httpd_req_t *req)
         err = dsp_engine_set_dynamic_loudness(voicing_loudness_enabled);
     if (err == ESP_OK && apply_voicing_profile)
         err = dsp_engine_set_dynamic_bass_max_db(voicing_bass_max_db);
-    if (err == ESP_OK && apply_voicing_profile && g_stereo_ctx)
-        stereo_spatial_set_config(g_stereo_ctx, &voicing_spatial);
     if (err == ESP_OK && apply_voicing_profile)
         err = dsp_engine_set_character_v8_p3_meter(voicing_p3_meter_enabled);
     if (err == ESP_OK && apply_voicing_profile)
@@ -3098,129 +2740,6 @@ static esp_err_t api_character_handler(httpd_req_t *req)
     if (err != ESP_OK)
         return send_error_json(req, 500, "cannot persist active Character profile");
 
-    return send_state(req);
-}
-
-
-// ---------------------------------------------------------------------------
-// Spatial
-// ---------------------------------------------------------------------------
-
-static esp_err_t api_spatial_handler(
-    httpd_req_t *req
-)
-{
-    char buf[256];
-
-    if (read_body(
-            req,
-            buf,
-            sizeof(buf)
-        ) != ESP_OK) {
-
-        return ESP_FAIL;
-    }
-
-
-    cJSON *body =
-        cJSON_Parse(buf);
-
-
-    if (!body)
-        return send_error_json(
-            req,
-            400,
-            "invalid json"
-        );
-
-
-    cJSON *mode =
-        cJSON_GetObjectItem(
-            body,
-            "mode"
-        );
-
-
-    if (!cJSON_IsNumber(mode) ||
-        mode->valueint < 0 ||
-        mode->valueint >
-            STEREO_SPATIAL_MODE_WIDE) {
-
-        cJSON_Delete(body);
-
-        return send_error_json(
-            req,
-            400,
-            "expected 'mode' (0: OFF, 1: NATURAL, 2: WIDE)"
-        );
-    }
-
-
-    if (g_stereo_ctx) {
-
-        stereo_spatial_config_t cfg;
-
-        stereo_spatial_get_config(
-            g_stereo_ctx,
-            &cfg
-        );
-
-
-        cfg.mode =
-            (stereo_spatial_mode_t)
-            mode->valueint;
-
-
-        cJSON *w_eq =
-            cJSON_GetObjectItem(
-                body,
-                "enable_width_eq"
-            );
-
-
-        if (w_eq) {
-
-            cfg.enable_width_eq =
-                cJSON_IsTrue(w_eq) ||
-                (
-                    cJSON_IsNumber(w_eq) &&
-                    w_eq->valueint == 1
-                );
-        }
-
-
-        cJSON *decorr =
-            cJSON_GetObjectItem(
-                body,
-                "enable_decorrelator"
-            );
-
-
-        if (decorr) {
-
-            cfg.enable_decorrelator =
-                cJSON_IsTrue(decorr) ||
-                (
-                    cJSON_IsNumber(decorr) &&
-                    decorr->valueint == 1
-                );
-        }
-
-
-        begin_audio_config_transition();
-        stereo_spatial_set_config(
-            g_stereo_ctx,
-            &cfg
-        );
-        end_audio_config_transition();
-    }
-
-
-    cJSON_Delete(body);
-
-    esp_err_t profile_err = schedule_active_character_profile_save();
-    if (profile_err != ESP_OK)
-        return send_error_json(req, 500, "cannot persist active Character profile");
     return send_state(req);
 }
 
@@ -3525,7 +3044,7 @@ static esp_err_t api_master_handler(
 // SAVE
 //
 // Save DSP bypass, PEQ, master gain, Analog Character, HF A/B,
-// Adaptive Sub Bass, Stereo Spatial, legacy Character masks and V8 controls
+// Adaptive Sub Bass, legacy Character masks and V8 controls
 // as a per-preset snapshot.
 // ---------------------------------------------------------------------------
 
@@ -3656,18 +3175,11 @@ esp_err_t dsp_api_register(
             ESP_LOGW(TAG, "Character profile worker unavailable; saves will be synchronous");
         }
     }
-
-    /* Restore the independent analog-device selection before audio routes are used. */
-    esp_err_t model_err = load_analog_device_model();
-    if (model_err != ESP_OK)
-        ESP_LOGW(TAG, "Analog Device Model restore failed: %s; using v8.5.1 baseline",
-                 esp_err_to_name(model_err));
-
     /* Capture the old shared Character once for V1/missing-preset migration. */
     s_legacy_character_valid =
         (dsp_engine_get_character(&s_legacy_character) == ESP_OK);
 
-    /* NVS + Stereo Spatial are initialized before the DSP routes register. */
+    /* Restore NVS-backed preset options before the DSP routes register. */
     esp_err_t options_err = apply_preset_options(dsp_engine_get_active_preset());
     if (options_err != ESP_OK)
         ESP_LOGW(TAG, "Active preset options load failed: %s",
@@ -3697,18 +3209,6 @@ esp_err_t dsp_api_register(
             .uri = "/api/dsp/enabled",
             .method = HTTP_POST,
             .handler = api_enabled_handler
-        },
-
-        {
-            .uri = "/api/dsp/analog_model",
-            .method = HTTP_POST,
-            .handler = api_analog_device_model_handler
-        },
-
-        {
-            .uri = "/api/dsp/analog_diag",
-            .method = HTTP_GET,
-            .handler = api_analog_device_diag_handler
         },
 
         {
@@ -3757,12 +3257,6 @@ esp_err_t dsp_api_register(
             .uri = "/api/dsp/character_diag",
             .method = HTTP_POST,
             .handler = api_character_diag_handler
-        },
-
-        {
-            .uri = "/api/dsp/spatial",
-            .method = HTTP_POST,
-            .handler = api_spatial_handler
         },
 
         {

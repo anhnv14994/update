@@ -22,6 +22,8 @@ extern const char web_update_html_end[]   asm("_binary_web_update_html_end");
 
 extern const char web_style_css_start[] asm("_binary_web_style_css_start");
 extern const char web_style_css_end[]   asm("_binary_web_style_css_end");
+extern const char web_favicon_svg_start[] asm("_binary_web_favicon_svg_start");
+extern const char web_favicon_svg_end[]   asm("_binary_web_favicon_svg_end");
 
 static void str_replace(const char *src, const char *placeholder,
                         const char *value, char *dst, size_t dst_len)
@@ -398,6 +400,15 @@ static esp_err_t style_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t favicon_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "image/svg+xml");
+    httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=86400");
+    httpd_resp_send(req, web_favicon_svg_start,
+                    web_favicon_svg_end - web_favicon_svg_start);
+    return ESP_OK;
+}
+
 static esp_err_t save_wled_handler(httpd_req_t *req)
 {
     char body[256];
@@ -460,6 +471,12 @@ httpd_handle_t web_server_start(void)
         .handler = style_handler, .user_ctx = NULL
     };
     httpd_register_uri_handler(server, &style_uri);
+
+    httpd_uri_t favicon_uri = {
+        .uri = "/favicon.svg", .method = HTTP_GET,
+        .handler = favicon_handler, .user_ctx = NULL
+    };
+    httpd_register_uri_handler(server, &favicon_uri);
 
     httpd_uri_t save_wifi_uri = {
         .uri = "/save/wifi", .method = HTTP_POST,
