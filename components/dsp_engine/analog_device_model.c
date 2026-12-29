@@ -360,24 +360,18 @@ static inline void triode_lookup_2d_same_cell_pair(
     const float *row1 = table[cathode.index + 1U];
     const uint32_t index = grid_now.index;
 
-    const float row0_start = row0[index];
-    const float row0_delta = row0[index + 1U] - row0_start;
-    const float row1_start = row1[index];
-    const float row1_delta = row1[index + 1U] - row1_start;
-
-    const float now0 =
-        row0_start + grid_now.fraction * row0_delta;
-    const float now1 =
-        row1_start + grid_now.fraction * row1_delta;
-    const float previous0 =
-        row0_start + grid_previous.fraction * row0_delta;
-    const float previous1 =
-        row1_start + grid_previous.fraction * row1_delta;
+    const float cathode_left =
+        row0[index] + cathode.fraction *
+            (row1[index] - row0[index]);
+    const float cathode_right =
+        row0[index + 1U] + cathode.fraction *
+            (row1[index + 1U] - row0[index + 1U]);
+    const float grid_slope = cathode_right - cathode_left;
 
     *value_now =
-        now0 + cathode.fraction * (now1 - now0);
+        cathode_left + grid_now.fraction * grid_slope;
     *value_previous =
-        previous0 + cathode.fraction * (previous1 - previous0);
+        cathode_left + grid_previous.fraction * grid_slope;
 }
 
 /*
@@ -401,35 +395,28 @@ static inline void triode_lookup_2d_adjacent_pair(
     const float *row0 = table[cathode.index];
     const float *row1 = table[cathode.index + 1U];
 
-    const float row0_left = row0[lower_index];
-    const float row0_mid = row0[lower_index + 1U];
-    const float row0_right = row0[lower_index + 2U];
-    const float row1_left = row1[lower_index];
-    const float row1_mid = row1[lower_index + 1U];
-    const float row1_right = row1[lower_index + 2U];
+    const float cathode_left =
+        row0[lower_index] + cathode.fraction *
+            (row1[lower_index] - row0[lower_index]);
+    const float cathode_middle =
+        row0[lower_index + 1U] + cathode.fraction *
+            (row1[lower_index + 1U] - row0[lower_index + 1U]);
+    const float cathode_right =
+        row0[lower_index + 2U] + cathode.fraction *
+            (row1[lower_index + 2U] - row0[lower_index + 2U]);
 
-    const float now_fraction = grid_now.fraction;
-    const float previous_fraction = grid_previous.fraction;
-    const float row0_now = now_is_lower
-        ? row0_left + now_fraction * (row0_mid - row0_left)
-        : row0_mid + now_fraction * (row0_right - row0_mid);
-    const float row1_now = now_is_lower
-        ? row1_left + now_fraction * (row1_mid - row1_left)
-        : row1_mid + now_fraction * (row1_right - row1_mid);
-    const float row0_previous = now_is_lower
-        ? row0_mid + previous_fraction * (row0_right - row0_mid)
-        : row0_left + previous_fraction * (row0_mid - row0_left);
-    const float row1_previous = now_is_lower
-        ? row1_mid + previous_fraction * (row1_right - row1_mid)
-        : row1_left + previous_fraction * (row1_mid - row1_left);
-
-    *value_now =
-        row0_now + cathode.fraction * (row1_now - row0_now);
-    *value_previous =
-        row0_previous +
-        cathode.fraction * (row1_previous - row0_previous);
-    *boundary_value =
-        row0_mid + cathode.fraction * (row1_mid - row0_mid);
+    if (now_is_lower) {
+        *value_now = cathode_left + grid_now.fraction *
+            (cathode_middle - cathode_left);
+        *value_previous = cathode_middle + grid_previous.fraction *
+            (cathode_right - cathode_middle);
+    } else {
+        *value_now = cathode_middle + grid_now.fraction *
+            (cathode_right - cathode_middle);
+        *value_previous = cathode_left + grid_previous.fraction *
+            (cathode_middle - cathode_left);
+    }
+    *boundary_value = cathode_middle;
 }
 
 static inline float triode_antiderivative_row(
@@ -522,9 +509,8 @@ static inline float triode_process_sample(unsigned channel,
     state->input_hp_previous_input = driven_input;
     state->input_hp_previous_output = input_hp;
 
-    const float cathode_voltage = clamp_triode(
-        state->cathode_voltage,
-        TRIODE_CATHODE_MIN_V, TRIODE_CATHODE_MAX_V);
+    /* State is initialized in-range and clamped after every prior update. */
+    const float cathode_voltage = state->cathode_voltage;
 
     /*
      * Compute the cathode axis once and reuse it for all current and ADAA
