@@ -258,10 +258,22 @@ rtp_resp_t rtp_init(struct in_addr host, int latency, char *aeskey, char *aesiv,
 	char *arg;
 	int fmtp[12];
 	bool rc = true;
-	rtp_t *ctx = heap_caps_calloc(1, sizeof(rtp_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	const uint32_t internal_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+	const size_t rtp_ctx_bytes = sizeof(rtp_t);
+	const size_t internal_free_before = heap_caps_get_free_size(internal_caps);
+	const size_t internal_largest_before = heap_caps_get_largest_free_block(internal_caps);
+	rtp_t *ctx = heap_caps_calloc(1, rtp_ctx_bytes, internal_caps);
 	rtp_resp_t resp = { 0, 0, 0, NULL };
 
-	if (!ctx) return resp;
+	if (!ctx) {
+		LOG_ERROR("RTP context allocation failed: need=%u free=%u largest=%u",
+		          (unsigned)rtp_ctx_bytes, (unsigned)internal_free_before,
+		          (unsigned)internal_largest_before);
+		return resp;
+	}
+	LOG_INFO("RTP context allocated: need=%u free_before=%u largest_before=%u",
+	         (unsigned)rtp_ctx_bytes, (unsigned)internal_free_before,
+	         (unsigned)internal_largest_before);
 
 	ctx->host = host;
 	ctx->decrypt = false;
