@@ -1,5 +1,4 @@
 #include "dsp_engine.h"
-#include "analog_device_model.h"
 #include "esp_attr.h"
 #include <math.h>
 #include <stdlib.h>
@@ -132,7 +131,6 @@ static SemaphoreHandle_t s_lock = NULL;
 
 static bool            s_enabled = true;
 static dsp_preset_id_t s_active  = DSP_PRESET_BEO;
-static _Atomic uint32_t s_analog_device_model = DSP_ANALOG_DEVICE_NATURAL;
 
 static dsp_preset_t s_presets[DSP_NUM_PRESETS];
 
@@ -1214,7 +1212,6 @@ static void reset_stream_processing_state(void)
 #endif
     memset(s_subsonic_hpf_state, 0, sizeof(s_subsonic_hpf_state));
     reset_character_states();
-    analog_device_model_reset();
     memset(&s_output_state, 0, sizeof(s_output_state));
     s_output_state.bass_gain = 1.0f;
     s_output_state.master_gain = 1.0f;
@@ -1718,10 +1715,6 @@ esp_err_t dsp_engine_init(void)
 
 
     atomic_store_explicit(&s_stream_reset_requested, false, memory_order_relaxed);
-    atomic_store_explicit(&s_analog_device_model,
-                          DSP_ANALOG_DEVICE_NATURAL,
-                          memory_order_release);
-    analog_device_model_init();
 
     /*
      * Factory defaults.
@@ -1999,57 +1992,8 @@ bool dsp_engine_get_enabled(void)
 
 
 /* ============================================================
- * Analog Device Model selection
- * ============================================================ */
-
-static bool analog_device_model_is_selectable(dsp_analog_device_model_t model)
-{
-    return model == DSP_ANALOG_DEVICE_NATURAL ||
-           model == DSP_ANALOG_DEVICE_ECC83_TRIODE;
-}
-
-esp_err_t dsp_engine_set_analog_device_model(dsp_analog_device_model_t model)
-{
-    if (!analog_device_model_is_selectable(model)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    const uint32_t previous = atomic_exchange_explicit(
-        &s_analog_device_model, (uint32_t)model, memory_order_acq_rel);
-    if (previous != (uint32_t)model) {
-        ESP_LOGI(TAG, "Analog Device Model: %s -> %s",
-                 dsp_engine_analog_device_model_name(
-                     (dsp_analog_device_model_t)previous),
-                 dsp_engine_analog_device_model_name(model));
-    }
-    return ESP_OK;
-}
-
-dsp_analog_device_model_t dsp_engine_get_analog_device_model(void)
-{
-    return (dsp_analog_device_model_t)atomic_load_explicit(
-        &s_analog_device_model, memory_order_acquire);
-}
-
-const char *dsp_engine_analog_device_model_name(dsp_analog_device_model_t model)
-{
-    static const char *names[DSP_ANALOG_DEVICE_MAX] = {
-        [DSP_ANALOG_DEVICE_NATURAL] = "Natural",
-        [DSP_ANALOG_DEVICE_ECC83_TRIODE] = "Triode (ECC83 / 12AX7)",
-    };
-
-    if (model < DSP_ANALOG_DEVICE_NATURAL ||
-        model >= DSP_ANALOG_DEVICE_MAX ||
-        !analog_device_model_is_selectable(model)) {
-        return "Unknown Analog Model";
-    }
-    return names[model];
-}
-
-
-/* ============================================================
  * AirPlay volume reference + Adaptive Sub Bass
- * Actual volume gain is applied after Stereo Spatial in i2s_output.
+ * AirPlay volume is applied at the final I2S output stage.
  * ============================================================ */
 
 esp_err_t dsp_engine_set_output_volume(float volume)
@@ -3177,8 +3121,6 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
     master_linear = cached.master_linear;
     memcpy(coefs, cached.coefs, sizeof(coefs));
     character = cached.character;
-    const dsp_analog_device_model_t analog_device_model =
-        dsp_engine_get_analog_device_model();
     /*
      * Analog Device selection controls only the additional device signature.
      * Character/HF/V8 retain their own saved enable states in every model mode.
@@ -3244,7 +3186,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
         /*
          * Keep subsonic protection, output master trim and optional
          * low-volume compensation active in global bypass. AirPlay volume
-         * is applied after Stereo Spatial by the final I2S output stage.
+         * is applied at the final I2S stage by the final I2S output stage.
          */
         const int16_t *bypass_in = (const int16_t *)pcm_in;
         int16_t *bypass_out = float_out
@@ -3299,7 +3241,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
             right *= s_output_state.master_gain;
 
             if (float_out) {
-                /* Float path is limited once, after Spatial and AirPlay gain. */
+                /* Float path is limited once, after final AirPlay gain. */
                 float_out[frame * 2U] = left;
                 float_out[frame * 2U + 1U] = right;
             } else {
@@ -4573,20 +4515,9 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
         /*
          * ----------------------------------------------------
-         * Analog Device Model
-         * ----------------------------------------------------
-         * Optional topology-specific signature layer. Character has already
-         * processed the signal above; Natural bypasses only this device stage.
-         * A 10 ms crossfade is owned by the audio task; PEQ, Character,
-         * protection, master/headroom and output stages remain independent.
-         */
-        analog_device_model_process_frame(analog_device_model, &yl, &yr);
-
-        /*
-         * ----------------------------------------------------
          * Fixed subsonic protection
          * ----------------------------------------------------
-         * Applied after PEQ + Character/Device Model and before master/limiter.
+         * Applied after PEQ + Character and before master/limiter.
          * Both channels use identical coefficients and independent states.
          */
         yl = subsonic_hpf_process_sample(yl, 0U);
