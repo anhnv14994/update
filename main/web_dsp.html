@@ -1011,6 +1011,27 @@ function activePreset(){
 
 
 /* =========================================================
+   PEQ MEMORY SELECTOR
+   ========================================================= */
+
+function renderPeqMemory(){
+  const el = document.getElementById("peqMemory");
+  if(!el || !state || !Array.isArray(state.presets)) return;
+
+  el.innerHTML = "";
+  state.presets.forEach(p => {
+    const option = document.createElement("option");
+    option.value = String(p.id);
+    option.textContent = presetNames[p.id] || ("PEQ " + p.id);
+    el.appendChild(option);
+  });
+
+  el.value = String(state.active);
+  el.onchange = () => selectPreset(Number(el.value));
+}
+
+
+/* =========================================================
    SELECT PEQ MEMORY
    ========================================================= */
 
