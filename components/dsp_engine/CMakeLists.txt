@@ -5,6 +5,8 @@ idf_component_register(
         nvs_flash
         esp_hw_support
         esp-dsp
+        freertos
+        log
 )
 
 # The sample-rate ECC83 hot path benefits from aggressive local optimization.
