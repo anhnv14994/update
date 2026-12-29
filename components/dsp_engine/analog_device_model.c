@@ -761,6 +761,7 @@ void analog_device_model_get_telemetry(
         &s_telemetry_transient_bits, memory_order_relaxed));
     telemetry->drive_gain = bits_to_float(atomic_load_explicit(
         &s_telemetry_drive_bits, memory_order_relaxed));
+    telemetry->current_lut_internal_sram = s_current_lut_internal_sram;
     telemetry->cycles_avg_per_frame = atomic_load_explicit(
         &s_telemetry_cycles_avg, memory_order_relaxed);
     telemetry->cycles_max_per_frame = atomic_load_explicit(
