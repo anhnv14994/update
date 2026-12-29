@@ -14,7 +14,6 @@ idf_component_register(
         esp-raop-receiver
         wled_sync
         dsp_engine
-        stereo_spatial
         web_log
         json
         esp_system
