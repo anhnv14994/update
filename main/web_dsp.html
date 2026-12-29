@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HihiFi · DSP Sound</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2718%27 fill=%27%23151c27%27/%3E%3Cpath d=%27M27 9v30.2a8 8 0 1 1-6-7.7V15l27-6v25.2a8 8 0 1 1-6-7.7V9z%27 fill=%27%23ff9f0a%27/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23151c27'/%3E%3Cpath d='M30 54V15l24-6v39' fill='none' stroke='%23ff9f0a' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='18' cy='54' r='9' fill='%23ff9f0a'/%3E%3Ccircle cx='54' cy='48' r='9' fill='%23ff9f0a'/%3E%3C/svg%3E">
 
 <style>
 :root{color-scheme:dark;--bg:#090d14;--surface:rgba(25,31,42,.88);--surface-2:rgba(255,255,255,.055);--surface-3:rgba(255,255,255,.085);--line:rgba(255,255,255,.085);--text:#f5f7fb;--muted:#99a4b5;--muted-2:#748095;--accent:#ff9f0a;--accent-soft:rgba(255,159,10,.14);--accent-line:rgba(255,159,10,.48);--warning:#f2bd62;--shadow:0 18px 50px rgba(0,0,0,.32)}
@@ -37,7 +37,7 @@ button,input{font:inherit}
 .preset-btn:active{transform:scale(.985)}
 .preset-btn.active{border-color:var(--accent-line);background:var(--accent-soft)}
 .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--muted-2);flex:none}
-.preset-btn.active .dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px rgba(10,132,255,.55)}
+.preset-btn.active .dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px rgba(255,159,10,.55)}
 .preset-name{min-width:0;font-size:12px;font-weight:650;letter-spacing:.35px;line-height:1.25}
 #peqMemory{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;color:var(--text);padding:7px 9px;font-size:11px}
 .row-label{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11px;color:var(--muted);margin-bottom:9px;letter-spacing:.65px;text-transform:uppercase}
@@ -79,12 +79,12 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .switch input{position:absolute;opacity:0;width:1px;height:1px}
 .slider-toggle{position:absolute;inset:0;background:rgba(255,255,255,.17);border:1px solid rgba(255,255,255,.06);border-radius:999px;cursor:pointer;transition:background .2s ease,box-shadow .2s ease}
 .slider-toggle:before{content:"";position:absolute;width:22px;height:22px;left:2px;top:2px;background:#f8f9fc;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.28);transition:transform .2s ease}
-.switch input:checked+.slider-toggle{background:var(--accent);box-shadow:0 0 0 1px rgba(10,132,255,.2)}
+.switch input:checked+.slider-toggle{background:var(--accent);box-shadow:0 0 0 1px rgba(255,159,10,.2)}
 .switch input:checked+.slider-toggle:before{transform:translateX(20px);background:#fff}
 .switch input:focus-visible+.slider-toggle{outline:2px solid #8ec6ff;outline-offset:3px}
 .actions{display:flex;gap:10px;padding:0}
 .btn{flex:1;min-height:48px;padding:12px 14px;border-radius:15px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:11px;letter-spacing:.5px;cursor:pointer;font-weight:700;box-shadow:0 8px 20px rgba(0,0,0,.12);transition:transform .15s ease,background .15s ease}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 8px 22px rgba(10,132,255,.24)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 8px 22px rgba(255,159,10,.24)}
 .btn:active{transform:scale(.98)}
 .status{min-height:16px;height:auto;padding:0 8px;text-align:center;font-size:11px;line-height:1.4;color:#8fc7ff}
 .footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 19px;background:var(--surface);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow)}
@@ -111,7 +111,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 .peq-response{fill:none;stroke:#42c7b4;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .peq-response-fill{fill:url(#peqFill);opacity:.24}
 .peq-zero{stroke:rgba(255,255,255,.48);stroke-width:1.1}
-.peq-handle{fill:#0a84ff;stroke:#eaf5ff;stroke-width:1.6;cursor:grab;touch-action:none}
+.peq-handle{fill:#ff9f0a;stroke:#eaf5ff;stroke-width:1.6;cursor:grab;touch-action:none}
 .peq-handle.selected{fill:#f2bd62;stroke:#fff;stroke-width:2.4}
 .peq-handle:active{cursor:grabbing}
 .peq-handle-number{fill:#07111d;font-size:8px;font-weight:800;text-anchor:middle;pointer-events:none}
@@ -133,7 +133,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 .peq-chart-legend{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted-2);font-size:9px;margin-top:4px}
 .peq-chart-legend span{display:inline-flex;align-items:center;gap:5px}
 .peq-chart-legend i{display:inline-block;width:15px;height:3px;border-radius:4px}
-.legend-total{background:#42c7b4}.legend-zero{background:#8793a5}.legend-band{background:#0a84ff}.legend-shelf{background:#f2bd62}
+.legend-total{background:#42c7b4}.legend-zero{background:#8793a5}.legend-band{background:#ff9f0a}.legend-shelf{background:#f2bd62}
 .peq-chart-note{margin-top:9px;color:var(--muted-2);font-size:9px;line-height:1.5}
 @media(max-width:560px){body{padding:12px 10px 30px}.device{gap:10px}.titlebar{padding:17px 15px;border-radius:21px}.brand-mark{width:46px;height:46px;border-radius:15px}.brand-title{font-size:18px}.brand-chip{padding:7px 8px;font-size:8px}.section{padding:16px 15px;border-radius:19px}.footer{border-radius:18px;padding:14px 16px}#bands{grid-template-columns:1fr;gap:0}#bands .band{margin-bottom:7px}.character-diag{padding:12px}}
 @media(max-width:360px){.freq-role.help-title{display:inline-flex}body{padding:9px 7px 25px}.titlebar{padding:14px 12px}.brand-lockup{gap:10px}.brand-mark{width:42px;height:42px}.brand-chip{display:none}.brand-title{font-size:17px}.brand-subtitle{font-size:8px}.section{padding:14px 12px}.preset-btn{padding:10px}.preset-name{font-size:11px}.freq-role{display:none}.actions{gap:7px}.btn{padding:11px 7px;font-size:10px}}
@@ -148,8 +148,9 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
   <div class="titlebar">
     <div class="brand-lockup">
       <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 3v10.55A4 4 0 1 1 10 9.7V5l10-2v12.55A4 4 0 1 1 18 11.7V3H12Z" fill="#ff9f0a"/>
+        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M9 18V5l12-2v13" fill="none" stroke="#ff9f0a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="6" cy="18" r="3" fill="#ff9f0a"/><circle cx="18" cy="16" r="3" fill="#ff9f0a"/>
         </svg>
       </div>
       <div class="brand-copy">
