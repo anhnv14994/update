@@ -4546,7 +4546,7 @@ static const uint8_t * IRAM_ATTR dsp_engine_process_internal(
 
         /*
          * ----------------------------------------------------
-         * Preset master trim. AirPlay volume is applied after Stereo Spatial
+         * Preset master trim. AirPlay volume is applied after DSP
          * by the final I2S output stage.
          * ----------------------------------------------------
          */
