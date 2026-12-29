@@ -1,6 +1,6 @@
 #include "dsp_api.h"
 #include "dsp_engine.h"
-#include "stereo_spatial.h"
+#include "stereo_spatial_compat.h"
 #include "i2s_output.h"
 #include "esp_log.h"
 #include "cJSON.h"
@@ -13,7 +13,6 @@
 #include "freertos/task.h"
 
 extern stereo_spatial_ctx_t *g_stereo_ctx;
-void stereo_spatial_get_config(const stereo_spatial_ctx_t *ctx, stereo_spatial_config_t *cfg);
 
 static const char *TAG = "dsp_api";
 static TaskHandle_t s_character_profile_save_task = NULL;
@@ -1785,7 +1784,7 @@ static cJSON *build_state_json(void)
 
 
     // ---------------------------------------------------------
-    // Stereo Spatial
+    // Legacy spatial profile fields (ignored; processing removed)
     // ---------------------------------------------------------
 
     int spatial_mode = 0;
@@ -3328,7 +3327,7 @@ static esp_err_t api_master_handler(
 // SAVE
 //
 // Save DSP bypass, PEQ, master gain, Analog Character, HF A/B,
-// Adaptive Sub Bass, Stereo Spatial, legacy Character masks and V8 controls
+// Adaptive Sub Bass, legacy Character masks and V8 controls
 // as a per-preset snapshot.
 // ---------------------------------------------------------------------------
 
@@ -3464,7 +3463,7 @@ esp_err_t dsp_api_register(
     s_legacy_character_valid =
         (dsp_engine_get_character(&s_legacy_character) == ESP_OK);
 
-    /* NVS + Stereo Spatial are initialized before the DSP routes register. */
+    /* Legacy spatial profile fields are retained for NVS compatibility only. */
     esp_err_t options_err = apply_preset_options(dsp_engine_get_active_preset());
     if (options_err != ESP_OK)
         ESP_LOGW(TAG, "Active preset options load failed: %s",
