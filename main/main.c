@@ -31,7 +31,7 @@ static raop_handle_t *raop_handle = NULL;
 static struct udp_pcb *dns_pcb = NULL;
 
 // The RAOP DSP ring expands decoded PCM16 to float32 after PEQ/Character.
-// Spatial, AirPlay gain/fade and final PCM24 packing stay float until I2S.
+// AirPlay gain/fade and final PCM24 packing stay float until I2S.
 stereo_spatial_ctx_t *g_stereo_ctx = NULL;
 
 
@@ -89,9 +89,6 @@ static void audio_output_callback(const uint8_t *data, size_t len, void *user_da
     float *samples = (float *)(uintptr_t)data;
     const size_t frames = len / (2U * sizeof(float));
 
-    if (g_stereo_ctx)
-        stereo_spatial_process_f32(g_stereo_ctx, samples, frames);
-
     i2s_output_write_f32(samples, frames);
 }
 
@@ -113,7 +110,7 @@ static void raop_volume_callback(float volume, void *user_ctx)
 
     const float linear_gain = raop_volume_to_linear_gain(volume);
     (void)dsp_engine_set_output_volume(linear_gain);
-    /* Same linear amplitude gain is applied after Stereo Spatial at I2S. */
+    /* Apply the same AirPlay amplitude gain at the final I2S stage. */
     i2s_output_set_volume(linear_gain);
 }
 
@@ -133,8 +130,6 @@ static void raop_event_handler(raop_event_t event, void *event_data, void *user_
         case RAOP_EVENT_PLAYING:
             ESP_LOGI(TAG, "AirPlay: playing");
             dsp_engine_request_stream_reset();
-            if (g_stereo_ctx)
-                stereo_spatial_request_stream_reset(g_stereo_ctx);
             i2s_output_request_fade_in();
             /* Release PCM5102A hardware mute only after valid I2S data is written. */
             i2s_output_soft_mute(false);
@@ -329,12 +324,6 @@ void app_main(void)
 
     // Initialize DSP engine (loads presets + active selection from NVS)
     dsp_engine_init();
-
-    // Initialize Stereo Spatial once, after NVS/DSP initialization.
-    g_stereo_ctx = stereo_spatial_init(44100);
-    if (!g_stereo_ctx) {
-        ESP_LOGE(TAG, "Failed to initialize stereo spatial");
-    }
 
     // Initialize I2S output
     i2s_output_init(app_config.bck_pin, app_config.ws_pin, app_config.dout_pin);
