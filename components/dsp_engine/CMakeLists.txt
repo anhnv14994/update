@@ -6,3 +6,10 @@ idf_component_register(
         esp_hw_support
         esp-dsp
 )
+
+# The sample-rate ECC83 hot path benefits from aggressive local optimization.
+# Keep this file isolated so the rest of the DSP/API retains the IDF defaults.
+set_source_files_properties(
+    analog_device_model.c
+    PROPERTIES COMPILE_OPTIONS "-O3"
+)
