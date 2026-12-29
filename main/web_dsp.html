@@ -3,23 +3,33 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DSP SOUND</title>
+<title>HihiFi · DSP Sound</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2718%27 fill=%27%23151c27%27/%3E%3Cpath d=%27M27 9v30.2a8 8 0 1 1-6-7.7V15l27-6v25.2a8 8 0 1 1-6-7.7V9z%27 fill=%27%23ff9f0a%27/%3E%3C/svg%3E">
 
 <style>
-:root{color-scheme:dark;--bg:#090d14;--surface:rgba(25,31,42,.88);--surface-2:rgba(255,255,255,.055);--surface-3:rgba(255,255,255,.085);--line:rgba(255,255,255,.085);--text:#f5f7fb;--muted:#99a4b5;--muted-2:#748095;--accent:#0a84ff;--accent-soft:rgba(10,132,255,.16);--accent-line:rgba(10,132,255,.48);--warning:#f2bd62;--shadow:0 18px 50px rgba(0,0,0,.32)}
+:root{color-scheme:dark;--bg:#090d14;--surface:rgba(25,31,42,.88);--surface-2:rgba(255,255,255,.055);--surface-3:rgba(255,255,255,.085);--line:rgba(255,255,255,.085);--text:#f5f7fb;--muted:#99a4b5;--muted-2:#748095;--accent:#ff9f0a;--accent-soft:rgba(255,159,10,.14);--accent-line:rgba(255,159,10,.48);--warning:#f2bd62;--shadow:0 18px 50px rgba(0,0,0,.32)}
 *{box-sizing:border-box}
 html{background:var(--bg);scroll-behavior:smooth}
-body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(ellipse at 50% -18%,rgba(10,132,255,.17),transparent 48%),radial-gradient(ellipse at 100% 35%,rgba(93,76,180,.08),transparent 42%),var(--bg);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",sans-serif;display:flex;justify-content:center;padding:22px 14px 48px;-webkit-font-smoothing:antialiased}
+body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(ellipse at 50% -18%,rgba(255,159,10,.13),transparent 48%),radial-gradient(ellipse at 100% 35%,rgba(93,76,180,.08),transparent 42%),var(--bg);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",sans-serif;display:flex;justify-content:center;padding:22px 14px 48px;-webkit-font-smoothing:antialiased}
 button,input{font:inherit}
-.device{width:100%;max-width:720px;display:flex;flex-direction:column;gap:12px;background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible}
-.titlebar{position:relative;text-align:center;padding:22px 18px 18px;letter-spacing:3px;font-weight:750;font-size:17px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
-.titlebar span{color:var(--accent)}
-.titlebar div{font-size:9px!important;letter-spacing:1.35px!important;color:var(--muted)!important;margin-top:8px!important}
-.back-link{align-self:flex-start;display:inline-flex;align-items:center;gap:6px;padding:4px 7px;color:#70b5ff;text-decoration:none;font-size:12px;border:0;border-radius:10px;transition:background .18s ease}
-.back-link:hover{background:var(--accent-soft)}
-.section{min-width:0;padding:19px 20px 18px;background:var(--surface);border:1px solid var(--line);border-radius:22px;box-shadow:0 10px 30px rgba(0,0,0,.16);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.device{width:100%;max-width:760px;display:flex;flex-direction:column;gap:12px;background:transparent;border:0;border-radius:0;box-shadow:none;overflow:visible}
+.titlebar{position:relative;padding:20px 22px;background:linear-gradient(135deg,rgba(31,37,49,.96),rgba(18,23,32,.9));border:1px solid rgba(255,255,255,.09);border-radius:25px;box-shadow:var(--shadow);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+.brand-lockup{display:flex;align-items:center;gap:15px;text-align:left}
+.brand-mark{width:54px;height:54px;display:grid;place-items:center;flex:none;border-radius:18px;background:linear-gradient(145deg,rgba(255,159,10,.22),rgba(255,159,10,.07));border:1px solid rgba(255,159,10,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 8px 22px rgba(255,159,10,.08)}
+.brand-mark svg{display:block;width:28px;height:28px;filter:drop-shadow(0 2px 7px rgba(255,159,10,.32))}
+.brand-copy{min-width:0;flex:1}
+.brand-eyebrow{margin-bottom:4px;color:var(--muted-2);font-size:9px;font-weight:800;letter-spacing:1.7px}
+.brand-title{color:var(--text);font-size:20px;font-weight:850;letter-spacing:2.1px;line-height:1.15}
+.brand-title span{color:#ff9f0a}
+.brand-subtitle{margin-top:6px;color:var(--muted);font-size:9px;font-weight:650;letter-spacing:1.15px}
+.brand-chip{display:inline-flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid rgba(255,159,10,.2);border-radius:999px;background:rgba(255,159,10,.07);color:#ffc46b;font-size:9px;font-weight:800;letter-spacing:.85px;white-space:nowrap}
+.brand-chip i{width:6px;height:6px;border-radius:50%;background:#ff9f0a;box-shadow:0 0 9px rgba(255,159,10,.8)}
+
+.back-link{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;padding:7px 10px;color:#ffc46b;text-decoration:none;font-size:11px;font-weight:700;border:1px solid rgba(255,159,10,.16);border-radius:11px;background:rgba(255,159,10,.045);transition:background .18s ease,border-color .18s ease}
+.back-link:hover{background:var(--accent-soft);border-color:var(--accent-line)}
+.section{min-width:0;padding:20px 21px 19px;background:linear-gradient(145deg,rgba(27,33,44,.94),rgba(18,23,32,.9));border:1px solid rgba(255,255,255,.085);border-radius:23px;box-shadow:0 12px 34px rgba(0,0,0,.19);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
 .section:last-of-type{border-bottom:1px solid var(--line)}
-.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 13px;color:var(--text);font-size:13px;font-weight:650}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 15px;color:var(--text);font-size:13px;font-weight:750}
 .section-kicker{color:var(--muted-2);font-size:10px;letter-spacing:.4px}
 .presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .preset-btn{min-width:0;min-height:47px;display:flex;align-items:center;gap:10px;padding:11px 13px;background:var(--surface-2);border:1px solid var(--line);border-radius:15px;cursor:pointer;user-select:none;transition:background .18s ease,border-color .18s ease,transform .18s ease}
@@ -29,21 +39,6 @@ button,input{font:inherit}
 .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--muted-2);flex:none}
 .preset-btn.active .dot{border-color:var(--accent);background:var(--accent);box-shadow:0 0 10px rgba(10,132,255,.55)}
 .preset-name{min-width:0;font-size:12px;font-weight:650;letter-spacing:.35px;line-height:1.25}
-#analogModels{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-#analogModels .preset-btn{--model-color:#8e8e93;--model-tint:rgba(142,142,147,.12);min-height:68px;align-items:center;justify-content:center;flex-direction:column;gap:7px;padding:10px 6px;color:var(--text);text-align:center;width:100%}
-#analogModels .preset-btn.model-triode{--model-color:#ff9f0a;--model-tint:rgba(255,159,10,.13)}
-#analogModels .preset-btn.model-natural{--model-color:#8e8e93;--model-tint:rgba(142,142,147,.13)}
-#analogModels .preset-btn.active{border-color:var(--model-color);background:var(--model-tint)}
-#analogModels .preset-btn.active .dot{border-color:var(--model-color);background:var(--model-color);box-shadow:0 0 10px var(--model-tint)}
-#analogModels .model-head{display:flex;align-items:center;justify-content:center;gap:7px;min-width:0}
-#analogModels .model-topology{font-size:9px;letter-spacing:.35px;color:var(--muted);text-transform:uppercase;font-weight:650}
-#analogModels .model-desc{font-size:9px;line-height:1.3;color:var(--muted);text-align:center}
-#analogModels .preset-name{font-size:12px}
-#legacyCharacterSection.legacy-inactive{opacity:.42;filter:grayscale(.35)}
-#legacyCharacterSection.legacy-inactive input,
-#legacyCharacterSection.legacy-inactive button,
-#legacyCharacterSection.legacy-inactive select,
-#legacyCharacterSection.legacy-inactive .preset-btn{pointer-events:none}
 #peqMemory{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;color:var(--text);padding:7px 9px;font-size:11px}
 .row-label{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11px;color:var(--muted);margin-bottom:9px;letter-spacing:.65px;text-transform:uppercase}
 .row-label b{color:var(--text);font-size:12px;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -51,17 +46,13 @@ input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:5px;
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:19px;height:19px;border-radius:50%;background:#f7f9ff;border:4px solid var(--accent);cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.28)}
 input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:#f7f9ff;border:4px solid var(--accent);cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.28)}
 .master-row{margin-bottom:11px}
-.peq-title{display:flex;align-items:center;gap:7px;font-size:11px;letter-spacing:1.25px;color:var(--muted);text-transform:uppercase;margin-bottom:14px;font-weight:750}
+.peq-title{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:1.35px;color:var(--muted);text-transform:uppercase;margin-bottom:15px;font-weight:800}
 .peq-subtitle,.feature-info{display:none!important}
 .hf-v2-note{display:block;margin:8px 0 12px;color:var(--muted);font-size:10px;line-height:1.6}
 .band{min-width:0;margin-bottom:17px}
 .band:last-child{margin-bottom:0}
 .level-hint{margin-top:7px;color:var(--muted-2);font-size:10px;line-height:1.55;min-height:2.8em}
 .profile-note{display:block;margin:10px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);color:var(--muted);font-size:10px;line-height:1.6}
-.analog-adaptive-meter{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px;margin-top:9px;padding:9px 11px;border:1px solid var(--line);border-radius:12px;background:rgba(0,0,0,.13);font-size:10px;line-height:1.45}
-.analog-adaptive-meter[hidden]{display:none}
-.analog-adaptive-title{color:var(--muted-2);font-size:9px;font-weight:750;letter-spacing:.7px}
-.analog-adaptive-values{color:#8fc7ff;font-variant-numeric:tabular-nums}
 .band-head{display:flex;justify-content:space-between;align-items:center;gap:9px;margin-bottom:9px}
 .freq-wrap{display:flex;align-items:center;gap:7px;min-width:0}
 .freq-input{background:transparent;border:0;color:var(--text);font-size:13px;font-weight:650;width:70px;text-align:left;padding:3px 1px;border-radius:6px}
@@ -84,7 +75,6 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .character-diag .feature:first-of-type{margin-top:3px}
 .character-diag .band{padding:2px 0 7px}
 .diag-stats{margin-top:10px;padding:11px 12px;border-radius:12px;background:var(--surface-2);color:var(--text);font:10px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-line}
-.spatial-desc{display:none!important}
 .switch{position:relative;width:48px;height:28px;flex:none;display:inline-block}
 .switch input{position:absolute;opacity:0;width:1px;height:1px}
 .slider-toggle{position:absolute;inset:0;background:rgba(255,255,255,.17);border:1px solid rgba(255,255,255,.06);border-radius:999px;cursor:pointer;transition:background .2s ease,box-shadow .2s ease}
@@ -145,11 +135,8 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 .peq-chart-legend i{display:inline-block;width:15px;height:3px;border-radius:4px}
 .legend-total{background:#42c7b4}.legend-zero{background:#8793a5}.legend-band{background:#0a84ff}.legend-shelf{background:#f2bd62}
 .peq-chart-note{margin-top:9px;color:var(--muted-2);font-size:9px;line-height:1.5}
-#spatialModes{grid-template-columns:repeat(3,minmax(0,1fr))!important}
-#spatialModes .preset-btn{justify-content:center;padding:10px 7px}
-#spatialModes .preset-name{font-size:10px;letter-spacing:.4px}
-@media(max-width:560px){body{padding:12px 10px 30px}.device{gap:10px}.titlebar{padding:19px 14px 16px;border-radius:21px}.section{padding:16px 15px;border-radius:19px}.footer{border-radius:18px;padding:14px 16px}#bands{grid-template-columns:1fr;gap:0}#bands .band{margin-bottom:7px}.character-diag{padding:12px}}
-@media(max-width:360px){.freq-role.help-title{display:inline-flex}body{padding:9px 7px 25px}.section{padding:14px 12px}.preset-btn{padding:10px}.preset-name{font-size:11px}.freq-role{display:none}.actions{gap:7px}.btn{padding:11px 7px;font-size:10px}}
+@media(max-width:560px){body{padding:12px 10px 30px}.device{gap:10px}.titlebar{padding:17px 15px;border-radius:21px}.brand-mark{width:46px;height:46px;border-radius:15px}.brand-title{font-size:18px}.brand-chip{padding:7px 8px;font-size:8px}.section{padding:16px 15px;border-radius:19px}.footer{border-radius:18px;padding:14px 16px}#bands{grid-template-columns:1fr;gap:0}#bands .band{margin-bottom:7px}.character-diag{padding:12px}}
+@media(max-width:360px){.freq-role.help-title{display:inline-flex}body{padding:9px 7px 25px}.titlebar{padding:14px 12px}.brand-lockup{gap:10px}.brand-mark{width:42px;height:42px}.brand-chip{display:none}.brand-title{font-size:17px}.brand-subtitle{font-size:8px}.section{padding:14px 12px}.preset-btn{padding:10px}.preset-name{font-size:11px}.freq-role{display:none}.actions{gap:7px}.btn{padding:11px 7px;font-size:10px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style>
 </head>
@@ -159,35 +146,24 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
 <div class="device">
 
   <div class="titlebar">
-    DSP <span>SOUND</span>
-    <div style="font-size:9px;letter-spacing:1.5px;color:#e0b155;margin-top:6px;">
-      V9.1 · ANALOG DEVICE MODELS · FLOAT32 PIPELINE · ADAPTIVE SUB BASS
+    <div class="brand-lockup">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 3v10.55A4 4 0 1 1 10 9.7V5l10-2v12.55A4 4 0 1 1 18 11.7V3H12Z" fill="#ff9f0a"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <div class="brand-eyebrow">HIHIFI · AUDIO CONTROL</div>
+        <div class="brand-title">DSP <span>SOUND</span></div>
+        <div class="brand-subtitle">AIRPLAY · 44.1 kHz · FLOAT32 ENGINE</div>
+      </div>
+      <div class="brand-chip"><i></i> AUDIO DSP</div>
     </div>
   </div>
 
   <a class="back-link" href="/">
     &larr; Cấu hình thiết bị (Wi-Fi / I2S / OTA)
   </a>
-
-
-  <!-- ANALOG DEVICE MODELS -->
-
-  <div class="section">
-    <div class="section-head">
-      <span class="help-title" role="button" tabindex="0"
-        data-help="Chọn Triode để bật mô hình tầng ECC83 / 12AX7. Natural chỉ bypass lớp mô hình Triode; Character V8.5.1 và PEQ vẫn hoạt động bình thường. Chuyển mode được crossfade 10 ms.">Analog Models</span>
-      <span class="section-kicker">2 modes · Triode / Natural</span>
-    </div>
-    <div class="presets" id="analogModels"></div>
-    <div class="profile-note">
-      <strong>Triode</strong> = mô hình ECC83 với tụ ghép và cathode memory. <strong>Natural</strong> = bypass riêng lớp mô hình Triode. Character V8.5.1, PEQ, Spatial, Adaptive Sub Bass, HPF, master và limiter vẫn hoạt động theo thiết lập độc lập. Đây là mô hình mạch tham chiếu, chưa hiệu chuẩn theo một bóng đèn vật lý cụ thể.
-    </div>
-    <div class="analog-adaptive-meter" id="analogAdaptiveMeter" hidden aria-live="polite">
-      <span class="analog-adaptive-title help-title" role="button" tabindex="0"
-        data-help="Density là mức hoạt động chương trình đã làm mượt; Transient là mức guard transient; Drive là hệ số drive đang áp dụng. Drive 100% nghĩa là không giảm drive. Đây chỉ là telemetry, không phải điều khiển.">PROGRAM-ADAPTIVE · READ ONLY</span>
-      <span class="analog-adaptive-values" id="analogAdaptiveValues">Density 0% · Transient 0% · Drive 100%</span>
-    </div>
-  </div>
 
 
   <!-- MASTER -->
@@ -218,11 +194,11 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="peq-title">Analog Character <span style="font-size:12px;opacity:.65;">V8.5.1 engine</span></div>
 
     <div class="profile-note">
-      Character tiếp tục đảm nhiệm màu âm tổng thể: body, vocal, harmonic interaction và dynamic saturation. Triode chỉ bổ sung dấu ấn phi tuyến ECC83; Natural bypass riêng lớp Triode. Các điều khiển Character/HF bên dưới không bị reset khi đổi chế độ.
+      Character tạo màu âm tổng thể: body, vocal, harmonic interaction và dynamic saturation. PEQ, Character, Adaptive Sub Bass, HPF và limiter hoạt động độc lập theo từng cấu hình.
     </div>
 
     <div class="section-head">
-      <span class="help-title" role="button" tabindex="0" data-help="Nearfield và Room là hai cấu hình riêng của Character engine. Chúng tiếp tục hoạt động độc lập với Triode/Natural.">Character Profile</span>
+      <span class="help-title" role="button" tabindex="0" data-help="Nearfield và Room là hai cấu hình voicing riêng của Character engine, được lưu độc lập theo từng profile.">Character Profile</span>
       <span class="section-kicker">Nearfield · Room</span>
     </div>
     <div class="presets" id="characterProfiles">
@@ -311,7 +287,7 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
     <div class="exciter-note">
       <strong>A — Nearfield B&O:</strong> vocal gần, body vừa đủ, center ổn định và treble mượt.<br>
       <strong>B — Room B&O:</strong> đầy đặn hơn, âm trường tự nhiên rộng hơn, bass vẫn tập trung.<br>
-      Dynamic Saturation và HF Harmonic Presence được bật mặc định ở mức thấp; mức tác động tự thích ứng theo AirPlay volume. Mọi chỉnh sửa Character, HF, V8, Sub Bass và Spatial tự lưu vào profile đang chọn.
+      Dynamic Saturation và HF Harmonic Presence được bật mặc định ở mức thấp; mức tác động tự thích ứng theo AirPlay volume. Mọi chỉnh sửa Character, HF, V8 và Sub Bass tự lưu vào profile đang chọn.
     </div>
 
     <div class="character-diag">
@@ -468,98 +444,13 @@ input[type=number]{color:var(--text);background:var(--surface-2)!important;borde
         <span><i class="legend-shelf"></i> High Shelf</span>
       </div>
       <div id="peqSelectedControl" class="peq-selected-control"></div>
-      <div class="peq-chart-note">Đồ thị hiển thị riêng đáp tuyến PEQ + High Shelf; không bao gồm Character, Spatial, Adaptive Sub Bass hoặc ampli/phòng nghe.</div>
+      <div class="peq-chart-note">Đồ thị hiển thị riêng đáp tuyến PEQ + High Shelf; không bao gồm Character, Adaptive Sub Bass hoặc ampli/phòng nghe.</div>
     </div>
 
     <details id="peqBandDetails" class="peq-details">
       <summary>Chi tiết 10 band · nhập số và thanh chỉnh</summary>
       <div id="bands"></div>
     </details>
-
-  </div>
-
-
-  <!-- STEREO SPATIAL -->
-
-  <div class="section">
-
-    <div class="peq-title">
-      Stereo Spatial
-    </div>
-
-    <div
-      class="presets"
-      id="spatialModes"
-      style="grid-template-columns:repeat(3,1fr);">
-    </div>
-
-    <div
-      class="spatial-desc"
-      id="spatialDesc">
-    </div>
-    <div class="peq-subtitle">OFF giữ stereo gốc. NATURAL mở rộng nhẹ; WIDE mở rộng mạnh hơn. Mở rộng quá nhiều có thể làm center/vocal mỏng hoặc khiến một số tín hiệu ngoài pha bị suy giảm.</div>
-
-
-    <!-- WIDTH EQ -->
-
-    <div class="feature">
-
-      <div class="feature-text">
-
-        <div
-          class="feature-name tooltip"
-          data-tip="Width EQ chỉ tác động lên thành phần Side (L−R). Side được high-pass khoảng 180 Hz rồi mới EQ, vì vậy bass thấp không bị mở rộng quá mức.">
-          Width EQ
-        </div>
-
-        <div class="feature-info">
-          EQ riêng cho Side — tăng cảm giác rộng và tách lớp; quá nhiều có thể làm âm hình loãng.
-        </div>
-
-      </div>
-
-      <label class="switch">
-
-        <input
-          type="checkbox"
-          id="widthEq">
-
-        <span class="slider-toggle"></span>
-
-      </label>
-
-    </div>
-
-
-    <!-- MILD DECORRELATION -->
-
-    <div class="feature">
-
-      <div class="feature-text">
-
-        <div
-          class="feature-name tooltip"
-          data-tip="Mild Decorrelation là decor hiện tại của firmware: Side gốc được giữ 94%, 6% còn lại đi qua 3 all-pass stages để giảm tương quan pha rất nhẹ. Mục tiêu là mở không gian nhưng vẫn tự nhiên.">
-          Mild Decorrelation
-        </div>
-
-        <div class="feature-info">
-          94% direct + 6% phase-decorrelated; tăng độ lan tỏa rất nhẹ, có thể làm stereo bớt tập trung.
-        </div>
-
-      </div>
-
-      <label class="switch">
-
-        <input
-          type="checkbox"
-          id="decorrelation">
-
-        <span class="slider-toggle"></span>
-
-      </label>
-
-    </div>
 
   </div>
 
@@ -625,26 +516,6 @@ const presetNames = {
   1:"PEQ B",
   2:"PEQ C",
   3:"PEQ D"
-};
-
-const analogModelCards = [
-  {
-    id:1, key:"triode", name:"Triode", topology:"ECC83 · 12AX7",
-    desc:"ECC83 · coupling + cathode memory"
-  },
-  {
-    id:0, key:"natural", name:"Natural", topology:"Triode OFF",
-    desc:"Character / PEQ giữ nguyên"
-  }
-];
-let analogModelRequestPending = false;
-let analogAdaptivePollTimer = null;
-let analogAdaptivePollInFlight = false;
-
-const spatialModeNames = {
-  0:"OFF",
-  1:"NATURAL",
-  2:"WIDE"
 };
 
 let selectedPeqBand = 0;
@@ -1140,37 +1011,6 @@ function activePreset(){
 }
 
 
-/* =========================================================
-   ANALOG DEVICE MODELS
-   ========================================================= */
-
-function renderAnalogModels(){
-  const el = document.getElementById("analogModels");
-  if(!el || !state) return;
-  el.innerHTML = "";
-
-  const active = Number(state.analog_device_model ?? 0);
-  el.setAttribute("aria-busy", analogModelRequestPending ? "true" : "false");
-  analogModelCards.forEach(model => {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "preset-btn model-" + model.key +
-      (model.id === active ? " active" : "");
-    card.setAttribute("aria-pressed", model.id === active ? "true" : "false");
-    card.disabled = analogModelRequestPending;
-    card.innerHTML = `
-      <span class="model-head">
-        <span class="dot"></span>
-        <span class="preset-name">${model.name}</span>
-      </span>
-      <span class="model-topology">${model.topology}</span>
-      <span class="model-desc">${model.desc}</span>
-    `;
-    card.addEventListener("click", () => selectAnalogDeviceModel(model.id));
-    el.appendChild(card);
-  });
-}
-
 function renderPeqMemory(){
   const el = document.getElementById("peqMemory");
   if(!el || !state || !Array.isArray(state.presets)) return;
@@ -1184,101 +1024,6 @@ function renderPeqMemory(){
   el.value = String(state.active);
   el.onchange = () => selectPreset(Number(el.value));
 }
-
-function renderLegacyCharacterMode(){
-  const section = document.getElementById("legacyCharacterSection");
-  if(!section) return;
-  /* Character is a first-class independent stage in all Analog Device modes. */
-  section.classList.remove("legacy-inactive");
-  section.removeAttribute("aria-disabled");
-  section.querySelectorAll("input,button,select").forEach(control => {
-    control.disabled = false;
-  });
-}
-
-async function selectAnalogDeviceModel(id){
-  if(analogModelRequestPending) return;
-  if(!Number.isInteger(id) || !analogModelCards.some(model => model.id === id)) return;
-  if(state && Number(state.analog_device_model) === id) return;
-
-  analogModelRequestPending = true;
-  renderAnalogModels();
-  setStatus("Đang lưu Analog mode…");
-
-  try{
-    state = await api("/api/dsp/analog_model", {model:id});
-    renderAll();
-    await refreshCharacterV8();
-    const selected = analogModelCards.find(model => model.id === id);
-    setStatus("Analog mode: " + (selected ? selected.name : "Natural"));
-  }catch(err){
-    console.error(err);
-    await refresh();
-    setStatus("Không đổi được Analog mode · cấu hình cũ được giữ nguyên");
-  }finally{
-    analogModelRequestPending = false;
-    renderAnalogModels();
-    syncAnalogAdaptivePolling();
-  }
-}
-
-async function refreshAnalogAdaptiveTelemetry(){
-  if(analogAdaptivePollInFlight ||
-     !state ||
-     state.enabled === false ||
-     Number(state.analog_device_model) !== 1) return;
-
-  analogAdaptivePollInFlight = true;
-  try{
-    const diag = await api("/api/dsp/analog_diag");
-    if(!state ||
-       state.enabled === false ||
-       Number(state.analog_device_model) !== 1) return;
-
-    const safePct = value => Number.isFinite(Number(value))
-      ? Math.max(0, Math.min(100, Number(value))) : 0;
-    const density = safePct(diag.density_pct);
-    const transient = safePct(diag.transient_pct);
-    const drive = safePct(diag.drive_pct);
-    const lutLocation = diag.current_lut_internal_sram ? "SRAM" : "Flash";
-    const values = document.getElementById("analogAdaptiveValues");
-    if(values){
-      const avgCycles = Math.max(0, Number(diag.cycles_avg_per_frame) || 0);
-      const maxCycles = Math.max(0, Number(diag.cycles_max_per_frame) || 0);
-      values.textContent =
-        "Density " + density.toFixed(0) + "% · Transient " +
-        transient.toFixed(0) + "% · Drive " + drive.toFixed(1) +
-        "% · LUT " + lutLocation + " · CPU " + avgCycles + "/" +
-        maxCycles + " cyc/frame (1:16 sample)";
-    }
-  }catch(err){
-    console.debug("Analog adaptive telemetry unavailable", err);
-  }finally{
-    analogAdaptivePollInFlight = false;
-  }
-}
-
-function syncAnalogAdaptivePolling(){
-  const meter = document.getElementById("analogAdaptiveMeter");
-  const enabled = !!state &&
-    state.enabled !== false &&
-    Number(state.analog_device_model) === 1;
-  if(meter) meter.hidden = !enabled;
-
-  if(!enabled){
-    if(analogAdaptivePollTimer !== null){
-      clearInterval(analogAdaptivePollTimer);
-      analogAdaptivePollTimer = null;
-    }
-    return;
-  }
-
-  if(analogAdaptivePollTimer === null){
-    refreshAnalogAdaptiveTelemetry();
-    analogAdaptivePollTimer = setInterval(refreshAnalogAdaptiveTelemetry, 1000);
-  }
-}
-
 
 /* =========================================================
    SELECT PEQ MEMORY
@@ -1852,8 +1597,7 @@ async function selectCharacterProfile(mode){
     renderCharacter();
     renderCharacterV8();
     syncCharacterV8MeterPolling();
-    renderSpatial();
-    setStatus(mode === 1
+      setStatus(mode === 1
       ? "Nearfield Character · AirPlay volume nhỏ"
       : "Room Character · AirPlay volume lớn");
   }catch(err){
@@ -2102,226 +1846,6 @@ document.getElementById("characterTimingEnabled")
 
 /* One initial GET restores the UI state. Recurring polling starts only while measurement is ON. */
 refreshCharacterDiagnostics();
-
-
-/* =========================================================
-   SPATIAL
-   ========================================================= */
-
-function renderSpatial(){
-
-  const el =
-    document.getElementById("spatialModes");
-
-  el.innerHTML = "";
-
-  const mode =
-    Number(
-      state.spatial_mode ?? 0
-    );
-
-
-  [0,1,2].forEach(id => {
-
-    const div =
-      document.createElement("div");
-
-    div.className =
-      "preset-btn" +
-      (
-        id === mode
-        ? " active"
-        : ""
-      );
-
-    div.innerHTML = `
-      <span class="dot"></span>
-      <span class="preset-name">
-        ${spatialModeNames[id]}
-      </span>
-    `;
-
-    div.onclick = () => {
-      selectSpatial(id);
-    };
-
-    el.appendChild(div);
-
-  });
-
-
-  const descriptions = {
-
-    0:
-      "OFF — giữ nguyên stereo gốc, không xử lý Stereo Spatial.",
-
-    1:
-      "NATURAL — mở rộng nhẹ và tự nhiên. Center/vocal được giữ ổn định, bass thấp không bị mở rộng.",
-
-    2:
-      "WIDE — mở rộng rõ hơn. Side được xử lý mạnh hơn để tạo sân khấu rộng, nhưng bass thấp vẫn được kiểm soát."
-  };
-
-
-  document
-    .getElementById("spatialDesc")
-    .textContent =
-      descriptions[mode];
-
-  const spatialSection = document.getElementById("spatialModes").closest(".section");
-  if(spatialSection) bindHelp(spatialSection.querySelector(".peq-title"), descriptions[mode]);
-
-
-  document
-    .getElementById("widthEq")
-    .checked =
-      !!state.enable_width_eq;
-
-
-  document
-    .getElementById("decorrelation")
-    .checked =
-      !!state.enable_decorrelator;
-
-}
-
-
-async function selectSpatial(id){
-
-  try{
-
-    state =
-      await api(
-        "/api/dsp/spatial",
-        {
-          mode:id,
-
-          enable_width_eq:
-            document
-              .getElementById("widthEq")
-              .checked,
-
-          enable_decorrelator:
-            document
-              .getElementById("decorrelation")
-              .checked
-        }
-      );
-
-    renderAll();
-
-    setStatus(
-      `Stereo Spatial: ${spatialModeNames[id]}`
-    );
-
-  }catch(err){
-
-    console.error(err);
-
-    setStatus(
-      "Không thể cập nhật Stereo Spatial"
-    );
-
-  }
-}
-
-
-/* =========================================================
-   WIDTH EQ
-   ========================================================= */
-
-document
-  .getElementById("widthEq")
-  .addEventListener(
-    "change",
-    async () => {
-
-      try{
-
-        state =
-          await api(
-            "/api/dsp/spatial",
-            {
-              mode:
-                Number(
-                  state.spatial_mode ?? 0
-                ),
-
-              enable_width_eq:
-                document
-                  .getElementById("widthEq")
-                  .checked,
-
-              enable_decorrelator:
-                document
-                  .getElementById("decorrelation")
-                  .checked
-            }
-          );
-
-        renderAll();
-
-        setStatus(
-          "Width EQ updated"
-        );
-
-      }catch(err){
-
-        console.error(err);
-
-      }
-
-    }
-  );
-
-
-/* =========================================================
-   MILD DECORRELATION
-   ========================================================= */
-
-document
-  .getElementById("decorrelation")
-  .addEventListener(
-    "change",
-    async () => {
-
-      try{
-
-        state =
-          await api(
-            "/api/dsp/spatial",
-            {
-              mode:
-                Number(
-                  state.spatial_mode ?? 0
-                ),
-
-              enable_width_eq:
-                document
-                  .getElementById("widthEq")
-                  .checked,
-
-              enable_decorrelator:
-                document
-                  .getElementById("decorrelation")
-                  .checked
-            }
-          );
-
-        renderAll();
-
-        setStatus(
-          "Mild Decorrelation updated"
-        );
-
-      }catch(err){
-
-        console.error(err);
-
-      }
-
-    }
-  );
 
 
 /* =========================================================
@@ -2659,14 +2183,11 @@ async function refresh(){
 
 function renderAll(){
 
-  renderAnalogModels();
   renderPeqMemory();
-  renderLegacyCharacterMode();
   renderBands();
   renderMaster();
   renderCharacter();
   renderSpatial();
-  syncAnalogAdaptivePolling();
 
   document
     .getElementById("dspEnabled")
