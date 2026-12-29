@@ -3545,12 +3545,6 @@ esp_err_t dsp_api_register(
         },
 
         {
-            .uri = "/api/dsp/spatial",
-            .method = HTTP_POST,
-            .handler = api_spatial_handler
-        },
-
-        {
             .uri = "/api/dsp/select",
             .method = HTTP_POST,
             .handler = api_select_handler
