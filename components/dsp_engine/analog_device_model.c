@@ -24,11 +24,17 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
 
 #define ANALOG_MODEL_SWITCH_FADE_SAMPLES 441U
 #define ANALOG_MODEL_PROFILE_DECIMATION 16U
 #define ANALOG_MODEL_PROFILE_WINDOW_SAMPLES 276U
 #define TRIODE_GRID_CURRENT_CUTOFF_V (-0.60f)
+#define TRIODE_WORKER_STACK_SIZE 4096U
+#define TRIODE_WORKER_PRIORITY 2U
+#define TRIODE_WORKER_CORE 0
 
 typedef struct {
     uint32_t index;
@@ -73,6 +79,14 @@ static program_adaptive_state_t s_program_state;
 static const float (*s_current_lut_active)[TRIODE_GRID_POINTS] =
     s_triode_current_lut;
 static bool s_current_lut_internal_sram;
+
+/* Single-producer block handoff: DSP runs on Core 1, ECC83 runs on Core 0. */
+static TaskHandle_t s_triode_worker_task;
+static TaskHandle_t s_triode_worker_requester;
+static float *s_triode_worker_interleaved;
+static size_t s_triode_worker_frames;
+static dsp_analog_device_model_t s_triode_worker_model;
+static const char *TRIODE_WORKER_TAG = "triode_worker";
 
 static dsp_analog_device_model_t s_active_model =
     DSP_ANALOG_DEVICE_NATURAL;
@@ -716,6 +730,32 @@ void analog_device_model_reset(void)
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
 }
 
+
+static void triode_worker_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        TaskHandle_t requester = s_triode_worker_requester;
+        float *interleaved = s_triode_worker_interleaved;
+        const size_t frames = s_triode_worker_frames;
+        const dsp_analog_device_model_t model = s_triode_worker_model;
+        if (interleaved) {
+            for (size_t frame = 0; frame < frames; ++frame) {
+                analog_device_model_process_frame(
+                    model,
+                    &interleaved[frame * 2U],
+                    &interleaved[frame * 2U + 1U]);
+            }
+        }
+        s_triode_worker_interleaved = NULL;
+        s_triode_worker_frames = 0U;
+        s_triode_worker_requester = NULL;
+        if (requester)
+            xTaskNotifyGive(requester);
+    }
+}
+
 void analog_device_model_init(void)
 {
     /* The 65 x 129 float plate-current LUT is the busiest random-access table.
@@ -746,6 +786,22 @@ void analog_device_model_init(void)
     s_active_model = DSP_ANALOG_DEVICE_NATURAL;
     s_previous_model = DSP_ANALOG_DEVICE_NATURAL;
     s_fade_remaining = ANALOG_MODEL_SWITCH_FADE_SAMPLES;
+
+    if (!s_triode_worker_task) {
+        BaseType_t worker_result = xTaskCreatePinnedToCore(
+            triode_worker_task, "triode_core0", TRIODE_WORKER_STACK_SIZE,
+            NULL, TRIODE_WORKER_PRIORITY, &s_triode_worker_task,
+            TRIODE_WORKER_CORE);
+        if (worker_result == pdPASS) {
+            ESP_LOGI(TRIODE_WORKER_TAG,
+                     "ECC83 block worker started on Core %d (priority %u)",
+                     TRIODE_WORKER_CORE, TRIODE_WORKER_PRIORITY);
+        } else {
+            s_triode_worker_task = NULL;
+            ESP_LOGW(TRIODE_WORKER_TAG,
+                     "Core 0 worker unavailable; Triode will run inline on the DSP task");
+        }
+    }
     s_initialized = true;
 }
 
@@ -850,4 +906,32 @@ void analog_device_model_process_frame(
             s_profile_frames = 0U;
         }
     }
+}
+
+
+void analog_device_model_process_block_on_core0(
+    dsp_analog_device_model_t model,
+    float *interleaved_lr,
+    size_t frames)
+{
+    if (!interleaved_lr || frames == 0U)
+        return;
+
+    if (model != DSP_ANALOG_DEVICE_ECC83_TRIODE || !s_triode_worker_task) {
+        for (size_t frame = 0; frame < frames; ++frame) {
+            analog_device_model_process_frame(
+                model,
+                &interleaved_lr[frame * 2U],
+                &interleaved_lr[frame * 2U + 1U]);
+        }
+        return;
+    }
+
+    /* Only audio_dsp_task submits work; notification transfers buffer ownership. */
+    s_triode_worker_requester = xTaskGetCurrentTaskHandle();
+    s_triode_worker_interleaved = interleaved_lr;
+    s_triode_worker_frames = frames;
+    s_triode_worker_model = model;
+    xTaskNotifyGive(s_triode_worker_task);
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
