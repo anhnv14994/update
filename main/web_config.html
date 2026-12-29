@@ -27,7 +27,7 @@
                 </svg>
                 <span class="font-medium">Changes saved. A restart is required to apply them.</span>
             </div>
-            <button onclick="restartDevice()"
+            <button type="button" data-restart-button onclick="restartDevice()"
                     class="bg-white text-amber-600 font-semibold px-4 py-2 rounded-lg hover:bg-amber-50 transition-colors">
                 Restart Now
             </button>
@@ -42,6 +42,10 @@
                 <div class="flex gap-2">
                     <a href="/log" class="inline-flex items-center gap-2 bg-gray-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-gray-500 transition-colors">Device Log</a>
                     <a href="/dsp" class="inline-flex items-center gap-2 bg-gray-800 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors">DSP Sound</a>
+                    <button type="button" data-restart-button onclick="restartDevice()"
+                            class="inline-flex items-center gap-2 bg-rose-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-rose-700 transition-colors">
+                        Restart Device
+                    </button>
                 </div>
             </div>
         </div>
@@ -205,13 +209,36 @@
         }
 
         async function restartDevice() {
-            try {
-                await fetch('/restart', { method: 'POST' });
-            } catch (_) {
-                // Device is restarting, connection will drop — this is expected
+            if (!confirm('Restart ESP AirSync now? Audio playback and network access will be interrupted briefly.')) {
+                return;
             }
-            document.getElementById('restart-banner').innerHTML =
-                '<div class="max-w-2xl mx-auto px-6 py-4 text-center font-medium">Restarting device...</div>';
+
+            const buttons = document.querySelectorAll('[data-restart-button]');
+            buttons.forEach(button => {
+                button.disabled = true;
+                button.textContent = 'Restarting...';
+            });
+
+            try {
+                const response = await fetch('/restart', { method: 'POST' });
+                if (!response.ok) {
+                    throw new Error('Restart request failed: HTTP ' + response.status);
+                }
+
+                const banner = document.getElementById('restart-banner');
+                banner.classList.remove('hidden');
+                banner.classList.remove('bg-amber-500');
+                banner.classList.add('bg-slate-800');
+                banner.innerHTML =
+                    '<div class="max-w-2xl mx-auto px-6 py-4 text-center font-medium">Restart command accepted. Reconnecting shortly...</div>';
+            } catch (err) {
+                console.error(err);
+                buttons.forEach(button => {
+                    button.disabled = false;
+                    button.textContent = button.closest('#restart-banner') ? 'Restart Now' : 'Restart Device';
+                });
+                alert('Could not confirm the restart request. Please check the device connection and try again.');
+            }
         }
     </script>
 
